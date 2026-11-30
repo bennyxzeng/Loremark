@@ -105,7 +105,59 @@ void main() {
     expect(ask.page, isNull);
     expect(ask.limit, const TextPosition(1, 0));
     expect(ask.pastMap, isFalse);
+    expect(ask.pastBoundary, isTrue);
   });
+
+  group('after a jump past the end of the Story Map, Ask', () {
+    test('still has the map up to the boundary', () async {
+      final skipped = book('map-before-boundary');
+      await saveReader(
+        skipped.id,
+        current: const ReaderPosition(4, 0.5),
+        pageEnd: const PageEnd(4, 1, 0.5),
+        boundary: const TextPosition(2, 0.3),
+      );
+
+      final ask = await DeviceStoryMapBackend().askReach(skipped, sections);
+      expect(ask.progress.finished, 1);
+      expect(ask.page, isNull);
+      expect(ask.pastBoundary, isTrue);
+    });
+
+    test('counts a chapter whose last page is the boundary, as it would with '
+        'the reader there', () async {
+      final skipped = book('boundary-on-last-page');
+      await saveReader(
+        skipped.id,
+        current: const ReaderPosition(4, 0.5),
+        pageEnd: const PageEnd(4, 1, 0.5),
+        boundary: const TextPosition(1, 1),
+      );
+
+      final ask = await DeviceStoryMapBackend().askReach(skipped, sections);
+      expect(ask.progress.finished, 1);
+      expect(ask.page!.text, endsWith('sworn to hunt down the Grey Fox.'));
+      expect(ask.limit, const TextPosition(1, 1));
+      expect(ask.pastBoundary, isTrue);
+    });
+  });
+
+  test(
+    'a book with no position saved yet isn’t taken for skipped ahead',
+    () async {
+      final fresh = book('fresh');
+      await positions.saveProgress(
+        fresh.id,
+        furthest: const TextPosition(0, 0),
+        boundary: const TextPosition(0, 0),
+        boundaryTotal: null,
+      );
+
+      final ask = await DeviceStoryMapBackend().askReach(fresh, sections);
+      expect(ask.progress.finished, 0);
+      expect(ask.pastBoundary, isFalse);
+    },
+  );
 
   test('after a jump within the chapter, the page past the boundary is not '
       'used', () async {
@@ -155,6 +207,7 @@ void main() {
     expect(ask.page!.text, startsWith('CHAPTER 2 THE STORM'));
     expect(ask.limit, const TextPosition(2, 0.5));
     expect(ask.pastMap, isTrue);
+    expect(ask.pastBoundary, isFalse);
   });
 
   test('with no boundary saved, goes by the reader position', () async {
@@ -192,5 +245,6 @@ void main() {
     expect(ask.page!.text, endsWith('No one'));
     expect(ask.limit, TextPosition(1, end));
     expect(ask.pastMap, isFalse);
+    expect(ask.pastBoundary, isFalse);
   });
 }

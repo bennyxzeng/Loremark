@@ -257,9 +257,15 @@ class DeviceStoryMapBackend implements StoryMapBackend, AskBackend {
   /// [place] is the saved knowledge boundary, or the reader's position in a
   /// book saved before there was one. [reader] is the reader's position while
   /// it is at or before [place], so what was measured on their page can be
-  /// used too, and null after a jump past it that wasn't counted as read.
+  /// used too. After a jump past it that wasn't counted as read, [ahead] is
+  /// true and [reader] is null.
   Future<
-    ({ReaderPosition? reader, ReaderPosition? place, List<SpineItem> spine})
+    ({
+      ReaderPosition? reader,
+      ReaderPosition? place,
+      bool ahead,
+      List<SpineItem> spine,
+    })
   >
   _readingPlace(Book book) async {
     final store = await ReadingPositionStore.open();
@@ -268,7 +274,7 @@ class DeviceStoryMapBackend implements StoryMapBackend, AskBackend {
     final boundary = (await store.loadProgress(book.id))?.boundary;
     final spine = await this.spine(book);
     if (boundary == null) {
-      return (reader: position, place: position, spine: spine);
+      return (reader: position, place: position, ahead: false, spine: spine);
     }
     final ahead =
         position != null &&
@@ -276,6 +282,7 @@ class DeviceStoryMapBackend implements StoryMapBackend, AskBackend {
     return (
       reader: ahead ? null : position,
       place: ReaderPosition(boundary.sectionIndex, boundary.progression),
+      ahead: ahead,
       spine: spine,
     );
   }
@@ -289,7 +296,7 @@ class DeviceStoryMapBackend implements StoryMapBackend, AskBackend {
     Book book,
     List<StorySection> sections,
   ) async {
-    final (:reader, :place, :spine) = await _readingPlace(book);
+    final (:reader, :place, ahead: _, :spine) = await _readingPlace(book);
     final finished = finishedStorySections(sections, spine, place);
     final store = await ReadingPositionStore.open();
     final start = await store.loadPageStart(book.id);
@@ -333,13 +340,14 @@ class DeviceStoryMapBackend implements StoryMapBackend, AskBackend {
 
   @override
   Future<AskReach> askReach(Book book, List<StorySection> sections) async {
-    final (:reader, :place, :spine) = await _readingPlace(book);
+    final (:reader, :place, :ahead, :spine) = await _readingPlace(book);
     if (place == null) return AskReach.none;
     // Past the boundary nothing of the reader's page is sent, and the boundary
-    // stands in for it.
+    // stands in for it. On a section's last page it counts that page, as it
+    // would with the reader there.
     final at = reader ?? place;
     final store = await ReadingPositionStore.open();
-    final onLastPage = reader?.progression == 1;
+    final onLastPage = at.progression == 1;
     final saved = onLastPage ? null : await store.loadPageEnd(book.id);
     // A page end kept from another section says nothing about this page.
     final end = saved?.sectionIndex == reader?.sectionIndex ? saved : null;
@@ -400,6 +408,7 @@ class DeviceStoryMapBackend implements StoryMapBackend, AskBackend {
       limit: through ?? TextPosition(at.sectionIndex, 0),
       page: page,
       pastMap: pastStoryMapEnd(sections, spine, progress, at.sectionIndex),
+      pastBoundary: ahead,
     );
   }
 

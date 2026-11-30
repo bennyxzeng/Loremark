@@ -317,6 +317,48 @@ void main() {
     expect(input.enabled, isFalse);
   });
 
+  group('after a skip ahead not counted as read', () {
+    testWidgets('says why there is nothing to ask', (tester) async {
+      backend
+        ..model = null
+        ..reach = const AskReach(
+          progress: StoryReadingProgress(0),
+          limit: TextPosition(1, 0),
+          pastBoundary: true,
+        );
+      await pumpAsk(tester);
+      expect(
+        find.text(
+          'You skipped ahead. Go back, or tap Count as read to ask about '
+          'this part.',
+        ),
+        findsOne,
+      );
+      expect(find.text('Read a page to start asking'), findsNothing);
+      final input = tester.widget<TextField>(
+        find.byKey(const ValueKey('ask-input')),
+      );
+      expect(input.enabled, isFalse);
+    });
+
+    testWidgets('still asks about the Story Map up to the boundary', (
+      tester,
+    ) async {
+      backend.reach = const AskReach(
+        progress: StoryReadingProgress(1),
+        limit: TextPosition(2, 0),
+        pastBoundary: true,
+      );
+      await pumpAsk(tester);
+      expect(find.text('Ask about the story so far'), findsOne);
+      expect(find.textContaining('You skipped ahead'), findsNothing);
+      final input = tester.widget<TextField>(
+        find.byKey(const ValueKey('ask-input')),
+      );
+      expect(input.enabled, isTrue);
+    });
+  });
+
   testWidgets('a failed question can be tried again', (tester) async {
     await pumpAsk(
       tester,
