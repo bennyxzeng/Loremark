@@ -470,6 +470,8 @@ class _AskScreenState extends State<AskScreen> {
     final exchanges = _ask.exchanges;
     final pending = _ask.pending;
     final canAsk = boundary != null && !boundary.isEmpty;
+    // Reading on past a skip doesn't help until it counts as read.
+    final skippedAhead = !canAsk && (boundary?.reach.pastBoundary ?? false);
 
     // What she's saying: the question under way, or else the last one asked.
     final last = exchanges.lastOrNull;
@@ -536,6 +538,7 @@ class _AskScreenState extends State<AskScreen> {
             draft: _ask.draft,
             focus: _input,
             enabled: canAsk,
+            skippedAhead: skippedAhead,
             busy: _ask.busy,
             onSend: _send,
             onStop: _ask.stop,
@@ -1724,6 +1727,7 @@ class _Composer extends StatelessWidget {
     required this.draft,
     required this.focus,
     required this.enabled,
+    required this.skippedAhead,
     required this.busy,
     required this.onSend,
     required this.onStop,
@@ -1732,6 +1736,9 @@ class _Composer extends StatelessWidget {
   final TextEditingController draft;
   final FocusNode focus;
   final bool enabled;
+
+  /// Whether there is nothing to ask about because the reader skipped ahead.
+  final bool skippedAhead;
   final bool busy;
   final VoidCallback onSend;
   final VoidCallback onStop;
@@ -1771,6 +1778,9 @@ class _Composer extends StatelessWidget {
                   contentPadding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
                   hintText: enabled
                       ? 'Ask about the story so far'
+                      : skippedAhead
+                      ? 'You skipped ahead. Go back, or tap Count as read to '
+                            'ask about this part.'
                       : 'Read a page to start asking',
                 ),
               ),

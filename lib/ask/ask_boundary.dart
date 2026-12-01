@@ -30,6 +30,7 @@ class AskReach {
     required this.limit,
     this.page,
     this.pastMap = false,
+    this.pastBoundary = false,
   });
 
   /// Nothing has been read.
@@ -53,6 +54,10 @@ class AskReach {
   /// A stretch the map left out between two of its sections doesn't count: it
   /// can never be added (see `pastStoryMapEnd`).
   final bool pastMap;
+
+  /// Whether the reader jumped past the knowledge boundary and hasn't counted
+  /// it as read. Nothing of their page is in here then.
+  final bool pastBoundary;
 }
 
 /// Everything one answer may draw on, taken once when the question is asked.
