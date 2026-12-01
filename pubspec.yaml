@@ -93,6 +93,16 @@ flutter:
     - assets/reader/page_end.js
     # Clears the selection once a note is drawn (issues #99 and #91).
     - assets/reader/note_selection.js
+    # Caveat's SIL Open Font License, for the licenses page.
+    - assets/fonts/Caveat-OFL.txt
+
+  # Caveat, the handwritten face for screen titles, from Google Fonts.
+  # Bundled, so nothing is fetched at run time. Its license is listed on the
+  # licenses page: see main.dart.
+  fonts:
+    - family: Caveat
+      fonts:
+        - asset: assets/fonts/Caveat.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:

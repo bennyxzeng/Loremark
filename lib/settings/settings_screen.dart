@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../story_update/story_model_choice.dart';
@@ -22,60 +24,94 @@ class SettingsScreen extends StatelessWidget {
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        centerTitle: true,
+        title: Text('Settings', style: _titleStyle),
+        // Clear at rest; frosted paper once the page scrolls under it.
+        backgroundColor: WidgetStateColor.resolveWith(
+          (states) => states.contains(WidgetState.scrolledUnder)
+              ? LoremarkColors.paper.withValues(alpha: 0.72)
+              : LoremarkColors.paper.withValues(alpha: 0),
+        ),
         surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        flexibleSpace: ClipRect(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+            child: const SizedBox.expand(),
+          ),
+        ),
       ),
       body: PaperBackground(
+        // Not at the top or bottom: the page scrolls on under the app bar and
+        // the gesture bar rather than being cut off by them. The first section
+        // and the flourish pad themselves clear instead.
         child: SafeArea(
-          child: CustomScrollView(
-            slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(22, 4, 22, 0),
-                sliver: SliverList.list(
-                  children: [
-                    Text('LOREMARK', style: kicker()),
-                    const SizedBox(height: 9),
-                    Text('Settings', style: serif(29, height: 1.18)),
-                    const SizedBox(height: 26),
-                    Text(
-                      'AI PROVIDER',
-                      style: kicker(color: LoremarkColors.muted),
-                    ),
-                    const SizedBox(height: 8),
-                    _KeysCard(settings: settings),
-                    const SizedBox(height: 26),
-                    Text(
-                      'STORY MAP',
-                      style: kicker(color: LoremarkColors.muted),
-                    ),
-                    const SizedBox(height: 8),
-                    _StoryMapSettings(settings: settings),
-                    // Only once there is a provider: the models depend on it.
-                    if (credentials != null) ...[
-                      const SizedBox(height: 26),
-                      Text('ASK', style: kicker(color: LoremarkColors.muted)),
+          top: false,
+          bottom: false,
+          // Inside the Scaffold's body, where the top padding counts the app
+          // bar as well as the status bar.
+          child: Builder(
+            builder: (context) => CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    22,
+                    MediaQuery.paddingOf(context).top + 8,
+                    22,
+                    0,
+                  ),
+                  sliver: SliverList.list(
+                    children: [
+                      Text(
+                        'AI PROVIDER',
+                        style: kicker(color: LoremarkColors.muted),
+                      ),
                       const SizedBox(height: 8),
-                      _AskSettings(settings: settings),
+                      _KeysCard(settings: settings),
+                      const SizedBox(height: 26),
+                      Text(
+                        'STORY MAP',
+                        style: kicker(color: LoremarkColors.muted),
+                      ),
+                      const SizedBox(height: 8),
+                      _StoryMapSettings(settings: settings),
+                      // Only once there is a provider: the models depend on it.
+                      if (credentials != null) ...[
+                        const SizedBox(height: 26),
+                        Text('ASK', style: kicker(color: LoremarkColors.muted)),
+                        const SizedBox(height: 8),
+                        _AskSettings(settings: settings),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              // Fills whatever height is left, so the flourish sits at the
-              // bottom of the screen and scrolls along on short screens.
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: _Flourish(),
+                // Fills whatever height is left, so the flourish sits at the
+                // bottom of the screen and scrolls along on short screens.
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: _Flourish(),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 }
+
+/// The title in the app bar: bold Caveat, a casual pen hand. Caveat is a
+/// variable font, so its weight is set on its axis.
+const _titleStyle = TextStyle(
+  fontFamily: 'Caveat',
+  fontSize: 34,
+  fontWeight: FontWeight.w700,
+  fontVariations: [FontVariation.weight(700)],
+  color: LoremarkColors.readerTitle,
+);
 
 /// The saved API keys: which is in use, switching between them, naming,
 /// adding and removing them.
@@ -289,55 +325,69 @@ class _KeyRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Tapping the row puts the key in use, except the one already in use, and
+    // none while a task holds it: then the circles are grayed out.
+    final onTap = active || !canSwitch ? null : onUse;
     return Padding(
       key: ValueKey('ai-key-${credentials.id}'),
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
-          Icon(
-            active ? Icons.radio_button_checked : Icons.radio_button_off,
-            size: 20,
-            color: active ? LoremarkColors.olive : LoremarkColors.muted,
-          ),
-          const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  credentials.label,
-                  style: serif(17),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  credentials.name == null
-                      ? credentials.maskedKey
-                      : '${credentials.provider.label} · '
-                            '${credentials.maskedKey}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    letterSpacing: 0.5,
-                    color: LoremarkColors.muted,
+            child: Semantics(
+              inMutuallyExclusiveGroup: true,
+              checked: active,
+              enabled: active || canSwitch,
+              child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Icon(
+                        active
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_off,
+                        size: 20,
+                        color: !canSwitch
+                            ? LoremarkColors.chipBorder
+                            : active
+                            ? LoremarkColors.olive
+                            : LoremarkColors.muted,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              credentials.label,
+                              style: serif(17),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              credentials.name == null
+                                  ? credentials.maskedKey
+                                  : '${credentials.provider.label} · '
+                                        '${credentials.maskedKey}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                letterSpacing: 0.5,
+                                color: LoremarkColors.muted,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  overflow: TextOverflow.ellipsis,
                 ),
-              ],
+              ),
             ),
           ),
-          if (active)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Text(
-                'In use',
-                style: TextStyle(fontSize: 12, color: LoremarkColors.olive),
-              ),
-            )
-          else
-            TextButton(
-              onPressed: canSwitch ? onUse : null,
-              child: const Text('Use'),
-            ),
           PopupMenuButton<VoidCallback>(
             tooltip: 'More for ${credentials.label}',
             icon: const Icon(Icons.more_vert, size: 20),
@@ -412,9 +462,11 @@ class _Flourish extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Clears the gesture bar or navigation buttons, which the page runs under.
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return ExcludeSemantics(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(40, 36, 40, 28),
+        padding: EdgeInsets.fromLTRB(40, 36, 40, 28 + bottomInset),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

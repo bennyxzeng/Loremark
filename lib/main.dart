@@ -1,5 +1,7 @@
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'library/book_repository.dart';
 import 'library/library_screen.dart';
@@ -12,6 +14,12 @@ void main() {
   // Both stores below talk to the platform before runApp, which needs the
   // binding first.
   WidgetsFlutterBinding.ensureInitialized();
+  // The bundled title font's license, which it asks to travel with the app.
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks([
+      'Caveat',
+    ], await rootBundle.loadString('assets/fonts/Caveat-OFL.txt'));
+  });
   runApp(
     LoremarkApp(
       repository: BookRepository.open(),

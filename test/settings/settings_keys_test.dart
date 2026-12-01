@@ -42,8 +42,20 @@ void main() {
   Finder inRow(AiCredentials key, Finder finder) =>
       find.descendant(of: rowOf(key), matching: finder);
 
-  TextButton useButton(WidgetTester tester, AiCredentials key) => tester
-      .widget<TextButton>(inRow(key, find.widgetWithText(TextButton, 'Use')));
+  InkWell selectArea(WidgetTester tester, AiCredentials key) =>
+      tester.widget<InkWell>(inRow(key, find.byType(InkWell)).first);
+
+  Icon circle(WidgetTester tester, AiCredentials key) => tester.widget<Icon>(
+    inRow(
+      key,
+      find.byWidgetPredicate(
+        (w) =>
+            w is Icon &&
+            (w.icon == Icons.radio_button_checked ||
+                w.icon == Icons.radio_button_off),
+      ),
+    ),
+  );
 
   Future<void> openMenu(WidgetTester tester, AiCredentials key) async {
     await tester.tap(find.byTooltip('More for ${key.label}'));
@@ -69,15 +81,29 @@ void main() {
 
     expect(find.text('Personal'), findsOne);
     expect(find.text('OpenAI · ••••••••1111'), findsOne);
-    expect(inRow(work, find.text('In use')), findsOne);
+    expect(circle(tester, work).icon, Icons.radio_button_checked);
+    expect(selectArea(tester, work).onTap, isNull);
     expect(find.text('Add another key (2 of 5)'), findsOne);
 
-    await tester.tap(inRow(personal, find.text('Use')));
+    // Anywhere on the row switches, not just the circle.
+    await tester.tap(find.text('Personal'));
     await tester.pumpAndSettle();
 
     expect(settings.credentials?.id, personal.id);
-    expect(inRow(personal, find.text('In use')), findsOne);
-    expect(inRow(work, find.text('Use')), findsOne);
+    expect(circle(tester, personal).icon, Icons.radio_button_checked);
+    expect(circle(tester, work).icon, Icons.radio_button_off);
+  });
+
+  testWidgets('the menu button does not switch keys', (tester) async {
+    final personal = await settings.add(AiProvider.openai, 'sk-personal1111');
+    final work = await settings.add(AiProvider.deepseek, 'sk-work2222');
+    await pumpSettings(tester);
+
+    await openMenu(tester, personal);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+
+    expect(settings.credentials?.id, work.id);
   });
 
   testWidgets('while a task runs, the key in use stays put', (tester) async {
@@ -94,7 +120,10 @@ void main() {
     await tester.pump();
 
     expect(find.textContaining('An AI task is running on “Work”'), findsOne);
-    expect(useButton(tester, personal).onPressed, isNull);
+    expect(selectArea(tester, personal).onTap, isNull);
+    await tester.tap(find.text('OpenAI'));
+    await tester.pump();
+    expect(settings.credentials?.id, work.id);
 
     await openMenu(tester, work);
     expect(menuItem(tester, 'Remove').enabled, isFalse);
@@ -112,7 +141,29 @@ void main() {
     await tester.pump();
 
     expect(find.textContaining('An AI task is running'), findsNothing);
-    expect(useButton(tester, personal).onPressed, isNotNull);
+    expect(selectArea(tester, personal).onTap, isNotNull);
+  });
+
+  testWidgets('nothing starts hidden under the app bar or the gesture bar', (
+    tester,
+  ) async {
+    await settings.add(AiProvider.openai, 'sk-personal1111');
+    // A status bar at the top and a gesture bar at the bottom, in pixels.
+    tester.view.padding = const FakeViewPadding(top: 72, bottom: 72);
+    await pumpSettings(tester);
+
+    final appBarBottom = tester.getBottomLeft(find.byType(AppBar)).dy;
+    expect(
+      tester.getTopLeft(find.text('AI PROVIDER')).dy,
+      greaterThanOrEqualTo(appBarBottom),
+    );
+    final screenHeight =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    final gestureBarTop = screenHeight - 72 / tester.view.devicePixelRatio;
+    expect(
+      tester.getBottomLeft(find.text('HAPPY READING')).dy,
+      lessThanOrEqualTo(gestureBarTop),
+    );
   });
 
   testWidgets('a task starting under an open menu turns the switch down', (
