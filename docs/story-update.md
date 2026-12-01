@@ -260,6 +260,7 @@ failures in a row (default 2).
 
 ## Models
 
-`deepseek-flash` and `gpt-6.1-terra` were tested with the lab, and `deepseek-flash` with this port.
-`gpt-6.1-sol`'s name and efforts come from third-party sources, and it has not been run yet. If a
-provider rejects a model or an effort, the reader sees the error; nothing falls back silently.
+`deepseek-flash` and `gpt-6.1-terra` were tested with the lab. With this port, `deepseek-flash`
+was run at `low` and `high`, and `gpt-6.1-sol` at `high`. Sol's other efforts come from
+third-party sources and have not been run yet. If a provider rejects a model or an effort, the
+reader sees the error; nothing falls back silently.
