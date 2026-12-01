@@ -52,6 +52,7 @@ These are our five use cases and where each one stands in this gamma.
 These features support the use cases above, and all of them work in the gamma:
 
 - **Library and reader.** Import DRM-free EPUBs, read them with [Readium](https://readium.org/), jump to a chapter from the contents, and reopen each book on the page where you left off.
+- **Skip-ahead protection.** Loremark tracks how far you've actually read. If you jump to a later chapter or skip more than 10 pages at once, it asks whether to count the skipped part as read. If you flip through pages too fast to read them, they're not counted. A bar under the reader shows the gap, and **Skipped ahead** lets you go back or count it as read.
 - **Spoiler-safe search.** Search a book, limited to the part you have already read, and jump to a match with the passage highlighted.
 - **Your own AI key.** On first launch, connect an OpenAI or DeepSeek API key. Loremark checks the key with the provider and keeps it in the phone's secure storage. In Settings you can save up to five keys, name them, and switch between them; the key in use can't be switched or removed while a Story Map update or an Ask answer is running on it. You can skip this step and still read, take notes, and look at a Story Map loaded from a file.
 - **Offline mode.** Reading, notes and search work without a connection. An offline banner appears, and features that need the network stay locked until you are back online.
@@ -102,7 +103,7 @@ flowchart LR
 
 ### Spoiler and privacy rules
 
-- **Only what you've read.** Search covers the book only up to your furthest page. The Story Map shows the chapter you choose and hides facts from later ones. Ask can use nothing past the end of the page you are on: the app leaves the rest out of what it sends.
+- **Only what you've read.** Search covers the book only up to your furthest page. The Story Map shows the chapter you choose and hides facts from later ones. The Story Map, the recap and Ask stop at how far you've actually read, so pages you skipped don't count until you say so.
 - **Earlier snapshots don't change.** A later reveal adds a new snapshot instead of rewriting an earlier one.
 - **Your notes stay yours.** Notes and highlights are stored on the phone and are never used as facts about the story.
 - **Reading works offline.** The book, your place in it and your notes are all on the device.
