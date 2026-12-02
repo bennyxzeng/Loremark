@@ -56,13 +56,13 @@ flutter run          # pick the emulator / simulator / phone when asked
 
 **Windows or Mac, Android emulator**
 1. Install [Android Studio](https://developer.android.com/studio).
-2. In **SDK Manager**, install **Android SDK Platform 37**. The plugin needs compileSdk 37; Gradle can also download it on the first build.
+2. In **SDK Manager**, install **Android SDK Platform 37** (`platforms;android-37.0`). The plugin needs compileSdk 37; Gradle can also download it on the first build.
 3. In **Device Manager**, create a device (e.g. Pixel 7, API 36). On Apple Silicon Macs pick an arm64 image.
 4. Start the device, then `flutter run`.
 5. If `flutter doctor` says no JDK was found: `flutter config --jdk-dir "<Android Studio>/jbr"` (on a Mac: `/Applications/Android Studio.app/Contents/jbr/Contents/Home`).
 
 **Mac, iOS Simulator** (CI runs the app this way in `ios.yml`, but nobody on the team has followed these steps by hand yet, so report what happens)
-1. Install **Xcode** from the App Store and open it once to install the iOS platform. Or run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer && sudo xcodebuild -runFirstLaunch && xcodebuild -downloadPlatform iOS`.
+1. Install **Xcode 26.1.1 or later** from the App Store and open it once to install the iOS platform. `connectivity_plus` needs it; an older Xcode fails with `Value of type 'NWPath' has no member 'isUltraConstrained'`. Or run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer && sudo xcodebuild -runFirstLaunch && xcodebuild -downloadPlatform iOS`.
 2. Install Flutter 3.47.7 for macOS and run `flutter doctor`. The Xcode line should be green. CocoaPods isn't needed: every iOS plugin we use, Readium included, comes in through Swift Package Manager, which is on by default in Flutter 3.47.
 3. `open -a Simulator`, then `flutter run`. The first build downloads Readium's Swift toolkit, which takes a few minutes.
 4. Get a book: in the simulator, open Safari → gutenberg.org → download an EPUB. In the app, Import EPUB → Browse → Downloads.
