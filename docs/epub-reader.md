@@ -61,7 +61,7 @@ flutter run          # pick the emulator / simulator / phone when asked
 4. Start the device, then `flutter run`.
 5. If `flutter doctor` says no JDK was found: `flutter config --jdk-dir "<Android Studio>/jbr"` (on a Mac: `/Applications/Android Studio.app/Contents/jbr/Contents/Home`).
 
-**Mac, iOS Simulator** (not yet tried by anyone on the team, so report what happens)
+**Mac, iOS Simulator** (CI runs the app this way in `ios.yml`, but nobody on the team has followed these steps by hand yet, so report what happens)
 1. Install **Xcode** from the App Store and open it once to install the iOS platform. Or run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer && sudo xcodebuild -runFirstLaunch && xcodebuild -downloadPlatform iOS`.
 2. Install Flutter 3.47.7 for macOS and run `flutter doctor`. The Xcode line should be green. CocoaPods isn't needed: every iOS plugin we use, Readium included, comes in through Swift Package Manager, which is on by default in Flutter 3.47.
 3. `open -a Simulator`, then `flutter run`. The first build downloads Readium's Swift toolkit, which takes a few minutes.
@@ -268,17 +268,17 @@ Everything stays on the device. There's no server: LLM calls (other features) go
 
 ## Testing
 
-`flutter test --exclude-tags live` runs 218 tests (all pass, also in CI). The reader's share:
+The reader's tests are below. The total count is in [testing.md](testing.md#current-status).
 
-| Test file | What it covers | Tests |
-| :--- | :--- | ---: |
-| `test/home/read_screen_test.dart` | Loading/error states, resume, saving, chapter title, contents sheet, page buttons, retry, dispose and book switch during open. Uses a fake reader. | 24 |
-| `test/reader/readium_session_test.dart` | The adapter against a fake Readium platform: duplicate locators, last page = 1.0, jumps, open/close ordering, a never-listened close not hanging | 16 |
-| `test/reader/readium_reader_service_test.dart` | Locator ↔ position mapping, href formats seen on the device, TOC flattening | 19 |
-| `test/reader/position_normalizer_test.dart` | Clamping, snapping, chapter end at 1.0, non-linear items, jumps, end of book | 30 |
-| `test/reader/reading_position_store_test.dart` | Restart, corrupt/missing files, leftover temp files, rapid saves, failed writes, keeping other keys | 33 |
-| `test/reader/epub_sections_test.dart` | Spine order, non-linear items, text extraction, `spineIndexOf`, alignment of reader and text indexes | 26 |
-| `test/reader/reader_position_test.dart`, `test/library/epub_package_test.dart` | JSON round trips, the shared parser | 11 |
+| Test file | What it covers |
+| :--- | :--- |
+| `test/home/read_screen_test.dart` | Loading/error states, resume, saving, chapter title, contents sheet, page buttons, retry, dispose and book switch during open. Uses a fake reader. |
+| `test/reader/readium_session_test.dart` | The adapter against a fake Readium platform: duplicate locators, last page = 1.0, jumps, open/close ordering, a never-listened close not hanging |
+| `test/reader/readium_reader_service_test.dart` | Locator ↔ position mapping, href formats seen on the device, TOC flattening |
+| `test/reader/position_normalizer_test.dart` | Clamping, snapping, chapter end at 1.0, non-linear items, jumps, end of book |
+| `test/reader/reading_position_store_test.dart` | Restart, corrupt/missing files, leftover temp files, rapid saves, failed writes, keeping other keys |
+| `test/reader/epub_sections_test.dart` | Spine order, non-linear items, text extraction, `spineIndexOf`, alignment of reader and text indexes |
+| `test/reader/reader_position_test.dart`, `test/library/epub_package_test.dart` | JSON round trips, the shared parser |
 
 Test EPUBs are built in memory by `test/library/test_epub.dart` (`buildEpub(chapters: [...])`); there are no binary fixtures.
 
@@ -290,14 +290,14 @@ Manual, Android emulator (Pixel 7, API 36), on Frankenstein from Gutenberg:
 - chapter end saved as exactly 1.0;
 - section indexes matching `readSectionTexts`.
 
-**Not tested yet:** iOS (needs a Mac), real phones, a 500,000-word book.
+**Not tested yet:** a 500,000-word book on a phone ([benchmarks.md](benchmarks.md) has desktop timings).
 
 ## Platforms and installing
 
 | Platform | Works? | Notes |
 | :--- | :--- | :--- |
-| Android 7+ (phone or emulator) | Yes, tested on an emulator | Easiest for testers |
-| iOS 15+ (iPhone or Simulator) | Should work, untested | Needs a Mac with Xcode to build |
+| Android 7+ (phone or emulator) | Yes, on an emulator and on real phones | Easiest for testers |
+| iOS 15+ (iPhone or Simulator) | See [testing.md](testing.md#current-status) | Needs a Mac with Xcode to build |
 | Mac (Apple Silicon) | Likely, untested | Runs the iOS build ("Designed for iPad") |
 | Windows / Linux desktop | No | Readium has no desktop toolkits |
 | Web | No | Our library uses `dart:io` files; the plugin's web mode would need a storage rewrite |
@@ -318,7 +318,7 @@ Options for letting the TA/professor install it easily:
 | The first position after opening overwrote the saved one (BUG-19, issue #59): the reader reported the start of the book before, or instead of, the saved place | The next open started at the beginning | Fixed: saving is held until the reader shows the saved position (same section, progression within 0.02), the reader is sent back once if it opens elsewhere, positions in the opened or saved section stay held, and a position in any other section ends the wait; see Save and resume |
 | Deleting a book leaves its position file | A tiny orphan file; re-importing the same book resumes there | Delete `reading_state/<id>.json` in `BookRepository.remove` |
 | Fonts/themes not adjustable | Accessibility | `EPUBPreferences` supports font size, family, line height and night mode; add a settings sheet |
-| iOS untested | Could hit a build or runtime difference | Kevin's Mac test (steps above); the plugin's iOS page info could be 1-based (then the 1.0 would come one page early, harmless) |
+| iOS-only differences | Could hit a build or runtime difference | Kevin's Mac test (steps above); the plugin's iOS page info could be 1-based (then the 1.0 would come one page early, harmless) |
 | Teammates need Android SDK 37 and AGP 9.1.1 | First build downloads more | Noted in README; the plugin needs it |
 
 ## Scaling
@@ -355,7 +355,7 @@ The scalability goal is to handle 500,000-word books without interrupting readin
 
 **What if the app crashes mid-save?** The temp file + rename means the old or the new position survives, never a corrupt mix. A corrupt or unknown file is ignored, and the book opens at the start.
 
-**Why is it Android-only right now?** It isn't. iOS uses the same code and config, but none of us can build it without a Mac, so it's untested. Desktop and web aren't supported by Readium.
+**Why is it Android-only right now?** It isn't. iOS uses the same code and config; where it has been tested is in [testing.md](testing.md#current-status). Desktop and web aren't supported by Readium.
 
 **What happens if flutter_readium is abandoned?** Only `readium_reader_service.dart` knows about it. A replacement means one new adapter (our own bridge to Readium Kotlin/Swift, or another renderer); the screen, storage and 200+ tests stay.
 

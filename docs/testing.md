@@ -3,6 +3,26 @@
 This page says what we test, how to run it, and how bugs are tracked. It extends the test plan in
 our living document (Process description → Test Plan & Bugs).
 
+## Current status
+
+Other pages link here for the test count and where the app has been tested, instead of
+repeating them. When these change, update them here.
+
+Checked on 2026-12-01, on `main` at `ee037e1`:
+
+- **Unit and widget tests:** 1,930 pass and 6 are skipped
+  (`flutter test --exclude-tags "live || benchmark"`). They cover 94.5% of `lib/`: see
+  [Code coverage](#code-coverage).
+- **Integration test, Android emulator** (weekly `acceptance.yml` run): last passed on
+  2026-11-16. The runs on 2026-11-23 and 2026-11-30 failed; on 2026-11-30, 1 of its 4 tests
+  failed.
+- **Integration test, iPhone simulator** (weekly `ios.yml` run): last passed on 2026-11-09,
+  4 of 4. On 2026-11-23, 1 of the 4 failed, and the runs on 2026-11-16 and 2026-11-30 hit the
+  workflow's 45-minute limit. On the simulator the reader shows no progress percentage
+  (issue #77).
+- **Real phones:** real users tried the app on real Android phones in the user study. A real
+  iPhone hasn't been tried yet.
+
 ## Test types
 
 | Type | What it checks | Where | Runs in CI? |
@@ -16,7 +36,7 @@ our living document (Process description → Test Plan & Bugs).
 | Benchmarks | A 500,000-word book stays fast enough | `flutter test --tags benchmark`, [benchmarks.md](benchmarks.md) | No (manual) |
 | Real-book corpus | 50 public-domain EPUBs and 24 broken variants | `flutter test --tags corpus`, [corpus-testing.md](corpus-testing.md) | No (needs the books) |
 | Story Map updates | The Dart port matches the story model lab, and a failed update changes nothing | `flutter test test/story_update`, [story-update.md](story-update.md) | Yes |
-| Manual | Usability sessions with outside readers | Not run yet | No |
+| Manual | Usability sessions with outside readers | A user study on real Android phones; what it found is in [bug-log.md](bug-log.md) | No |
 
 Tests use `flutter_test`, the test framework that ships with Flutter. It runs unit and widget
 tests with one command, so there is nothing else to install. `integration_test` is also part of
@@ -127,25 +147,29 @@ dart run tool/coverage/report.dart
 
 In CI, the same table is in the job summary and `coverage/lcov.info` is uploaded as an artifact.
 
-Result on 2026-11-04 (900 tests): **94.1%** of lines in `lib/` ran (4,508 of 4,792), and every
-file in `lib/` is loaded by at least one test.
+Result on 2026-12-01 (1,930 tests): **94.5%** of lines in `lib/` ran (11,260 of 11,914), and
+every file in `lib/` is loaded by at least one test.
 
 | Folder | Lines covered | % |
 | :--- | ---: | ---: |
-| `lib/reading` | 75 of 75 | 100.0% |
-| `lib/story_model` | 318 of 320 | 99.4% |
-| `lib/theme` | 56 of 57 | 98.2% |
+| `lib/reading` | 148 of 148 | 100.0% |
+| `lib/recap` | 33 of 33 | 100.0% |
+| `lib/theme` | 57 of 57 | 100.0% |
+| `lib/story_model` | 320 of 322 | 99.4% |
 | `lib/search` | 1,181 of 1,218 | 97.0% |
-| `lib/home` | 492 of 512 | 96.1% |
-| `lib/story_map` | 804 of 851 | 94.5% |
-| `lib/reader` | 555 of 598 | 92.8% |
-| `lib/notes` | 381 of 411 | 92.7% |
-| `lib/library` | 311 of 351 | 88.6% |
-| `lib/settings` | 318 of 365 | 87.1% |
-| `lib/main.dart` | 17 of 34 | 50.0% |
+| `lib/home` | 1,710 of 1,774 | 96.4% |
+| `lib/story_map` | 1,811 of 1,893 | 95.7% |
+| `lib/reader` | 890 of 936 | 95.1% |
+| `lib/story_update` | 2,520 of 2,664 | 94.6% |
+| `lib/notes` | 452 of 481 | 94.0% |
+| `lib/ask` | 874 of 938 | 93.2% |
+| `lib/settings` | 645 of 703 | 91.7% |
+| `lib/library` | 328 of 368 | 89.1% |
+| `lib/companion` | 274 of 342 | 80.1% |
+| `lib/main.dart` | 17 of 37 | 45.9% |
 
-The lowest are `main.dart` (the real keychain and file picker, which the tests replace) and the
-real-device parts of the reader, which only the emulator tests reach.
+The lowest are `main.dart` (the real keychain and file picker, which the tests replace) and
+`lib/companion` (the animated companion in Ask).
 
 ## Bug tracking
 
@@ -168,10 +192,6 @@ with causes and fixes is in [bug-log.md](bug-log.md): 48 bugs so far: 38 fixed, 
 ## Not tested yet
 
 - **Theories.** Deferred until after the beta.
-- **Usability sessions.** They need outside readers.
 - **The large-jump confirmation.** The rule is tested, but no screen asks the reader to confirm
   yet (issue #53).
-- **iOS on a real iPhone.** The integration test passes 4 of 4 on an iPhone simulator (GitHub
-  Actions run 41785464685), but nobody has tried the app on a real iPhone. On the simulator the
-  reader shows no progress percentage (issue #77). The force-quit, offline and privacy checks are
-  Android only.
+- **Force-quit, offline and privacy checks on iOS.** They run on Android only.
