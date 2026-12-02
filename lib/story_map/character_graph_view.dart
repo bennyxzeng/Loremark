@@ -257,6 +257,15 @@ class GraphLine {
 
 typedef GraphFilters = ({bool showGroups, bool showPlaces});
 
+/// What a screen reader says for the graph, given how many [names] and lines
+/// between them it shows.
+String _graphSemanticsLabel({required int names, required int connections}) {
+  String count(int n, String one) => '$n ${n == 1 ? one : '${one}s'}';
+  return 'Character graph: ${count(names, 'name')} and '
+      '${count(connections, 'connection')}. '
+      'The Characters tab lists them.';
+}
+
 /// The Story Map's relationship graph as of [snapshot] (UC5).
 ///
 /// Node positions come from the whole model, not just the snapshot, so nodes
@@ -451,18 +460,30 @@ class _CharacterGraphViewState extends State<CharacterGraphView> {
                       boundaryMargin: const EdgeInsets.all(double.infinity),
                       child: SizedBox.fromSize(
                         size: layout.size,
-                        child: GestureDetector(
-                          onTapUp: (details) =>
-                              _onTap(details.localPosition, nodes.values),
-                          child: CustomPaint(
-                            painter: _GraphPainter(
-                              nodes: nodes.values.toList(),
-                              edges: edges,
-                              view: _view,
-                              colors: theme.colorScheme,
-                              textStyle:
-                                  theme.textTheme.bodySmall ??
-                                  const TextStyle(),
+                        // The graph is only painted, so a screen reader has
+                        // nothing to read in it: say what it is and point to
+                        // the list that names everyone (issue #111).
+                        child: Semantics(
+                          label: _graphSemanticsLabel(
+                            names: nodes.length,
+                            connections: edges.length,
+                          ),
+                          child: GestureDetector(
+                            // A tap picks a circle by where it's drawn, which
+                            // a screen reader can't aim at.
+                            excludeFromSemantics: true,
+                            onTapUp: (details) =>
+                                _onTap(details.localPosition, nodes.values),
+                            child: CustomPaint(
+                              painter: _GraphPainter(
+                                nodes: nodes.values.toList(),
+                                edges: edges,
+                                view: _view,
+                                colors: theme.colorScheme,
+                                textStyle:
+                                    theme.textTheme.bodySmall ??
+                                    const TextStyle(),
+                              ),
                             ),
                           ),
                         ),

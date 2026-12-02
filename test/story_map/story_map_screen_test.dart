@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loremark/story_map/chapter_digest_view.dart';
 import 'package:loremark/story_map/character_card_view.dart';
@@ -66,6 +67,29 @@ void main() {
 
     expect(find.text('Known by the end of Chapter 2: The Letter'), findsOne);
     expect(find.byType(CharacterGraphView), findsOne);
+  });
+
+  // Issue #111: TalkBack read the graph as "unlabeled".
+  testWidgets('a screen reader hears what the graph is, not a bare button', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await pumpStoryMap(tester);
+
+    final graph = find.bySemanticsLabel(
+      RegExp(r'^Character graph: \d+ names? and \d+ connections?\. '),
+    );
+    expect(graph, findsOne);
+    // A double-tap would land on whatever is drawn mid-graph; the
+    // Characters tab is the way in instead.
+    expect(
+      tester
+          .getSemantics(graph)
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isFalse,
+    );
+    semantics.dispose();
   });
 
   testWidgets('character list follows the chapter slider', (tester) async {
