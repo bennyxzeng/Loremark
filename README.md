@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="USER_MANUAL.md">User manual</a>
+</p>
+
+<p align="center">
   <a href="#what-works-in-the-final-release"><strong>What works in the final release</strong></a>
   &nbsp; · &nbsp;
   <a href="#getting-started">Getting started</a>
