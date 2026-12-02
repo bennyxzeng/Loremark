@@ -133,6 +133,11 @@ class ReadingProgressTracker {
       _furthest = position;
     }
     if (position <= _boundary) {
+      // A new renderer report can refine the total for a boundary saved at
+      // the same position, such as a last page saved with its starting total.
+      if (position == _boundary && totalProgression != null) {
+        _boundaryTotal = totalProgression;
+      }
       _pendingJump = null;
       _flippedAhead = false;
       return;

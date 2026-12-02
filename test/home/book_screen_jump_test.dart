@@ -142,6 +142,26 @@ void main() {
     expect(store.progressSaves, isEmpty);
   });
 
+  testWidgets('refreshes the saved fill when the last page reports 100%', (
+    tester,
+  ) async {
+    const end = TextPosition(5, 1);
+    store = FakeReadingPositionStore(
+      positions: {book.id: const ReaderPosition(5, 1, totalProgression: 0.9)},
+    )..progress[book.id] = (furthest: end, boundary: end, boundaryTotal: 0.9);
+    await pumpBook(tester);
+    final bar = find.byType(BoundaryBar);
+    final fill = find.byKey(const ValueKey('boundary-fill'));
+    expect(tester.getSize(fill).width, lessThan(tester.getSize(bar).width));
+
+    await moveTo(tester, const ReaderPosition(5, 1, totalProgression: 1));
+
+    expect(find.text('100%'), findsOneWidget);
+    expect(tester.getSize(fill).width, tester.getSize(bar).width);
+    expect(store.progressSaves.single, (book.id, end, end, 1.0));
+    expect(find.text(question), findsNothing);
+  });
+
   group('a jump ahead', () {
     testWidgets('asks and keeps the boundary', (tester) async {
       await pumpBook(tester);

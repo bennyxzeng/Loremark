@@ -215,6 +215,9 @@ class _ReadiumSession implements EpubReaderSession {
   final List<SpineItem> _spine;
   final String _epubPath;
   final PositionNormalizer _normalizer;
+  late final int _lastLinearSection = _spine.lastIndexWhere(
+    (item) => item.linear,
+  );
   late final StreamSubscription<Locator> _locatorSubscription;
   late final StreamSubscription<ReadiumReaderStatus> _statusSubscription;
   bool _closed = false;
@@ -292,7 +295,11 @@ class _ReadiumSession implements EpubReaderSession {
     // Tracked before the checks below, so a dropped duplicate still counts.
     final previousHadPageInfo = _lastHadPageInfo;
     _lastHadPageInfo = _hasPageInfo(locator.locations);
-    final raw = positionFromLocator(locator, _indexOf);
+    final raw = positionFromLocator(
+      locator,
+      _indexOf,
+      lastLinearSection: _lastLinearSection,
+    );
     final pages = locator.locations?.additionalProperties['totalPages'];
     if (raw != null && pages is int && pages > 0) {
       _sectionPages[raw.sectionIndex] = pages;
@@ -687,20 +694,24 @@ List<TocEntry> tocEntriesFromLinks(
 /// The position [locator] stands for, or null if its href isn't a spine item.
 ///
 /// On the last page of a section the progression is exactly 1.0. Readium
-/// reports where the page starts, which never reaches 1.0, so the plugin's
-/// page count is used instead; otherwise the end of the book could never
-/// count as finished.
+/// reports where the page starts, so the plugin's page count is used to
+/// recognize the last page. On the last page of the last linear section,
+/// the whole book is also at 1.0.
 ReaderPosition? positionFromLocator(
   Locator locator,
-  int? Function(String href) indexOf,
-) {
+  int? Function(String href) indexOf, {
+  int? lastLinearSection,
+}) {
   final sectionIndex = indexOf(locator.href);
   if (sectionIndex == null) return null;
   final locations = locator.locations;
+  final lastPage = isLastPage(locations);
   return ReaderPosition(
     sectionIndex,
-    isLastPage(locations) ? 1.0 : locations?.progression ?? 0,
-    totalProgression: locations?.totalProgression,
+    lastPage ? 1.0 : locations?.progression ?? 0,
+    totalProgression: lastPage && sectionIndex == lastLinearSection
+        ? 1.0
+        : locations?.totalProgression,
   );
 }
 

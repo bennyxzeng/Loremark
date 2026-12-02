@@ -248,8 +248,8 @@ class _BookScreenState extends State<BookScreen> {
     }
   }
 
-  /// Moves the boundary with the reader and saves it when it or the furthest
-  /// position changes. A jump too far ahead is asked about once, as it
+  /// Moves the boundary with the reader and saves changes to it or the
+  /// furthest position. A jump too far ahead is asked about once, as it
   /// happens; reading on past it only shows on the bar. So do pages flipped
   /// through, since the reader knows they flipped.
   void _trackProgress(
@@ -259,6 +259,7 @@ class _BookScreenState extends State<BookScreen> {
   ) {
     final furthest = progress.furthest;
     final boundary = progress.boundary;
+    final boundaryTotal = progress.boundaryTotal;
     final wasAhead = progress.pendingJump != null;
     progress.updatePosition(
       TextPosition(position.sectionIndex, position.progression),
@@ -266,7 +267,9 @@ class _BookScreenState extends State<BookScreen> {
       totalProgression: position.totalProgression,
       at: at,
     );
-    if (progress.furthest != furthest || progress.boundary != boundary) {
+    if (progress.furthest != furthest ||
+        progress.boundary != boundary ||
+        progress.boundaryTotal != boundaryTotal) {
       unawaited(_saveProgress(progress));
     }
     _showPlace(progress);

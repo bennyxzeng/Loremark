@@ -184,6 +184,7 @@ void main() {
     String name, {
     String? chapterOne,
     int words = 0,
+    bool trailingNonLinear = false,
   }) async {
     final path = '${temp.path}/$name';
     String body(int i) {
@@ -196,7 +197,12 @@ void main() {
       buildEpub(
         chapters: [
           for (var i = 0; i < _hrefs.length; i++)
-            EpubChapter(id: 'c$i', fileName: 'ch$i.xhtml', body: body(i)),
+            EpubChapter(
+              id: 'c$i',
+              fileName: 'ch$i.xhtml',
+              body: body(i),
+              linear: !trailingNonLinear || i < _hrefs.length - 1,
+            ),
         ],
       ),
     );
@@ -556,6 +562,33 @@ void main() {
       await send([_bare(1, 0.75), _full(1, 0.75, page: 3, pages: 4)]);
 
       expect(positions.last, const ReaderPosition(1, 1.0));
+    });
+
+    test('reports 100% on the last page of the last linear section', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final book = await writeBook('appendix.epub', trailingNonLinear: true);
+      final positions = collect(await open(book));
+
+      await send([_full(1, 0.9, page: 10, pages: 10, total: 0.65)]);
+      expect(
+        positions.last,
+        const ReaderPosition(1, 1, totalProgression: 0.65),
+      );
+
+      await send([_bare(2, 0.9, total: 0.9)]);
+      expect(
+        positions.last,
+        const ReaderPosition(2, 0.9, totalProgression: 0.9),
+      );
+
+      await send([_full(2, 0.9, page: 10, pages: 10, total: 0.9)]);
+      expect(positions.last, const ReaderPosition(2, 1, totalProgression: 1));
+
+      await send([_full(2, 0.8, page: 9, pages: 10, total: 0.8)]);
+      expect(
+        positions.last,
+        const ReaderPosition(2, 0.8, totalProgression: 0.8),
+      );
     });
 
     test('a jump from mid-chapter with page info is not a finish', () async {
