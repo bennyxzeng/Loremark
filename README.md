@@ -39,17 +39,17 @@ Its central idea is a **versioned story model**: a record of what was known at e
 
 ## What works in the final release
 
-These are the seven use cases that ship in the final release, numbered as in our living document, and where each one stands. Use case #2, the Theory tracker, is now a [future plan](#future-plans).
+These are the seven use cases that ship in the final release and where each one stands. The Theory tracker is now a [future plan](#future-plans).
 
-| # | Use case | Status | What you can do today |
-| :--- | :--- | :--- | :--- |
-| 1 | **Get a recap when you come back** | **Operational** | When you open a book, a pop-up offers a recap up to where you stopped. **Catch me up** opens Ask on a new conversation that starts with the recap: numbered moments with citations to the book. Ask follow-up questions right there. **Keep reading** closes it until the app restarts. If you skipped ahead without counting it as read, the recap stops where you really stopped. Needs a Story Map and an API key. See [docs/opening-recap.md](docs/opening-recap.md). |
-| 3 | **Take notes and highlights** | **Operational** | Select text in the reader and choose **Highlight**, **Add note** or **Copy**. Highlights are yellow, and notes can be green, blue or pink. They are drawn on the page and stay there as you turn pages. Tap one on the page to edit or remove it; if two cover the same words, Loremark asks which one you mean. Empty notes can't be saved, and deleting asks first. The Notes tab lists every note by chapter, with search, a color filter and an **All / Notes / Highlights** toggle. Tap a note to jump back to its passage. |
-| 4 | **Look up a character** | **Operational** | A searchable list of the characters you have met, and a card for each one showing what is known as of the chosen chapter: description, relationships, events and first appearance. Opening a card by tapping a name in the reader isn't in yet. |
-| 5 | **Explore the character graph** | **Operational** | A relationship graph of the characters, with a chapter slider. Move the slider back and facts from later chapters disappear, and relationship labels go back to how the book described them then. **Overview** lists what was new in the chapter selected by the slider. Tap a character to open their card. Updates can take a few minutes per section. You can keep reading while they run. |
-| 6 | **Ask about the story** | **Operational** | Ask a question in the Ask tab. The AI sees the page you are on and the few before it, and looks the rest up in the Story Map, up to the end of that page and no further. If the answer isn't known yet at your point in the story, it says so. Answers stream in and cite the paragraphs they come from: tap a number to read it, then **Open in book** to go there. Pick Ask's model and effort in Settings, apart from Story Map updates. See [docs/ask.md](docs/ask.md). |
-| 7 | **Connect your own AI key** | **Operational** | On first launch, connect an OpenAI or DeepSeek API key. Loremark checks the key with the provider and keeps it in the phone's secure storage. In Settings you can save up to five keys, name them, and switch between them; the key in use can't be switched or removed while a Story Map update or an Ask answer is running on it. **Skip for now** still lets you read and take notes, with Ask and the Story Map locked until you add a key. |
-| 8 | **Search what you've read** | **Operational** | Tap Search in the Read tab. The sheet shows how far it searches ("Searching what you've read, through Chapter 7"). Results are grouped by chapter, best match first, with the matched words marked. Part of a word matches longer words, and quotes match an exact phrase. Matches later in the book are never shown or hinted at. Tap a result to jump there with the passage highlighted. The first search builds an index that is saved on the phone. |
+| Use case | Status | What you can do today |
+| :--- | :--- | :--- |
+| **Get a recap when you come back** | **Operational** | When you open a book, a pop-up offers a recap up to where you stopped. **Catch me up** opens Ask on a new conversation that starts with the recap: numbered moments with citations to the book. Ask follow-up questions right there. **Keep reading** closes it until the app restarts. If you skipped ahead without counting it as read, the recap stops where you really stopped. Needs a Story Map and an API key. See [docs/opening-recap.md](docs/opening-recap.md). |
+| **Take notes and highlights** | **Operational** | Select text in the reader and choose **Highlight**, **Add note** or **Copy**. Highlights are yellow, and notes can be green, blue or pink. They are drawn on the page and stay there as you turn pages. Tap one on the page to edit or remove it; if two cover the same words, Loremark asks which one you mean. Empty notes can't be saved, and deleting asks first. The Notes tab lists every note by chapter, with search, a color filter and an **All / Notes / Highlights** toggle. Tap a note to jump back to its passage. |
+| **Look up a character** | **Operational** | A searchable list of the characters you have met, and a card for each one showing what is known as of the chosen chapter: description, relationships, events and first appearance. Opening a card by tapping a name in the reader isn't in yet. |
+| **Explore the character graph** | **Operational** | A relationship graph of the characters, with a chapter slider. Move the slider back and facts from later chapters disappear, and relationship labels go back to how the book described them then. **Overview** lists what was new in the chapter selected by the slider. Tap a character to open their card. Updates can take a few minutes per section. You can keep reading while they run. |
+| **Ask about the story** | **Operational** | Ask a question in the Ask tab. The AI sees the page you are on and the few before it, and looks the rest up in the Story Map, up to the end of that page and no further. If the answer isn't known yet at your point in the story, it says so. Answers stream in and cite the paragraphs they come from: tap a number to read it, then **Open in book** to go there. Pick Ask's model and effort in Settings, apart from Story Map updates. See [docs/ask.md](docs/ask.md). |
+| **Connect your own AI key** | **Operational** | On first launch, connect an OpenAI or DeepSeek API key. Loremark checks the key with the provider and keeps it in the phone's secure storage. In Settings you can save up to five keys, name them, and switch between them; the key in use can't be switched or removed while a Story Map update or an Ask answer is running on it. **Skip for now** still lets you read and take notes, with Ask and the Story Map locked until you add a key. |
+| **Search what you've read** | **Operational** | Tap Search in the Read tab. The sheet shows how far it searches ("Searching what you've read, through Chapter 7"). Results are grouped by chapter, best match first, with the matched words marked. Part of a word matches longer words, and quotes match an exact phrase. Matches later in the book are never shown or hinted at. Tap a result to jump there with the passage highlighted. The first search builds an index that is saved on the phone. |
 
 These features support the use cases above, and all of them work in the final release:
 
@@ -73,40 +73,31 @@ Taking notes and highlights, with the setup it needs, runs through every major p
 
 ```mermaid
 flowchart TB
-    subgraph APP["Loremark app: Flutter, one codebase for Android and iOS"]
-        direction TB
-        subgraph READ["Reading"]
-            direction TB
-            IMP["<b>Import EPUB</b><br/>DRM-free<br/>id = SHA-256"] --> LIB[("<b>Library on the phone</b><br/>library.json, books/")]
-            LIB --> RDR["<b>Readium reader</b><br/>flutter_readium behind<br/>EpubReaderService<br/>pages, contents, highlights"]
-            RDR --> POS[("<b>Reading position</b><br/>reading_state/<br/>every page turn")]
-            RDR -->|select text| NOTES[("<b>Notes and highlights</b><br/>notes/, never<br/>story facts")]
-            POS -->|cutoff| SRCH["<b>Search up to your furthest page</b><br/>BM25, search_index/"]
-            POS --> TRK["<b>ReadingProgressTracker</b><br/>sets the AI boundary,<br/>asks before big jumps"]
-            NOTES --> NTAB["<b>Notes tab</b><br/>by chapter, search,<br/>color filter"]
-            NTAB -->|tap a note| RDR
-        end
-        subgraph AI["AI requests"]
-            direction TB
-            KEY["<b>Your AI key</b><br/>OpenAI or DeepSeek"] -->|checked| SEC[("<b>Secure storage</b><br/>Keychain / Keystore")]
-            SEC --> LOCK["<b>AI lock + offline banner</b><br/>needs key + connection"]
-            RECAP["<b>Opening recap</b><br/>recent key events<br/>up to your position"] -->|Catch me up| ASK["<b>Ask tab: AI chat</b><br/>answers from what<br/>you have read"]
-            ASK --> COORD["<b>AI request coordinator</b><br/>Story Map updates (StoryUpdater),<br/>recaps, answers; schema +<br/>validation before anything<br/>is shown or saved"]
-            CTX["<b>ContextManager</b><br/>passages before the boundary<br/>(PassageExtractor) + story facts"] -->|context| COORD
-            COORD -->|request| API["<b>API management</b><br/>Responses API client<br/>15 min timeout<br/>no automatic retries"]
-        end
-        subgraph MAP["Story Map"]
-            direction LR
-            SM[("<b>Versioned story model</b><br/>story_models/<br/>revisions never rewritten")] --> SNAP["<b>Snapshot at the chosen chapter</b><br/>hides later facts"]
-            SNAP --> CARDS["<b>Story Map and character cards</b><br/>graph, slider, list<br/>tap a name to open a card"]
-        end
-        TRK ~~~ KEY
-        SRCH ~~~ RECAP
-        NTAB ~~~ CTX
-        COORD -->|validated new revision| MAP
-        MAP -->|Update| COORD
+    subgraph READ["Reading"]
+        direction LR
+        IMP[Import EPUB] --> LIB[(Library)] --> RDR[Readium reader]
+        RDR --> POS[(Reading position)]
+        RDR -->|select text| NOTES[(Notes and highlights)]
+        POS -->|cutoff| SRCH[Search what you've read]
+        POS --> TRK[Progress tracker]
+        NOTES --> NTAB[Notes tab]
+        NTAB -->|tap a note| RDR
     end
-    API <-->|HTTPS + your key, JSON answers| LLM["<b>External LLM provider</b><br/>OpenAI or DeepSeek<br/>no Loremark server"]
+    subgraph AI["AI requests"]
+        KEY[Your AI key] -->|checked| SEC[(Secure storage)] --> LOCK[AI lock + offline banner]
+        RECAP[Opening recap] -->|Catch me up| ASK[Ask tab]
+        ASK --> COORD[AI request coordinator]
+        CTX[Context: passages before the boundary + story facts] -->|context| COORD
+        COORD -->|request| API[API management]
+    end
+    subgraph MAP["Story Map"]
+        direction LR
+        SM[(Versioned story model)] --> SNAP[Snapshot at the chosen chapter] --> CARDS[Graph and character cards]
+    end
+    READ ~~~ KEY & RECAP & CTX
+    COORD -->|validated new revision| MAP
+    MAP -->|Update| COORD
+    API <-->|HTTPS + your key| LLM[External LLM provider: OpenAI or DeepSeek]
 
     classDef reading fill:#fed9a0,stroke:#b8862f,color:#2b2116;
     classDef ai fill:#b9d9f9,stroke:#3d6e99,color:#14273a;
@@ -116,11 +107,11 @@ flowchart TB
     class KEY,SEC,LOCK,RECAP,ASK,COORD,CTX,API ai;
     class SM,SNAP,CARDS story;
     class LLM provider;
-    style APP fill:transparent,stroke:#555555,color:#888888
     style READ fill:#fff4e5,stroke:#b8862f,color:#9a5f12
     style AI fill:#eef5fe,stroke:#3d6e99,color:#264d70
     style MAP fill:#eef8ec,stroke:#467a4a,color:#2f5e33
 ```
+
 
 | Part | What we use |
 | :--- | :--- |
@@ -141,8 +132,8 @@ flowchart TB
 
 ## Future Plans
 
-- A Theory tracker that checks your guesses as the story reveals more. This is use case #2 in our living document, moved to a future plan for the final release.
-- Confusion detection that notices rereading and stalls and offers a nudge (in progress)
+- A Theory tracker that checks your guesses as the story reveals more.
+- Confusion detection that notices rereading and stalls and offers a nudge
 - An AI-generated map of the story's world, and, if time allows, training our own model.
 
 ## Testing
