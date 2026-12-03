@@ -31,8 +31,8 @@ import 'package:loremark/story_update/story_updater.dart';
 /// - `--dry-run` prints what the first request would send.
 /// - `--tool=<name> --args=<json>` runs one lookup and prints its answer.
 ///
-/// Otherwise the provider's key comes from DEEPSEEK_API_KEY or OPENAI_API_KEY,
-/// and is never printed or saved. One question can take up to `--max-rounds`
+/// Otherwise the key comes from OPENAI_API_KEY, DEEPSEEK_API_KEY, or
+/// GEMINI_API_KEY. One question can take up to `--max-rounds`
 /// paid requests (default $maxAskRounds).
 Future<void> main(List<String> args) async {
   String? option(String name) => args
@@ -89,8 +89,11 @@ Future<void> main(List<String> args) async {
   );
   final effortName = option('effort');
   final effort = effortName == null
-      ? null
+      ? (choice.usesGemini ? defaultStoryEffort : null)
       : StoryEffort.values.byName(effortName);
+  if (choice.usesGemini && !choice.efforts.contains(effort)) {
+    _fail('${choice.id} does not support --effort=$effortName');
+  }
   final prompt = File('assets/chat/$askPromptName').readAsStringSync();
   final question = required('question');
 

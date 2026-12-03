@@ -57,12 +57,14 @@ void main() {
   StoryUpdateRequest request({
     String? section = 'section-002',
     bool checkQuotes = false,
+    StoryModelChoice model = StoryModelChoice.deepseekFlash,
+    StoryEffort effort = StoryEffort.high,
   }) => StoryUpdateRequest(
     epubPath: '$goldenDir/story.epub',
     storePath: storePath,
     runsPath: runsPath,
-    model: StoryModelChoice.deepseekFlash,
-    effort: StoryEffort.high,
+    model: model,
+    effort: effort,
     checkQuotes: checkQuotes,
     prompt: prompt,
     schemaText: schemaText,
@@ -96,6 +98,217 @@ void main() {
         (readJson(run, 'run.json')['source'] as JsonMap)['section_id'] ==
         sectionId,
   );
+
+  group('Gemini update', () {
+    const hydrogen = StoryModelChoice.gemini4Hydrogen;
+    const neon = StoryModelChoice.gemini4Neon;
+
+    test('each effort resolves to the REST enum for both Gemini models', () {
+      for (final model in [hydrogen, neon]) {
+        for (final (effort, expected) in [
+          (StoryEffort.low, 'LOW'),
+          (StoryEffort.medium, 'MEDIUM'),
+          (StoryEffort.high, 'HIGH'),
+          (StoryEffort.xhigh, 'XHIGH'),
+          (StoryEffort.none, 'HIGH'),
+        ]) {
+          final prepared = prepareStoryUpdate(
+            request(model: model, effort: effort),
+          )!;
+          final config = jsonDecode(prepared.body)['generationConfig'];
+          expect(config['thinkingConfig'], {'thinkingLevel': expected});
+        }
+      }
+    });
+
+    StoryHttpResponse response(Object delta) {
+      final json = jsonEncode(delta);
+      return StoryHttpResponse(
+        200,
+        jsonEncode({
+          'responseId': 'gemini-response',
+          'candidates': [
+            {
+              'finishReason': 'STOP',
+              'content': {
+                'role': 'model',
+                'parts': [
+                  {'thought': true, 'text': 'internal $_apiKey'},
+                  {'text': json.substring(0, 12)},
+                  {'text': json.substring(12)},
+                ],
+              },
+            },
+          ],
+          'usageMetadata': {
+            'promptTokenCount': 10,
+            'cachedContentTokenCount': 2,
+            'candidatesTokenCount': 20,
+            'thoughtsTokenCount': 5,
+            'totalTokenCount': 35,
+          },
+        }),
+        requestId: 'request-$_apiKey',
+      );
+    }
+
+    test('validates, checks quotes, merges and archives both models', () async {
+      final start = await update(request(model: hydrogen, checkQuotes: true), (
+        url,
+        headers,
+        body,
+      ) async {
+        expect(
+          url.toString(),
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent',
+        );
+        expect(headers['x-goog-api-key'], _apiKey);
+        expect(headers['authorization'], isNull);
+        expect(body, isNot(contains(_apiKey)));
+        final payload = jsonDecode(body) as JsonMap;
+        expect(payload['systemInstruction']['parts'].single['text'], prompt);
+        final config = payload['generationConfig'] as JsonMap;
+        expect(config['responseMimeType'], 'application/json');
+        expect(config['responseJsonSchema'], jsonDecode(schemaText));
+        expect(config['thinkingConfig'], {'thinkingLevel': 'HIGH'});
+        return response(chapter1Delta);
+      });
+      expect(start.committed, isTrue, reason: '${start.issues}');
+      final next = await update(
+        request(section: null, model: neon, effort: StoryEffort.xhigh),
+        (url, _, body) async {
+          expect(url.path, endsWith('gemini-4-neon:generateContent'));
+          expect(body, contains('"thinkingLevel":"XHIGH"'));
+          expect(body, contains('PRIOR_STORY_MODEL (revision 1;'));
+          expect(body, contains('Section ID: section-003'));
+          return response(chapter2Delta);
+        },
+      );
+      expect(next.revision, 2, reason: '${next.issues}');
+      expect(next.usage, containsPair('output_tokens', 25));
+      expect(next.usage, containsPair('total_tokens', 35));
+      final run = runOf('section-003');
+      expect(
+        readJson(run, 'request.json')['endpoint'],
+        'POST /gemini-4-neon:generateContent',
+      );
+      expect(readJson(run, 'delta.candidate.json'), chapter2Delta);
+      expect(
+        readJson(run, 'run.json')['response']['request_id'],
+        'request-[API key removed]',
+      );
+      for (final folder in runs()) {
+        for (final file in folder.listSync(recursive: true).whereType<File>()) {
+          expect(
+            file.readAsStringSync(),
+            isNot(contains(_apiKey)),
+            reason: file.path,
+          );
+        }
+      }
+    });
+
+    test('cancels before the reply and archives the cancellation', () async {
+      final sent = Completer<void>();
+      final reply = Completer<StoryHttpResponse>();
+      final pending = update(request(model: hydrogen), (_, _, _) {
+        sent.complete();
+        return reply.future;
+      });
+      await sent.future;
+      StoryUpdater.cancel('book');
+      expect((await pending).status, 'cancelled');
+      reply.complete(response(chapter1Delta));
+      expect(readStoryModel(storePath), isNull);
+      expect(readJson(runs().single, 'run.json')['status'], 'cancelled');
+    });
+
+    final failures = <(String, String, String, StoryHttpPost)>[
+      (
+        'network',
+        'api_error',
+        'network',
+        (_, _, _) async => throw const SocketException(_apiKey),
+      ),
+      (
+        'timeout',
+        'api_error',
+        'timeout',
+        (_, _, _) async => throw TimeoutException(_apiKey),
+      ),
+      for (final (code, category) in [
+        (400, 'authentication'),
+        (403, 'permission_denied'),
+        (429, 'rate_limit'),
+      ])
+        (
+          'HTTP $code',
+          'api_error',
+          category,
+          (_, _, _) async => StoryHttpResponse(
+            code,
+            jsonEncode({
+              'error': {
+                'message': 'Rejected $_apiKey',
+                if (code == 400)
+                  'details': [
+                    {'reason': 'API_KEY_INVALID'},
+                  ],
+              },
+            }),
+          ),
+        ),
+      for (final (reason, outcome) in [
+        ('SAFETY', 'refusal'),
+        ('MAX_TOKENS', 'incomplete'),
+      ])
+        (
+          reason,
+          outcome,
+          outcome,
+          (_, _, _) async => StoryHttpResponse(
+            200,
+            jsonEncode({
+              'candidates': [
+                {'finishReason': reason, 'finishMessage': _apiKey},
+              ],
+            }),
+          ),
+        ),
+      (
+        'blocked prompt',
+        'refusal',
+        'refusal',
+        (_, _, _) async => const StoryHttpResponse(
+          200,
+          '{"promptFeedback":{"blockReason":"SAFETY"}}',
+        ),
+      ),
+      (
+        'invalid delta',
+        'schema_invalid',
+        'schema',
+        (_, _, _) async => response({'unexpected': true}),
+      ),
+    ];
+    for (final (name, status, category, post) in failures) {
+      test('classifies $name and keeps the store unchanged', () async {
+        final result = await update(request(model: hydrogen), post);
+        expect(result.status, status);
+        if (status != 'schema_invalid') expect(result.category, category);
+        expect(result.message, isNot(contains(_apiKey)));
+        expect(readStoryModel(storePath), isNull);
+        for (final file
+            in runs().single.listSync(recursive: true).whereType<File>()) {
+          expect(
+            file.readAsStringSync(),
+            isNot(contains(_apiKey)),
+            reason: file.path,
+          );
+        }
+      });
+    }
+  });
 
   group('a successful update', () {
     test('keeps what the lab keeps', () async {

@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../gemini/gemini_api.dart';
 import '../story_update/story_api_client.dart';
 import '../story_update/story_book.dart' show JsonMap;
 
 /// How long a reply may go quiet before Ask gives up on it. A model can think
 /// for a while before its first word.
 const askIdleTimeout = Duration(minutes: 3);
+const _geminiIdleTimeout = Duration(minutes: 15);
 
 /// A reply as it streams in.
 class AskHttpReply {
@@ -36,21 +38,28 @@ typedef AskHttpPost = Future<AskHttpReply> Function(
 Future<AskHttpReply> postAskRequest(
   Uri url,
   Map<String, String> headers,
-  String body,
-) async {
+  String body, {
+  AskCancel? cancel,
+}) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 30);
+  final gemini = headers.containsKey(geminiKeyHeader);
+  void close() => client.close(force: true);
+  cancel?._attach(close);
   try {
     final request = await client.postUrl(url);
+    if (gemini) request.followRedirects = false;
     headers.forEach(request.headers.set);
     request.add(utf8.encode(body));
-    final response = await request.close().timeout(askIdleTimeout);
+    final response = await request.close().timeout(
+      gemini ? _geminiIdleTimeout : askIdleTimeout,
+    );
     return AskHttpReply(
       response.statusCode,
       response.transform(utf8.decoder),
-      () => client.close(force: true),
+      close,
     );
   } on Object {
-    client.close(force: true);
+    close();
     rethrow;
   }
 }
@@ -58,19 +67,20 @@ Future<AskHttpReply> postAskRequest(
 /// Stops a question that is under way: the request being read is dropped, and
 /// no other is sent.
 class AskCancel {
-  bool _cancelled = false;
+  final _cancelled = Completer<void>();
   void Function()? _close;
 
-  bool get cancelled => _cancelled;
+  bool get cancelled => _cancelled.isCompleted;
 
   void cancel() {
-    _cancelled = true;
+    if (cancelled) return;
+    _cancelled.complete();
     _close?.call();
   }
 
-  void _attach(void Function() close) {
+  void _attach(void Function()? close) {
     _close = close;
-    if (_cancelled) close();
+    if (cancelled) close?.call();
   }
 }
 
@@ -78,7 +88,7 @@ class AskCancel {
 class AskToolCall {
   const AskToolCall(this.callId, this.name, this.arguments);
 
-  final String callId;
+  final String? callId;
   final String name;
 
   /// JSON, as the model wrote it.
@@ -153,7 +163,7 @@ Stream<JsonMap> serverSentEvents(Stream<String> chunks) {
       );
 }
 
-/// Sends one streamed request to the Responses API at [url] and reads it to
+/// Sends one streamed request to the API at [url] and reads it to
 /// the end. Words of the final answer go to [onText] as they arrive.
 ///
 /// Never retries and never throws: every way it can end is an [AskRound].
@@ -161,19 +171,36 @@ Future<AskRound> streamAskRound({
   required String url,
   required String apiKey,
   required String body,
+  bool gemini = false,
   AskHttpPost post = postAskRequest,
   void Function(String delta)? onText,
   AskCancel? cancel,
 }) async {
   if (cancel?.cancelled ?? false) return AskRound('cancelled');
-  final AskHttpReply reply;
+  final AskHttpReply? received;
   try {
-    reply = await post(Uri.parse(url), {
-      HttpHeaders.authorizationHeader: 'Bearer $apiKey',
+    final uri = Uri.parse(url);
+    final headers = {
+      if (gemini)
+        geminiKeyHeader: apiKey
+      else
+        HttpHeaders.authorizationHeader: 'Bearer $apiKey',
       HttpHeaders.contentTypeHeader: 'application/json',
       HttpHeaders.acceptHeader: 'text/event-stream',
-    }, body);
+    };
+    final pending = identical(post, postAskRequest)
+        ? postAskRequest(uri, headers, body, cancel: cancel)
+        : post(uri, headers, body);
+    received = await Future.any<AskHttpReply?>([
+      pending.then((reply) {
+        if (!(cancel?.cancelled ?? false)) return reply;
+        reply.close();
+        return null;
+      }),
+      if (cancel != null) cancel._cancelled.future.then((_) => null),
+    ]);
   } on TimeoutException {
+    if (cancel?.cancelled ?? false) return AskRound('cancelled');
     return _failure('timeout', 'The request timed out');
   } on IOException catch (error) {
     if (cancel?.cancelled ?? false) return AskRound('cancelled');
@@ -184,10 +211,19 @@ Future<AskRound> streamAskRound({
       'invalid_request',
       'The request or its reply was not valid',
     );
+  } finally {
+    cancel?._attach(null);
+  }
+  final reply = received;
+  if (reply == null) return AskRound('cancelled');
+  if (cancel?.cancelled ?? false) {
+    reply.close();
+    return AskRound('cancelled');
   }
   // Ends the round once, however it ends, and lets go of the connection. The
   // stream's cancel isn't awaited: nothing more is wanted from it.
   final done = Completer<AskRound>();
+  final geminiRound = gemini ? _GeminiAskRound(apiKey, onText) : null;
   StreamSubscription<Object?>? subscription;
   Timer? idle;
   void end(AskRound round) {
@@ -195,6 +231,7 @@ Future<AskRound> streamAskRound({
     done.complete(round);
     idle?.cancel();
     unawaited(subscription?.cancel());
+    cancel?._attach(null);
     reply.close();
   }
 
@@ -203,23 +240,27 @@ Future<AskRound> streamAskRound({
   void stillTalking() {
     idle?.cancel();
     idle = Timer(
-      askIdleTimeout,
-      () => end(_failure('timeout', 'The reply went quiet')),
+      gemini ? _geminiIdleTimeout : askIdleTimeout,
+      () => end(
+        _failure('timeout', 'The reply went quiet')..usage = geminiRound?.usage,
+      ),
     );
   }
 
-  cancel?._attach(() => end(AskRound('cancelled')));
+  cancel?._attach(() => end(AskRound('cancelled')..usage = geminiRound?.usage));
   if (done.isCompleted) return done.future;
   stillTalking();
 
-  void failed(Object error) => end(switch (error) {
-    IOException() => _failure('network', '${error.runtimeType}'),
-    FormatException() => _failure(
-      'invalid_response_body',
-      'The reply is not text',
-    ),
-    _ => _failure('network', '${error.runtimeType}'),
-  });
+  void failed(Object error) => end(
+    (switch (error) {
+      IOException() => _failure('network', '${error.runtimeType}'),
+      FormatException() => _failure(
+        'invalid_response_body',
+        'The reply is not text',
+      ),
+      _ => _failure('network', '${error.runtimeType}'),
+    })..usage = geminiRound?.usage,
+  );
 
   if (reply.statusCode < 200 || reply.statusCode >= 300) {
     final text = StringBuffer();
@@ -235,9 +276,25 @@ Future<AskRound> streamAskRound({
           error: storyApiError(
             reply.statusCode,
             redactStoryKey(text.toString(), apiKey),
+            gemini: gemini,
+            apiKey: apiKey,
           ).error,
         ),
       ),
+      cancelOnError: true,
+    );
+    return done.future;
+  }
+
+  if (geminiRound != null) {
+    subscription = serverSentEvents(reply.body).listen(
+      (event) {
+        stillTalking();
+        final error = geminiRound.add(event);
+        if (error != null) end(error);
+      },
+      onError: failed,
+      onDone: () => end(geminiRound.finish()),
       cancelOnError: true,
     );
     return done.future;
@@ -293,6 +350,99 @@ Future<AskRound> streamAskRound({
     cancelOnError: true,
   );
   return done.future;
+}
+
+/// Gemini sends parts across events and may send usage after the finish reason.
+class _GeminiAskRound {
+  _GeminiAskRound(this._apiKey, this._onText);
+
+  final String _apiKey;
+  final void Function(String)? _onText;
+  final _parts = <JsonMap>[];
+  final _calls = <AskToolCall>[];
+  final _text = StringBuffer();
+  String _pendingText = '';
+  String? _reason;
+  String? _blocked;
+  JsonMap? usage;
+
+  AskRound? add(JsonMap event) {
+    try {
+      if (event['error'] case final Map error) {
+        final code = error['code'] as int?;
+        return AskRound(
+          'api_error',
+          error: storyApiError(
+            code ?? 500,
+            redactStoryKey(jsonEncode(event), _apiKey),
+            gemini: true,
+            apiKey: _apiKey,
+          ).error,
+        )..usage = usage;
+      }
+      usage = geminiUsage(event) ?? usage;
+      _blocked = geminiBlockReason(event) ?? _blocked;
+      final candidate = geminiCandidate(event);
+      _reason = (candidate?['finishReason'] as String?) ?? _reason;
+      for (final part in geminiParts(candidate)) {
+        _parts.add(part);
+        if (part['functionCall'] case final JsonMap call) {
+          _calls.add(
+            AskToolCall(
+              call['id'] as String?,
+              call['name'] as String,
+              jsonEncode(call['args'] ?? const {}),
+            ),
+          );
+        }
+        if (part['text'] case final String text when part['thought'] != true) {
+          _emit(text);
+        }
+      }
+    } on TypeError {
+      return _failure(
+        'invalid_response_body',
+        'The Gemini reply is not in the expected form.',
+      )..usage = usage;
+    }
+    return null;
+  }
+
+  void _emit(String delta, {bool finished = false}) {
+    var text = redactStoryKey(_pendingText + delta, _apiKey);
+    _pendingText = '';
+    // Keep only a possible prefix of the key until the next delta arrives.
+    if (!finished) {
+      for (var length = _apiKey.length - 1; length > 0; length--) {
+        final prefix = _apiKey.substring(0, length);
+        if (!text.endsWith(prefix)) continue;
+        _pendingText = prefix;
+        text = text.substring(0, text.length - length);
+        break;
+      }
+    }
+    if (text.isEmpty) return;
+    _text.write(text);
+    _onText?.call(text);
+  }
+
+  AskRound finish() {
+    if (_reason == null && _blocked == null) {
+      return _failure('network', 'The reply stopped before it finished')
+        ..usage = usage;
+    }
+    final finish = geminiFinish(reason: _reason, blockReason: _blocked);
+    if (finish.status == 'completed' || finish.status == 'incomplete') {
+      _emit('', finished: true);
+    }
+    return AskRound(finish.status, error: finish.error)
+      ..output = [
+        {'role': 'model', 'parts': _parts},
+      ]
+      ..calls = _calls
+      ..text = _text.toString()
+      ..usage = usage;
+  }
 }
 
 AskRound _failure(String category, String message) =>

@@ -61,6 +61,7 @@ void main() {
     expect(find.text('Books'), findsNothing);
     expect(find.text('OpenAI'), findsOne);
     expect(find.text('DeepSeek'), findsOne);
+    expect(find.text('Gemini'), findsOne);
   });
 
   testWidgets('the key is shown as dots', (tester) async {
@@ -103,6 +104,55 @@ void main() {
     expect(settings.hasKey, isFalse);
     expect(find.text('Connect an AI provider'), findsOne);
   });
+
+  for (final key in ['AIzaTestKey', 'AQ.test.key']) {
+    testWidgets('Google AI Studio key $key can be saved', (tester) async {
+      final settings = await pumpApp(tester);
+      await tester.tap(find.text('Gemini'));
+      await tester.pump();
+      expect(find.text('aistudio.google.com/apikey'), findsOne);
+      expect(find.textContaining('Google Cloud project'), findsOne);
+      expect(find.textContaining('ChatGPT Plus'), findsNothing);
+      expect(
+        tester.widget<TextField>(keyField()).decoration?.hintText,
+        'AQ… or AIza…',
+      );
+
+      await tester.enterText(keyField(), '  $key  ');
+      await tester.tap(find.text('Save key'));
+      await tester.pumpAndSettle();
+
+      expect(checked, [(AiProvider.gemini, key)]);
+      expect(settings.credentials?.provider, AiProvider.gemini);
+      expect(store.values['ai_key_${settings.credentials!.id}'], key);
+      expect(store.values['ai_keys'], isNot(contains(key)));
+    });
+  }
+
+  testWidgets(
+    'Gemini offers unchecked save only after the check is unreachable',
+    (tester) async {
+      final settings = await pumpApp(tester);
+      await tester.tap(find.text('Gemini'));
+      await tester.pump();
+      await tester.enterText(keyField(), 'AQ.test.key');
+      nextCheck = KeyCheck.rejected;
+      await tester.tap(find.text('Save key'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Gemini API permissions'), findsOne);
+      expect(find.text('Save without checking'), findsNothing);
+      expect(settings.hasKey, isFalse);
+
+      nextCheck = KeyCheck.unreachable;
+      await tester.tap(find.text('Save key'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Couldn’t reach Gemini'), findsOne);
+      await tester.tap(find.text('Save without checking'));
+      await tester.pumpAndSettle();
+      expect(settings.credentials?.apiKey, 'AQ.test.key');
+      expect(checked, hasLength(2));
+    },
+  );
 
   testWidgets('a key without the sk- prefix is caught before checking', (
     tester,
@@ -253,6 +303,42 @@ void main() {
       await pumpSettings(tester, provider: 'deepseek');
       expect(shown(storyModel, 'DeepSeek Flash'), findsOne);
       expect(find.text('GPT-6.1 Terra'), findsNothing);
+    });
+
+    testWidgets('Gemini offers both models and four efforts for each feature', (
+      tester,
+    ) async {
+      final settings = await pumpSettings(tester);
+      await settings.setStoryModel(StoryModelChoice.gpt61Sol);
+      await settings.setStoryEffort(StoryEffort.max);
+      await settings.setChatEffort(StoryEffort.none);
+      final openai = settings.credentials!;
+      await settings.add(AiProvider.gemini, 'AQ.test.key');
+      await tester.pumpAndSettle();
+      for (final field in [storyModel, askModel]) {
+        expect(shown(field, 'Gemini 4 Hydrogen'), findsOne);
+        await pick(tester, field, 'Gemini 4 Neon');
+      }
+      expect(settings.storyModel, StoryModelChoice.gemini4Neon);
+      expect(settings.chatModel, StoryModelChoice.gemini4Neon);
+      for (final field in [storyEffort, askEffort]) {
+        expect(shown(field, 'High'), findsOne);
+        await tester.tap(dropdown(field));
+        await tester.pumpAndSettle();
+        for (final label in ['Low', 'Medium', 'High', 'Extra high']) {
+          expect(find.text(label), findsWidgets);
+        }
+        expect(find.text('None'), findsNothing);
+        expect(find.text('Max'), findsNothing);
+        await tester.tap(find.text('Extra high').last);
+        await tester.pumpAndSettle();
+      }
+      expect(settings.storyEffort, StoryEffort.xhigh);
+      expect(settings.chatEffort, StoryEffort.xhigh);
+      await settings.activate(openai.id);
+      await tester.pumpAndSettle();
+      expect(shown(storyModel, 'GPT-6.1 Terra'), findsOne);
+      expect(shown(askModel, 'GPT-6.1 Terra'), findsOne);
     });
 
     testWidgets('the reader picks the reasoning effort, high by default', (

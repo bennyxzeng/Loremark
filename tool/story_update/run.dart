@@ -16,8 +16,8 @@ import 'package:loremark/story_update/story_updater.dart';
 /// `--section` is where a new store starts, or a later section to skip ahead to
 /// (without it, the next section). `--out` is a folder to keep run folders in,
 /// each holding what the app keeps about an update. `--dry-run` sends nothing.
-/// Otherwise the provider's key comes from DEEPSEEK_API_KEY or OPENAI_API_KEY,
-/// and is never printed or saved.
+/// Otherwise the key comes from OPENAI_API_KEY, DEEPSEEK_API_KEY, or
+/// GEMINI_API_KEY and stays out of the run files.
 ///
 /// `--ledger=<file>` limits what a run may spend: it counts requests, and
 /// refuses to send once `--max-successes` updates have succeeded or
@@ -34,12 +34,18 @@ Future<void> main(List<String> args) async {
   final model = StoryModelChoice.values.firstWhere(
     (model) => model.id == required('model'),
   );
-  final effort = option('effort');
+  final effortName = option('effort');
+  final effort = effortName == null
+      ? (model.usesGemini ? defaultStoryEffort : null)
+      : StoryEffort.values.byName(effortName);
+  if (model.usesGemini && !model.efforts.contains(effort)) {
+    _fail('${model.id} does not support --effort=$effortName');
+  }
   final request = StoryUpdateRequest(
     epubPath: required('epub'),
     storePath: required('store'),
     model: model,
-    effort: effort == null ? null : StoryEffort.values.byName(effort),
+    effort: effort,
     checkQuotes: args.contains('--check-quotes'),
     prompt: File('assets/story_update/$updatePromptName').readAsStringSync(),
     schemaText: File('assets/story_update/story_delta.schema.json')
@@ -83,15 +89,17 @@ Future<void> main(List<String> args) async {
   ledger.beforeRequest();
 
   final started = Stopwatch()..start();
-  stdout.writeln('Calling ${model.id} (effort: ${effort ?? 'not sent'})...');
-  final call = await callResponsesApi(
+  stdout.writeln(
+    'Calling ${model.id} (effort: ${request.effort?.name ?? 'not sent'})...',
+  );
+  final call = await callStoryApi(
     model: model,
     apiKey: apiKey,
     body: prepared.body,
   );
   final outcome = finishStoryUpdate(prepared, call);
   final seconds = started.elapsedMilliseconds / 1000;
-  ledger.afterRequest(outcome, seconds, model.id, effort);
+  ledger.afterRequest(outcome, seconds, model.id, request.effort?.name);
 
   stdout.writeln('Time: ${seconds.toStringAsFixed(1)} s');
   stdout.writeln('Usage: ${jsonEncode(outcome.usage)}');

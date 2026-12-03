@@ -96,9 +96,10 @@ Two layers, because a capture alone cannot say which app sent a packet:
   - none of the marker phrases planted in each chapter appears in any packet;
   - nothing routable leaves the guest while airplane mode is on.
 
-With PR #58 the app can contact api.openai.com or api.deepseek.com, but only
-after the user saves a key. The harness never saves one, so the app must still
-make no requests during a run.
+The app contacts `api.openai.com`, `api.deepseek.com`, or
+`generativelanguage.googleapis.com` when the reader submits a key for
+verification or runs an AI task. The harness does neither, so the app must
+make no provider requests during a run.
 
 Proves: during the scripted session the app moved no bytes over the network,
 and the capture shows no destination outside the baseline and allow-list.

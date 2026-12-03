@@ -26,7 +26,7 @@
 
 **③ 同一个问题，在两个位置问。** 在《86》第 1 章末尾，Shin 还只叫「Undertaker」，是 Spearhead 战队的队长。这时问他的真名，Ask 会说故事还没有说出来。读到第 2 章几页之后，Shinei Nouzen 这个名字出现了，同一个问题就能得到答案。第 1 章时 Ask 并不是故意藏起真名，而是它能碰到的内容里根本没有这个名字。如果书里还没交代某件事，AI 会直接说还没交代，不会暗示「后面会揭晓」。
 
-**④ 对话。** 打开这本书，或者离开 Ask 超过 5 分钟再回来，都会开一段新对话；不到 5 分钟回来，就接着原来的聊。历史按钮（**Conversations**）列出这本书保存过的对话，可以接着聊，也可以删除。对话只存在你的手机上。问题只会用你自己的 key，发到你自己的 OpenAI 或 DeepSeek 账号。没有 Loremark 服务器。
+**④ 对话。** 打开这本书，或者离开 Ask 超过 5 分钟再回来，都会开一段新对话；不到 5 分钟回来，就接着原来的聊。历史按钮（**Conversations**）列出这本书保存过的对话，可以接着聊，也可以删除。对话只存在你的手机上。问题只会用你自己的 key，发到你自己的 OpenAI、DeepSeek 或 Gemini 账号。没有 Loremark 服务器。
 
 **图里的说法在代码里对应什么：**
 
@@ -160,11 +160,13 @@ f000293 · section-008 · reported · according to 佐伯沙弥香 [c001] | 沙�
 
 ## 请求
 
-`ask_stream.dart` 以 `stream: true` 调用服务商的 Responses API。逐字传回的文字只用来显示；工具调用、用量和回答是怎么结束的，都从最后一个事件里的完整回复读取。连续 3 分钟没有动静就放弃。
+`ask_stream.dart` 从两种接口接收服务器发送事件。OpenAI 和 DeepSeek 使用带 `stream: true` 的 Responses API，从最后一个事件读取工具调用、用量和状态。Gemini 使用 `streamGenerateContent?alt=sse`，通过 `x-goog-api-key` 发送密钥。客户端按顺序接收内容、即时显示正文，并记录结束原因与用量。OpenAI 和 DeepSeek 的空闲超时为 3 分钟，Gemini 为 15 分钟。
 
 在一个问题内部，每一轮请求的输出（推理过程、工具调用）会原样连同工具的结果一起发回去。最后一轮请求会带上 `tool_choice: none`，强制模型作答；工具列表照样发送，以保持请求开头不变。OpenAI 不保存任何内容（`store: false`），所以推理过程以加密形式传回（`include: ["reasoning.encrypted_content"]`）；发给 DeepSeek 时不带这些字段。已在 OpenAI 的 `gpt-6.1-terra` 上试过；DeepSeek 的 Responses API 文档里写了同样的函数调用和事件，但还没实际跑过。
 
-模型和推理强度在设置里选，和 Story Map 更新用的分开（`chat_model`、`chat_effort`）：用 OpenAI key 时可选 GPT-6.1 Terra 或 Sol，用 DeepSeek key 时是 DeepSeek Flash，每个模型只列出它支持的推理强度。
+Gemini 后续请求会按顺序带回模型内容和推理签名，并用一条用户消息回传当轮所有 `functionResponse`。最后一轮将 `functionCallingConfig.mode` 设为 `NONE`，要求模型直接作答。Gemini 的推理 token 计入输出用量。[Gemini GenerateContent REST 文档](https://aistudio.google.com/api-reference/generate-content)
+
+在设置里可以分别为 Ask 和 Story Map 更新选择模型及推理强度（Ask 使用 `chat_model` 和 `chat_effort`）。OpenAI 提供 GPT-6.1 Terra 和 Sol，DeepSeek 提供 DeepSeek Flash，Gemini 提供 Gemini 4 Hydrogen（默认）和 Gemini 4 Neon，两个 Gemini 模型都有 Low、Medium、High（默认）和 Extra high。
 
 一个问题可能的结局：
 
@@ -213,7 +215,7 @@ Ask 需要 API key 和网络连接，没有的话这个标签会被锁住。控�
 - 请求只发给读者自己的服务商，用读者自己的 key。内容包括提示词和概览、到目前为止的对话、最近几页，以及工具返回的内容。中间没有任何 Loremark 服务器。
 - 对话只保存在手机上，删除一本书时也会一起删除。
 - 每次请求都要花钱。一个问题是一次请求，再加上每一轮查询各一次，最多 10 次。失败了不会在读者不知情的情况下重试。
-- 之前的问答只发送问题和回答的文字，不发当时查过的页面和资料，所以历史不会太大。一个问题内部，每轮请求都是在上一轮的基础上往后追加；不同问题之间，对话也只在末尾增长。所以会缓存重复开头的服务商（OpenAI 和 DeepSeek 都会自动缓存）会对这部分少收费。两个问题之间翻了页的话，概览会变，共同的开头就会提前断开。
+- 之前的问答只发送问题和回答的文字，不发当时查过的页面和资料，所以历史不会太大。一个问题内部，每轮请求都是在上一轮的基础上往后追加；不同问题之间，对话也只在末尾增长。符合缓存条件的共同开头可以享受服务商的缓存折扣。两个问题之间翻了页的话，概览会变，共同的开头就会提前断开。
 - debug 和 profile 构建会为每个问题打印一行 `LOREMARK_ASK_USAGE`：结局、带了几组之前的问答、输入/缓存命中/输出 token 的合计，以及每轮请求的 `[输入, 缓存, 输出]`。在 iOS 模拟器上：
 
 ```bash
@@ -246,7 +248,7 @@ dart run tool/ask/run.dart --epub=book.epub --store=some/store \
   --through=section-005:40 --model=gpt-6.1-terra --effort=high --question="Who is Lena?"
 ```
 
-`--through=<section>:<n>` 表示读者读完了这一节的前 n 段，`--through=<section>` 表示读完了这一节。最近几页是读过的最后 2,500 字。`--dry-run` 打印第一轮请求，`--tool=get_entity --args='{"entity_id":"c001"}'` 只运行一次查询；这两种都不会发送任何东西。否则 key 从 `OPENAI_API_KEY` 或 `DEEPSEEK_API_KEY` 读取。
+`--through=<section>:<n>` 表示读者读完了这一节的前 n 段，`--through=<section>` 表示读完了这一节。最近几页是读过的最后 2,500 字。`--dry-run` 打印第一轮请求，`--tool=get_entity --args='{"entity_id":"c001"}'` 只运行一次查询；这两种都不会发送任何东西。正常调用时从 `OPENAI_API_KEY`、`DEEPSEEK_API_KEY` 或 `GEMINI_API_KEY` 读取密钥。Gemini 可用 `--model=gemini-4-hydrogen` 或 `--model=gemini-4-neon`。
 
 <a id="tests"></a>
 

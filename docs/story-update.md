@@ -17,7 +17,7 @@ the command line.
 | `story_merge.dart` | `merge.py` | Applies an answer to the model, assigns stable IDs |
 | `story_validation.dart` | `cumulative_validation.py` | Every check, with the lab's codes and paths |
 | `story_store.dart` | `story_store.py` | The store on disk, in the lab's layout |
-| `story_api_client.dart` | `openai_client.py`, `prompting.py` | Builds the request, calls the Responses API, classifies the result |
+| `story_api_client.dart` | `openai_client.py`, `prompting.py` | Builds the request, calls the provider, classifies the result |
 | `story_model_choice.dart` | `config.py` | The models and reasoning efforts readers can pick |
 | `story_updater.dart` | `incremental_pipeline.py` | Next section → request → checks → commit |
 | `story_run_folder.dart` | `pipeline.py`, `artifacts.py` | Keeps a folder of everything about each update |
@@ -254,11 +254,23 @@ dart run tool/story_update/run.dart --epub=book.epub --store=some/folder \
 
 `--section` is where a new store starts, or a later section to skip ahead to; without it, the next
 section. `--out` is a folder to keep run folders in, the same as the app's. `--dry-run` sends nothing.
-Without it, the key comes from `DEEPSEEK_API_KEY` or `OPENAI_API_KEY`. `--ledger=<file>` caps
-spending: it refuses to send after `--max-successes` updates (default 4) or `--max-failures`
+Without it, the key comes from `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, or `GEMINI_API_KEY`.
+`--ledger=<file>` caps spending. It refuses to send after `--max-successes` updates (default 4) or `--max-failures`
 failures in a row (default 2).
 
 ## Models
+
+Story Map supports OpenAI, DeepSeek, and Gemini. With a Gemini key, choose
+`gemini-4-hydrogen` (Gemini 4 Hydrogen, the default) or `gemini-4-neon` (Gemini 4 Neon). Each
+takes `low`, `medium`, `high` (default), or `xhigh` in the CLI or the corresponding label in
+Settings.
+
+OpenAI and DeepSeek use the Responses API. Gemini sends the StoryDelta JSON Schema with
+`responseMimeType: application/json` to `generateContent`, using the `x-goog-api-key` header.
+The client reads the candidate's text and finish reason and maps Gemini token usage to the run
+record, including thinking tokens in the output count. The same local schema validation,
+story merge, and quote checks apply to every provider.
+[Gemini GenerateContent REST reference](https://aistudio.google.com/api-reference/generate-content)
 
 `deepseek-flash` and `gpt-6.1-terra` were tested with the lab. With this port, `deepseek-flash`
 was run at `low` and `high`, and `gpt-6.1-sol` at `high`. Sol's other efforts come from

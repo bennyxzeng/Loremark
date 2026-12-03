@@ -186,7 +186,7 @@ class StoryUpdateBar extends StatelessWidget {
       canUpdate = canAct;
       // A missing key comes first: reconnecting wouldn't unlock anything.
       if (!hasKey) {
-        detail = 'Add an API key in Settings to update.';
+        detail = 'Add an OpenAI, DeepSeek, or Gemini API key in Settings.';
       } else if (!online) {
         detail = 'You’re offline. Updating needs the internet.';
       }

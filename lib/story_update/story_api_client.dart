@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../gemini/gemini_api.dart';
 import 'story_book.dart';
 import 'story_model_choice.dart';
 
@@ -55,6 +56,7 @@ Future<StoryHttpResponse> postStoryRequest(
   try {
     Future<StoryHttpResponse> send() async {
       final request = await client.postUrl(url);
+      if (headers.containsKey(geminiKeyHeader)) request.followRedirects = false;
       headers.forEach(request.headers.set);
       request.add(utf8.encode(body));
       final response = await request.close();
@@ -105,6 +107,10 @@ class StoryCallResult {
 /// [text] without [apiKey], in case a provider repeats the key in what it says.
 String redactStoryKey(String text, String apiKey) =>
     apiKey.isEmpty ? text : text.replaceAll(apiKey, '[API key removed]');
+
+Uri storyUpdateUri(StoryModelChoice model) => model.usesGemini
+    ? geminiGenerationUri(model)
+    : Uri.parse(StoryProvider.named(model.providerName).responsesUrl);
 
 const _statusCategories = {
   400: 'invalid_request',
@@ -180,31 +186,47 @@ JsonMap buildUpdateRequest({
   required JsonMap schema,
   required StoryModelChoice model,
   required StoryEffort? effort,
-}) => {
-  'model': model.id,
-  'input': [
-    {'role': 'system', 'content': prompt},
-    {'role': 'user', 'content': serializeUpdateContext(context)},
-  ],
-  'reasoning': ?(effort == null ? null : {'effort': effort.name}),
-  if (StoryProvider.named(model.providerName).sendsStoreAndTruncation) ...{
-    'store': false,
-    'truncation': 'disabled',
-  },
-  'text': {
-    'format': {
-      'type': 'json_schema',
-      'name': 'StoryDelta',
-      'strict': true,
-      'schema': schema,
+}) {
+  final chapter = serializeUpdateContext(context);
+  if (model.usesGemini) {
+    return {
+      'systemInstruction': geminiText(prompt),
+      'contents': [
+        {'role': 'user', ...geminiText(chapter)},
+      ],
+      'generationConfig': {
+        ...geminiThinking(model, effort),
+        'responseMimeType': 'application/json',
+        'responseJsonSchema': schema,
+      },
+    };
+  }
+  return {
+    'model': model.id,
+    'input': [
+      {'role': 'system', 'content': prompt},
+      {'role': 'user', 'content': chapter},
+    ],
+    'reasoning': ?(effort == null ? null : {'effort': effort.name}),
+    if (StoryProvider.named(model.providerName).sendsStoreAndTruncation) ...{
+      'store': false,
+      'truncation': 'disabled',
     },
-  },
-};
+    'text': {
+      'format': {
+        'type': 'json_schema',
+        'name': 'StoryDelta',
+        'strict': true,
+        'schema': schema,
+      },
+    },
+  };
+}
 
 /// Sends one request and reads the answer, whatever it is.
 ///
 /// Never retries: a retry is another paid request, which is the reader's call.
-Future<StoryCallResult> callResponsesApi({
+Future<StoryCallResult> callStoryApi({
   required StoryModelChoice model,
   required String apiKey,
   required String body,
@@ -232,8 +254,11 @@ Future<StoryCallResult> _send(
   final StoryHttpResponse? response;
   try {
     response = await Future.any<StoryHttpResponse?>([
-      post(Uri.parse(StoryProvider.named(model.providerName).responsesUrl), {
-        HttpHeaders.authorizationHeader: 'Bearer $apiKey',
+      post(storyUpdateUri(model), {
+        if (model.usesGemini)
+          geminiKeyHeader: apiKey
+        else
+          HttpHeaders.authorizationHeader: 'Bearer $apiKey',
         HttpHeaders.contentTypeHeader: 'application/json',
       }, body),
       // Gives up on the reply at once, whatever [post] does about it. A reply
@@ -261,41 +286,113 @@ Future<StoryCallResult> _send(
       },
     );
   }
-  if (response == null) return _cancelledCall();
+  if (response == null || (cancel?.cancelled ?? false)) return _cancelledCall();
   final text = redactStoryKey(response.body, apiKey);
   final result = response.statusCode >= 200 && response.statusCode < 300
-      ? _interpret(text)
-      : storyApiError(response.statusCode, text);
+      ? (model.usesGemini ? _interpretGemini(text, apiKey) : _interpret(text))
+      : storyApiError(
+          response.statusCode,
+          text,
+          gemini: model.usesGemini,
+          apiKey: apiKey,
+        );
   return result
-    ..requestId = response.requestId
+    ..requestId = response.requestId == null
+        ? null
+        : redactStoryKey(response.requestId!, apiKey)
     ..responseBody = text
     ..httpStatus = response.statusCode;
 }
 
 /// A provider's refusal with HTTP status [code] and body [text], with the
 /// category its status falls in and the provider's own message if it gave one.
-StoryCallResult storyApiError(int code, String text) {
+StoryCallResult storyApiError(
+  int code,
+  String text, {
+  bool gemini = false,
+  String apiKey = '',
+}) {
   String? message;
+  String? category;
   try {
     final body = jsonDecode(text);
     final error = body is Map ? body['error'] : null;
-    message = error is Map ? error['message'] as String? : null;
+    if (error is Map) {
+      if (gemini) category = geminiErrorCategory(error);
+      final detail = error['message'];
+      if (detail is String) message = redactStoryKey(detail, apiKey);
+    }
   } on FormatException {
     // Not JSON: the status code says enough.
-  } on TypeError {
-    // Not the usual shape: the status code says enough.
   }
   return StoryCallResult(
     'api_error',
     error: {
-      'category': code >= 500
-          ? 'server_error'
-          : _statusCategories[code] ?? 'http_error',
+      'category':
+          category ??
+          (code >= 500
+              ? 'server_error'
+              : _statusCategories[code] ?? 'http_error'),
       'status_code': code,
       'message': message ?? 'HTTP $code',
     },
   );
 }
+
+StoryCallResult _interpretGemini(String body, String apiKey) {
+  try {
+    final response = jsonDecode(body) as JsonMap;
+    final candidate = geminiCandidate(response);
+    final finishReason = candidate?['finishReason'] as String?;
+    final blocked = geminiBlockReason(response);
+    final finish = geminiFinish(reason: finishReason, blockReason: blocked);
+    final output = redactStoryKey(
+      geminiParts(candidate)
+          .where((part) => part['thought'] != true)
+          .map((part) => part['text'])
+          .whereType<String>()
+          .join(),
+      apiKey,
+    );
+    final result = StoryCallResult(finish.status, error: finish.error)
+      ..apiStatus = blocked ?? finishReason
+      ..responseId = response['responseId'] as String?
+      ..responseModel = response['modelVersion'] as String?
+      ..usage = geminiUsage(response)
+      ..outputText = output.isEmpty ? null : output;
+    if (result.status != 'completed') return result;
+    if (output.trim().isEmpty) {
+      return result
+        ..status = 'empty_output'
+        ..error = {
+          'category': 'empty_output',
+          'message': 'Gemini returned no StoryDelta text.',
+        };
+    }
+    try {
+      return result..candidate = jsonDecode(output);
+    } on FormatException {
+      return result
+        ..status = 'parse_error'
+        ..error = {
+          'category': 'invalid_json',
+          'message': 'Gemini returned invalid StoryDelta JSON.',
+        };
+    }
+  } on TypeError {
+    return _invalidGeminiReply();
+  } on FormatException {
+    return _invalidGeminiReply();
+  }
+}
+
+StoryCallResult _invalidGeminiReply() => StoryCallResult(
+  'api_error',
+  error: {
+    'category': 'invalid_response_body',
+    'message': 'The Gemini response is not in the expected form.',
+  },
+);
 
 StoryCallResult _interpret(String text) {
   final Object? decoded;

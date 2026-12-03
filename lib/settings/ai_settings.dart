@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../gemini/gemini_api.dart';
 import '../story_update/story_model_choice.dart';
 import 'ai_activity.dart';
 
@@ -21,6 +22,12 @@ enum AiProvider {
     keysUrl: 'https://platform.deepseek.com/api_keys',
     keysUrlLabel: 'platform.deepseek.com/api_keys',
     modelsUrl: 'https://api.deepseek.com/models',
+  ),
+  gemini(
+    label: 'Gemini',
+    keysUrl: 'https://aistudio.google.com/apikey',
+    keysUrlLabel: 'aistudio.google.com/apikey',
+    modelsUrl: geminiModelsUrl,
   );
 
   const AiProvider({
@@ -481,18 +488,38 @@ typedef KeyVerifier = Future<KeyCheck> Function(AiProvider, String apiKey);
 
 /// Asks the provider for its model list, which needs a valid key but costs
 /// nothing. It cannot tell whether the account has credit.
-Future<KeyCheck> verifyApiKey(AiProvider provider, String apiKey) async {
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+Future<KeyCheck> verifyApiKey(
+  AiProvider provider,
+  String apiKey, {
+  HttpClient Function() createClient = HttpClient.new,
+}) async {
+  final client = createClient()
+    ..connectionTimeout = const Duration(seconds: 10);
   try {
-    final request = await client.getUrl(Uri.parse(provider.modelsUrl));
-    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
-    final response = await request.close().timeout(const Duration(seconds: 15));
-    await response.drain<void>();
-    return switch (response.statusCode) {
-      200 => KeyCheck.valid,
-      401 || 403 => KeyCheck.rejected,
-      _ => KeyCheck.unreachable,
-    };
+    final gemini = provider == AiProvider.gemini;
+    Future<KeyCheck> check() async {
+      final url = Uri.parse(provider.modelsUrl);
+      final request = await client.getUrl(
+        gemini ? url.replace(queryParameters: {'pageSize': '1'}) : url,
+      );
+      request.followRedirects = false;
+      if (gemini) {
+        request.headers.set(geminiKeyHeader, apiKey);
+      } else {
+        request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
+      }
+      final response = await request.close();
+      return switch (response.statusCode) {
+        200 => KeyCheck.valid,
+        400 when gemini => KeyCheck.rejected,
+        401 || 403 => KeyCheck.rejected,
+        _ => KeyCheck.unreachable,
+      };
+    }
+
+    return await check().timeout(const Duration(seconds: 15));
+  } on FormatException {
+    return KeyCheck.rejected;
   } on Exception {
     return KeyCheck.unreachable;
   } finally {
