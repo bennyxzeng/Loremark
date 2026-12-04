@@ -191,14 +191,6 @@ class _StoryMapTabState extends State<StoryMapTab> {
   }
 
   Future<void> _pressUpdate() async {
-    final status = _status;
-    if (status == null) return;
-    if (status.isNewStore) return _pressChoose();
-    final next = status.next;
-    if (next != null) await _startUpdate([next]);
-  }
-
-  Future<void> _pressChoose() async {
     final credentials = AiSettingsScope.of(context).credentials;
     final status = _status;
     if (credentials == null || status == null) return;
@@ -212,7 +204,8 @@ class _StoryMapTabState extends State<StoryMapTab> {
 
   Future<void> _startUpdate(List<StorySectionChoice> sections) async {
     // The reader may have left while a dialog was open.
-    if (!mounted || _updating) return;
+    if (!mounted || _updating || _filesBusy) return;
+    if (!ConnectionScope.of(context).isOnline) return;
     final settings = AiSettingsScope.of(context);
     final credentials = settings.credentials;
     if (credentials == null) return;
@@ -316,6 +309,7 @@ class _StoryMapTabState extends State<StoryMapTab> {
   }
 
   Future<void> _pressExport() async {
+    if (_updating || _filesBusy) return;
     setState(() {
       _filesBusy = true;
       _notice = 'Preparing your files…';
@@ -341,16 +335,21 @@ class _StoryMapTabState extends State<StoryMapTab> {
   }
 
   Future<void> _pressLoad() async {
-    final path = await _backend.pickStoryFile();
-    if (path == null || !mounted) return;
-    setState(() {
-      _filesBusy = true;
-      _notice = 'Checking that file…';
-      _failure = null;
-    });
+    if (_updating || _filesBusy) return;
+    setState(() => _filesBusy = true);
     String? notice;
     String? failure;
     try {
+      final path = await _backend.pickStoryFile();
+      if (!mounted) return;
+      if (path == null) {
+        setState(() => _filesBusy = false);
+        return;
+      }
+      setState(() {
+        _notice = 'Checking that file…';
+        _failure = null;
+      });
       notice = await _loadFile(path);
     } on StoryImportError catch (error) {
       failure = error.message;
@@ -392,8 +391,7 @@ class _StoryMapTabState extends State<StoryMapTab> {
     return [
       count == 1 ? 'Loaded 1 section.' : 'Loaded $count sections.',
       // Never jump past the reader: the slider asks first.
-      if (_progress.shown < count)
-        'Drag the slider to see ${count == 1 ? 'it' : 'them'}.',
+      if (_progress.shown < count) _revealHint(count),
     ].join(' ');
   }
 
@@ -420,7 +418,7 @@ class _StoryMapTabState extends State<StoryMapTab> {
     final mapSections = _model?.sections.length ?? 0;
     // Never jump past the reader: the slider asks first.
     final dragHint = added > 0 && _progress.shown < mapSections
-        ? 'Drag the slider to see ${added == 1 ? 'it' : 'them'}.'
+        ? _revealHint(mapSections, added: added)
         : null;
     final quotes = outcome.unmatchedQuotes > 0
         ? '${outcome.unmatchedQuotes} quote(s) couldn’t be matched to the book.'
@@ -484,72 +482,165 @@ class _StoryMapTabState extends State<StoryMapTab> {
     widget.onUpdateFinished?.call(outcome);
   }
 
+  String _revealHint(int sections, {int? added}) => sections == 1
+      ? 'Use Show anyway to see it.'
+      : 'Drag the slider to see ${(added ?? sections) == 1 ? 'it' : 'them'}.';
+
+  String? _updateHint({required bool hasKey, required bool online}) {
+    if (!_loaded || _updating || _filesBusy || _status?.isFinished == true) {
+      return null;
+    }
+    final blocked = _status?.blocked;
+    final availability = !hasKey
+        ? 'Add an API key in Settings to update.'
+        : !online
+        ? 'You’re offline. Updating needs the internet.'
+        : null;
+    if (blocked != null && availability != null) {
+      return '$blocked $availability';
+    }
+    return blocked ??
+        availability ??
+        (_status == null ? 'Checking this book…' : null);
+  }
+
+  Widget? _activityCard() {
+    final batch = _batch;
+    final current = batch?.current ?? _starting?.first;
+    final startedAt = batch?.currentStartedAt ?? _startingAt;
+    if (current != null && startedAt != null) {
+      final step = batch?.index ?? 0;
+      final total = batch?.total ?? _starting?.length ?? 1;
+      final stopping = batch?.stopping ?? false;
+      final count = total > 1 ? '${step + 1} of $total: ' : '';
+      return StoryUpdatingCard(
+        title: _cancelling
+            ? 'Cancelling…'
+            : stopping
+            ? 'Finishing ${current.title}, then stopping…'
+            : 'Adding $count${current.title}…',
+        startedAt: startedAt,
+        step: step,
+        total: total,
+        runStartedAt: batch?.startedAt ?? _startingAt,
+        cancelling: _cancelling,
+        stopping: stopping,
+        onCancel: _cancelling || batch == null ? null : _pressCancel,
+        onKeepReading: widget.onKeepReading,
+      );
+    }
+    if (_notice == null && _failure == null) return null;
+    return StoryActivityMessage(
+      notice: _notice,
+      failure: _failure,
+      onClose: _filesBusy
+          ? null
+          : () => setState(() {
+              _notice = null;
+              _failure = null;
+            }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final model = _model;
-    final batch = _batch;
+    final status = _status;
+    final loadError = _loadError;
     final hasKey = AiSettingsScope.of(context).hasKey;
+    final online = ConnectionScope.of(context).isOnline;
+    final available = !_updating && !_filesBusy;
+    final canUpdate =
+        status != null &&
+        (status.isNewStore || status.isReady || status.canChoose) &&
+        available &&
+        hasKey &&
+        online;
+    final actions = StoryMapActions(
+      showUpdate: !_updating && status?.isFinished != true,
+      onUpdate: canUpdate ? _pressUpdate : null,
+      onLoad: _pressLoad,
+      onExport: _pressExport,
+      filesEnabled: available,
+    );
+    final hint = _updateHint(hasKey: hasKey, online: online);
+    final activity = _activityCard();
     final Widget body;
-    if (_loadError != null) {
-      body = Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text('Could not load the Story Map.\n$_loadError'),
-        ),
-      );
-    } else if (!_loaded) {
-      // Plain text rather than a spinner: an endless animation would keep
-      // widget tests from settling.
-      body = const Center(child: Text('Loading Story Map…'));
-    } else if (model == null) {
-      body = Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            hasKey
-                ? 'Press Update to start this book’s Story Map, one section at '
-                      'a time, or load one from a file with the ⋯ menu.'
-                : 'Add an API key to build this book’s Story Map, or load one '
-                      'from a file with the ⋯ menu.',
-            textAlign: TextAlign.center,
-          ),
-        ),
-      );
-    } else {
+    if (loadError == null && model != null && model.sections.isNotEmpty) {
       body = StoryMapScreen(
         key: ValueKey(_mapsLoaded),
         model: model,
         finishedSections: _progress.finished,
         hiddenInNext: _progress.hiddenInNext,
+        actions: actions,
+        updateHint: hint,
+        keepTimelineOpen: activity != null,
+      );
+    } else {
+      final title = !_loaded
+          ? 'Loading Story Map…'
+          : loadError != null
+          ? 'Could not load the Story Map.'
+          : 'No Story Map yet';
+      final guidance = [
+        if (loadError != null) '$loadError',
+        ?hint,
+        if (canUpdate)
+          model == null && loadError == null
+              ? 'Press Update to start this book’s Story Map, one section at a time.'
+              : 'Press Update to choose which sections to add.',
+        if (_loaded) 'Use the ⋯ menu to load a map from a file.',
+      ].join('\n\n');
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                actions,
+              ],
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Text(guidance, textAlign: TextAlign.center),
+              ),
+            ),
+          ),
+        ],
       );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_showIntro) StoryMapIntro(onDismiss: _dismissIntro),
-        StoryUpdateBar(
-          status: _status,
-          updateStartedAt: batch?.currentStartedAt ?? _startingAt,
-          updateTitle: (batch?.current ?? _starting?.first)?.title,
-          updateStep: batch?.index ?? 0,
-          updateTotal: batch?.total ?? _starting?.length ?? 1,
-          runStartedAt: batch?.startedAt ?? _startingAt,
-          cancelling: _cancelling,
-          stopping: batch?.stopping ?? false,
-          online: ConnectionScope.of(context).isOnline,
-          hasKey: hasKey,
-          filesBusy: _filesBusy,
-          notice: _notice,
-          failure: _failure,
-          onUpdate: _pressUpdate,
-          onCancel: _pressCancel,
-          onKeepReading: widget.onKeepReading,
-          onChoose: _pressChoose,
-          onLoad: _pressLoad,
-          onExport: _pressExport,
-        ),
-        Expanded(child: body),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_showIntro || activity != null)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: constraints.maxHeight * 0.6,
+              ),
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  children: [
+                    if (_showIntro) StoryMapIntro(onDismiss: _dismissIntro),
+                    ?activity,
+                  ],
+                ),
+              ),
+            ),
+          Expanded(child: body),
+        ],
+      ),
     );
   }
 }

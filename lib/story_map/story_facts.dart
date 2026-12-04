@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../story_model/story_model.dart';
 import '../story_model/story_snapshot.dart';
+import '../theme/loremark_theme.dart';
 
 /// Opens a draggable bottom sheet, as used for character cards and guides.
 Future<void> showFactSheet(
@@ -30,7 +31,7 @@ class FactHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 20, bottom: 8),
+      padding: const EdgeInsets.only(top: 10, bottom: 4),
       child: Text(
         text,
         style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -65,6 +66,8 @@ class FactPageBar<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final textStyle = theme.textTheme.labelMedium;
+    final labelStyle = textStyle?.merge(theme.chipTheme.labelStyle);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: padding,
@@ -79,10 +82,8 @@ class FactPageBar<T> extends StatelessWidget {
               // The app's chip theme looks the same selected or not.
               selectedColor: colors.primary,
               labelStyle: page == current
-                  ? theme.chipTheme.labelStyle?.copyWith(
-                      color: colors.onPrimary,
-                    )
-                  : null,
+                  ? labelStyle?.copyWith(color: colors.onPrimary)
+                  : labelStyle,
               visualDensity: VisualDensity.compact,
               onSelected: (_) => onSelected(page),
             ),
@@ -148,14 +149,23 @@ class FactTile extends StatelessWidget {
             SizedBox(height: tags.isEmpty ? 2 : 4),
             Text(detail!, style: muted),
           ],
-          for (final quote in evidence) ...[
-            const SizedBox(height: 2),
-            Text(
-              '${model.sectionById(quote.sectionId)?.label ?? quote.sectionId}'
-              ' · ${quote.paragraphId}  “${quote.quote}”',
-              style: muted?.copyWith(fontStyle: FontStyle.italic),
+          for (final quote in evidence)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 4),
+              padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
+              decoration: const BoxDecoration(
+                color: LoremarkColors.noteQuote,
+                border: Border(
+                  left: BorderSide(width: 2, color: LoremarkColors.noteBorder),
+                ),
+              ),
+              child: Text(
+                '${model.sectionById(quote.sectionId)?.label ?? quote.sectionId}'
+                ' · ${quote.paragraphId}  “${quote.quote}”',
+                style: muted?.copyWith(fontStyle: FontStyle.italic),
+              ),
             ),
-          ],
         ],
       ),
     );

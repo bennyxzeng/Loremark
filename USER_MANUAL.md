@@ -166,24 +166,27 @@ read.
 
 ### Build the map
 
-- **Update** adds the next section of the book to the map. Each section is one paid request and can
-  take a few minutes, depending on its length, the model and the provider.
-- **Choose** picks several sections to add in a row. **Select all main text** picks the story and
+- **Update** opens the section picker with the next section already selected. Tap **Add 1 section**
+  to add it, or select more sections. Each section is one paid request and can take a few minutes,
+  depending on its length, the model and the provider.
+- **Select all main text** picks the story and
   leaves out front matter, illustrations and afterwords. Sections are always added in reading order,
   so skipping one leaves it out of the map for good; the list says what will be left out.
-- For a new map, the first **Update** opens the same list, and the first section you pick is where
-  the map starts.
+- For a new map, the first section you pick is where the map starts.
 
 While an update runs you can keep reading or switch tabs: the header shows **UPDATING** and the
-time, and a banner tells you when it's done. **Update** becomes **Cancel**; when several sections
-are queued, you can **Stop after this one**. If an update fails, the map stays as it was and the bar
-says why; trying again is another paid request.
+time, and a banner tells you when it's done. The Story Map timer card offers **Keep reading** and
+**Cancel**. When several sections are queued, you can **Stop after this one**. The result card shows
+what happened and closes with **×**. Trying an update again is another paid request.
 
 ### Look at the map
 
 The map has three views, and a **chapter slider** that sets the point in the story they show. Drag it
 back to see the story as it stood at an earlier chapter. Dragging it past where you've read asks
 first: **Show anyway** shows it.
+If you're partway through a chapter, **Whole chapter** asks before showing the rest.
+The chapter controls slide away as you scroll down in **Characters** or **Overview** and return
+when you scroll back up.
 
 - **Graph:** characters as circles, connected by their relationships. Pinch to zoom, drag to move
   around, and tap a circle to open that character's card. The **organization** and **location**
@@ -253,7 +256,7 @@ offline banner appears, and Ask and Story Map updates stay locked until you're b
 | The key is rejected | Check you copied the whole key, and that the account has credit. A ChatGPT subscription isn't an API key. |
 | "Couldn't reach … to check the key" | Check your connection and try again, or tap **Save without checking**. |
 | Ask or Story Map **Update** is locked | You're offline, or there's no API key: see [Settings](#settings). |
-| A Story Map update failed | The map hasn't changed. The bar says why; try again, or try another model in Settings. Each try is a paid request. |
+| A Story Map update failed | The result card explains why and which sections were added. Each retry is a paid request. |
 | "That Story Map was built from a different EPUB file" | A map only loads into the exact file it was built from. Get the EPUB from the same person as the map. |
 | Ask says you skipped ahead | Go back, or tap **Count as read** if you've read that part. |
 | The welcome back doesn't appear | It needs a Story Map that covers what you've read, an API key and a connection, and shows once per book each time the app starts. |

@@ -60,9 +60,9 @@ class StoryMapIntro extends StatelessWidget {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Each update adds the next chapter to a map of the '
-                          'characters. It uses your AI key and can take a '
-                          'minute. Nothing past where you’ve read is shown.',
+                          'Pick the sections to add. Each one uses your AI '
+                          'key and can take a few minutes. The map asks '
+                          'before showing anything past where you’ve read.',
                           style: TextStyle(
                             fontSize: 12,
                             height: 1.4,

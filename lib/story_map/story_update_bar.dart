@@ -67,241 +67,76 @@ String describeStoryUpdateFailure(StoryUpdateOutcome outcome) {
   }
 }
 
-/// The Update button above the Story Map, and what it would do. While an
-/// update runs, the button cancels it.
-class StoryUpdateBar extends StatelessWidget {
-  const StoryUpdateBar({
+/// Compact controls shared by the timeline and the empty Story Map.
+class StoryMapActions extends StatelessWidget {
+  const StoryMapActions({
     super.key,
-    required this.status,
-    required this.online,
-    required this.hasKey,
+    required this.showUpdate,
     required this.onUpdate,
-    required this.onCancel,
-    required this.onChoose,
     required this.onLoad,
     required this.onExport,
-    this.onKeepReading,
-    this.filesBusy = false,
-    this.updateStartedAt,
-    this.updateTitle,
-    this.updateStep = 0,
-    this.updateTotal = 1,
-    this.runStartedAt,
-    this.cancelling = false,
-    this.stopping = false,
-    this.notice,
-    this.failure,
-    this.now = DateTime.now,
+    required this.filesEnabled,
   });
 
-  /// What pressing Update would do; null while that is being worked out.
-  final StoryUpdateStatus? status;
-  final bool online;
-
-  /// Whether the reader has an API key. Looking at a map doesn't need one, but
-  /// adding to it does.
-  final bool hasKey;
-  final VoidCallback onUpdate;
-  final VoidCallback onCancel;
-  final VoidCallback onChoose;
+  final bool showUpdate;
+  final VoidCallback? onUpdate;
   final VoidCallback onLoad;
   final VoidCallback onExport;
-
-  /// Goes back to the book while an update runs; null to leave it out.
-  final VoidCallback? onKeepReading;
-
-  /// Whether files are being exported or loaded, which an update mustn't overlap.
-  final bool filesBusy;
-
-  /// When the section being added began, if one is.
-  final DateTime? updateStartedAt;
-
-  /// The title of the section being added, if known.
-  final String? updateTitle;
-
-  /// Which of the [updateTotal] sections asked for is being added, counted
-  /// from 0.
-  final int updateStep;
-  final int updateTotal;
-
-  /// When the first of several sections began.
-  final DateTime? runStartedAt;
-
-  /// Whether the reader has cancelled the update under way, which hasn't
-  /// stopped yet.
-  final bool cancelling;
-
-  /// Whether the reader has asked to stop once the section being added is
-  /// done.
-  final bool stopping;
-
-  /// How the last update went, if it worked.
-  final String? notice;
-
-  /// Why the last update failed, if it did.
-  final String? failure;
-
-  /// The time now; tests replace it.
-  final DateTime Function() now;
+  final bool filesEnabled;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final status = this.status;
-    final startedAt = updateStartedAt;
-    final updating = startedAt != null;
-    final canAct = online && hasKey && !updating && !filesBusy;
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    final String title;
-    String? detail;
-    var canUpdate = false;
-    var showButton = true;
-    if (updating && cancelling) {
-      title = 'Cancelling…';
-    } else if (updating && stopping) {
-      title = updateTitle == null
-          ? 'Stopping after this section…'
-          : 'Finishing $updateTitle, then stopping…';
-    } else if (updating) {
-      final adding = updateTitle;
-      // The count comes first, so a long title can't push it out of sight.
-      final of = updateTotal > 1 ? '${updateStep + 1} of $updateTotal: ' : '';
-      title = adding == null
-          ? 'Building your Story Map…'
-          : 'Adding $of$adding…';
-    } else if (status == null) {
-      title = 'Checking this book…';
-    } else if (status.isFinished) {
-      title = 'Every section is in the map.';
-      showButton = false;
-    } else if (status.blocked != null) {
-      title = 'Can’t add the next section';
-      detail = status.blocked;
-    } else {
-      title = status.isNewStore
-          ? 'No Story Map yet'
-          : 'Next: ${status.nextTitle}';
-      canUpdate = canAct;
-      // A missing key comes first: reconnecting wouldn't unlock anything.
-      if (!hasKey) {
-        detail = 'Add an API key in Settings to update.';
-      } else if (!online) {
-        detail = 'You’re offline. Updating needs the internet.';
-      }
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall,
-                ),
-              ),
-              if (status?.canChoose ?? false) ...[
-                const SizedBox(width: 4),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  onPressed: canAct ? onChoose : null,
-                  child: const Text('Choose'),
-                ),
-              ],
-              if (showButton) ...[
-                const SizedBox(width: 4),
-                FilledButton.tonal(
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    // Cancel is red so it doesn't read as another Update.
-                    backgroundColor: updating ? theme.colorScheme.error : null,
-                    foregroundColor: updating
-                        ? theme.colorScheme.onError
-                        : null,
-                  ),
-                  onPressed: updating
-                      ? (cancelling ? null : onCancel)
-                      : (canUpdate ? onUpdate : null),
-                  child: Text(updating ? 'Cancel' : 'Update'),
-                ),
-              ],
-              PopupMenuButton<VoidCallback>(
-                enabled: !updating && !filesBusy,
-                tooltip: 'Story Map files',
-                icon: const Icon(Icons.more_horiz),
-                // Narrower than usual, to leave the title room on a small phone.
-                padding: EdgeInsets.zero,
-                style: IconButton.styleFrom(minimumSize: const Size(36, 40)),
-                onSelected: (action) => action(),
-                itemBuilder: (context) => [
-                  PopupMenuItem(
-                    value: onLoad,
-                    child: const Text('Load from file…'),
-                  ),
-                  PopupMenuItem(
-                    value: onExport,
-                    child: const Text('Export files…'),
-                  ),
-                ],
-              ),
-            ],
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (showUpdate)
+        FilledButton.tonal(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            visualDensity: VisualDensity.compact,
+            backgroundColor: LoremarkColors.panel,
+            foregroundColor: LoremarkColors.olive,
+            textStyle: Theme.of(context).textTheme.labelLarge,
           ),
-          if (startedAt != null)
-            _UpdatingCard(
-              startedAt: startedAt,
-              step: updateStep,
-              total: updateTotal,
-              runStartedAt: runStartedAt,
-              now: now,
-              cancelling: cancelling,
-              stopping: stopping,
-              onKeepReading: onKeepReading,
-            ),
-          if (detail != null) Text(detail, style: muted),
-          if (notice != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(notice!, style: muted),
-            ),
-          if (failure != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                failure!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-            ),
+          onPressed: onUpdate,
+          child: const Text('Update'),
+        ),
+      PopupMenuButton<VoidCallback>(
+        enabled: filesEnabled,
+        tooltip: 'Story Map files',
+        icon: const Icon(Icons.more_horiz),
+        padding: EdgeInsets.zero,
+        style: IconButton.styleFrom(minimumSize: const Size(40, 40)),
+        onSelected: (action) => action(),
+        itemBuilder: (context) => [
+          PopupMenuItem(value: onLoad, child: const Text('Load from file…')),
+          PopupMenuItem(value: onExport, child: const Text('Export files…')),
         ],
       ),
-    );
-  }
+    ],
+  );
 }
 
 /// What an update under way looks like: how long it has been running, large,
 /// so it is plain that something is happening, and that the reader can go back
 /// to the book meanwhile.
-class _UpdatingCard extends StatelessWidget {
-  const _UpdatingCard({
+class StoryUpdatingCard extends StatelessWidget {
+  const StoryUpdatingCard({
+    super.key,
+    required this.title,
+    required this.onCancel,
     required this.startedAt,
     required this.step,
     required this.total,
     required this.runStartedAt,
-    required this.now,
+    this.now = DateTime.now,
     required this.cancelling,
     required this.stopping,
     required this.onKeepReading,
   });
+
+  final String title;
+  final VoidCallback? onCancel;
 
   /// When the section being added began.
   final DateTime startedAt;
@@ -324,87 +159,193 @@ class _UpdatingCard extends StatelessWidget {
       height: 1.4,
       color: LoremarkColors.muted,
     );
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Material(
-        color: LoremarkColors.card,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: LoremarkColors.line),
-        ),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(14, 10, 14, cancelling ? 12 : 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  StoryElapsedTime(
-                    startedAt: startedAt,
-                    now: now,
-                    style: const TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w600,
-                      height: 1.1,
-                      color: LoremarkColors.ink,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const Text('elapsed', style: muted),
-                ],
-              ),
-              if (total > 1)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Row(
-                    children: [
-                      Text('Section ${step + 1} of $total', style: muted),
-                      if (runStartedAt case final runStartedAt?) ...[
-                        const Text(' · ', style: muted),
-                        StoryElapsedTime(
-                          startedAt: runStartedAt,
-                          now: now,
-                          style: muted,
-                        ),
-                        const Text(' in all', style: muted),
-                      ],
-                    ],
+    final theme = Theme.of(context);
+    return _StoryActivityCard(
+      color: LoremarkColors.card,
+      border: LoremarkColors.line,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 2, 8, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
                   ),
                 ),
-              if (!cancelling) ...[
-                const SizedBox(height: 4),
-                Text(
-                  stopping
-                      ? 'This section will still be added, since it’s been '
-                            'sent. No more will be started.'
-                      : total > 1
-                      ? 'Each section can take a few minutes. You can keep '
-                            'reading, and you’ll be told when they’re done. '
-                            'Keep Loremark open.'
-                      : 'This can take a few minutes. You can keep reading, '
-                            'and you’ll be told when it’s done. Keep Loremark '
-                            'open.',
-                  style: muted,
+                const SizedBox(width: 8),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: theme.colorScheme.error,
+                    foregroundColor: theme.colorScheme.onError,
+                    textStyle: theme.textTheme.labelLarge,
+                  ),
+                  onPressed: onCancel,
+                  child: const Text('Cancel'),
                 ),
-                if (onKeepReading != null)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: onKeepReading,
-                      child: const Text('Keep reading'),
-                    ),
-                  )
-                else
-                  const SizedBox(height: 8),
               ],
-            ],
-          ),
+            ),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.end,
+              spacing: 8,
+              children: [
+                StoryElapsedTime(
+                  startedAt: startedAt,
+                  now: now,
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w600,
+                    height: 1.1,
+                    color: LoremarkColors.ink,
+                  ),
+                ),
+                const Text('elapsed', style: muted),
+              ],
+            ),
+            if (total > 1)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Wrap(
+                  children: [
+                    Text('Section ${step + 1} of $total', style: muted),
+                    if (runStartedAt case final runStartedAt?) ...[
+                      const Text(' · ', style: muted),
+                      StoryElapsedTime(
+                        startedAt: runStartedAt,
+                        now: now,
+                        style: muted,
+                      ),
+                      const Text(' in all', style: muted),
+                    ],
+                  ],
+                ),
+              ),
+            if (!cancelling) ...[
+              const SizedBox(height: 4),
+              Text(
+                stopping
+                    ? 'This section will still be added, since it’s been '
+                          'sent. No more will be started.'
+                    : total > 1
+                    ? 'Each section can take a few minutes. You can keep '
+                          'reading, and you’ll be told when they’re done. '
+                          'Keep Loremark open.'
+                    : 'This can take a few minutes. You can keep reading, '
+                          'and you’ll be told when it’s done. Keep Loremark '
+                          'open.',
+                style: muted,
+              ),
+              if (onKeepReading != null)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: onKeepReading,
+                    child: const Text('Keep reading'),
+                  ),
+                )
+              else
+                const SizedBox(height: 8),
+            ] else
+              const SizedBox(height: 6),
+          ],
         ),
       ),
     );
   }
+}
+
+/// The result stays visible until it is dismissed or the next activity starts.
+class StoryActivityMessage extends StatelessWidget {
+  const StoryActivityMessage({
+    super.key,
+    this.notice,
+    this.failure,
+    this.onClose,
+  });
+
+  final String? notice;
+  final String? failure;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return _StoryActivityCard(
+      color: failure == null ? LoremarkColors.card : colors.errorContainer,
+      border: failure == null
+          ? LoremarkColors.line
+          : colors.error.withValues(alpha: 0.25),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                14,
+                12,
+                onClose == null ? 14 : 0,
+                12,
+              ),
+              child: Semantics(
+                liveRegion: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (notice case final notice?)
+                      Text(notice, style: theme.textTheme.bodySmall),
+                    if (failure case final failure?)
+                      Text(
+                        failure,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onErrorContainer,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (onClose != null)
+            IconButton(
+              onPressed: onClose,
+              tooltip: 'Dismiss result',
+              icon: const Icon(Icons.close, size: 18),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StoryActivityCard extends StatelessWidget {
+  const _StoryActivityCard({
+    required this.color,
+    required this.border,
+    required this.child,
+  });
+
+  final Color color;
+  final Color border;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+    child: Material(
+      color: color,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: border),
+      ),
+      child: child,
+    ),
+  );
 }
 
 /// How long an update has been running, as `m:ss`, ticking once a second. It
@@ -507,14 +448,22 @@ class _StorySectionsSheet extends StatefulWidget {
 class _StorySectionsSheetState extends State<_StorySectionsSheet> {
   late final Set<String> _picked = {...widget.picked};
 
-  List<StorySectionChoice> get _choices => widget.status.choices;
+  late final List<StorySectionChoice> _choices = [
+    if (widget.status.next case final next?
+        when !widget.status.choices.any(
+          (choice) => choice.sectionId == next.sectionId,
+        ))
+      next,
+    ...widget.status.choices,
+  ];
 
   void _pickMainText() => setState(() {
     _picked
       ..clear()
       ..addAll([
-        for (final choice in widget.status.pickable)
-          if (choice.kind == StorySectionKind.story) choice.sectionId,
+        for (final choice in _choices)
+          if (choice.canPick && choice.kind == StorySectionKind.story)
+            choice.sectionId,
       ]);
   });
 
@@ -658,7 +607,7 @@ class _StorySectionsSheetState extends State<_StorySectionsSheet> {
     final notes = [
       if (choice.sectionId == widget.status.nextSectionId) 'Next',
       ?choice.kind.label,
-      // Why exactly is for the bar, once Update gets there.
+      // The timeline explains why the next section is blocked.
       if (!choice.canPick) 'Can’t be read reliably',
     ];
     if (notes.isEmpty) return null;

@@ -4,12 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:loremark/story_map/chapter_digest_view.dart';
 import 'package:loremark/story_map/character_card_view.dart';
 import 'package:loremark/story_map/character_graph_view.dart';
+import 'package:loremark/story_map/character_list_view.dart';
 import 'package:loremark/story_map/graph_guide_sheet.dart';
 import 'package:loremark/story_map/label_guide_sheet.dart';
 import 'package:loremark/story_map/story_facts.dart';
 import 'package:loremark/story_map/story_map_screen.dart';
 import 'package:loremark/story_model/story_model.dart';
 import 'package:loremark/story_model/story_snapshot.dart';
+import 'package:loremark/theme/loremark_theme.dart';
 
 import '../story_model/story_model_fixture.dart';
 
@@ -61,6 +63,154 @@ void main() {
   }
 
   final fullscreenButton = find.byTooltip('View full screen');
+
+  group('the compact timeline', () {
+    final chapter = find.text('Known by the end of Chapter 2: The Letter');
+    final segment = find.text('Characters');
+    final guide = find.byTooltip('Label guide');
+
+    Future<void> pumpLongLists(
+      WidgetTester tester, {
+      bool keepOpen = false,
+    }) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final json = storyModelFixtureJson();
+      final entities = json['entities'] as List;
+      final records = json['records'] as Map;
+      final names = records['names'] as List;
+      final events = records['events'] as List;
+      final event = events.last as Map<String, dynamic>;
+      for (var index = 0; index < 35; index++) {
+        entities.add({
+          'id': 'extra-$index',
+          'kind': 'character',
+          'introduced_revision': 2,
+        });
+        names.add({
+          'id': 'name-$index',
+          'introduced_revision': 2,
+          'learned_in_section_id': 's2',
+          'payload': {'entity_id': 'extra-$index', 'text': 'Visitor $index'},
+          'evidence': [],
+        });
+        events.add({
+          ...event,
+          'id': 'event-$index',
+          'payload': {
+            ...event['payload'] as Map<String, dynamic>,
+            'description': 'Visitor $index walks to the harbor.',
+            'narrative_order': index + 3,
+          },
+        });
+      }
+      final latest = (json['processed_sections'] as List).first as Map;
+      latest['quotes_checked'] = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildLoremarkTheme(),
+          home: Scaffold(
+            body: StoryMapScreen(
+              model: StoryModel.fromJson(json),
+              keepTimelineOpen: keepOpen,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'Characters scrolls its search away and floats the timeline back',
+      (tester) async {
+        await pumpLongLists(tester);
+        await showTab(tester, 'Characters');
+        final list = find.byType(CharacterListView);
+        final search = find.byType(TextField);
+        final expandedY = tester.getCenter(segment).dy;
+        expect(search.hitTestable(), findsOne);
+
+        await tester.drag(list, const Offset(0, -300));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        final midCollapseY = tester.getCenter(segment).dy;
+        expect(midCollapseY, lessThan(expandedY));
+        await tester.pumpAndSettle();
+        final collapsedY = tester.getCenter(segment).dy;
+        expect(collapsedY, lessThan(midCollapseY));
+        expect(chapter.hitTestable(), findsNothing);
+        expect(search.hitTestable(), findsNothing);
+        expect(segment.hitTestable(), findsOne);
+
+        await tester.drag(list, const Offset(0, 45));
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(segment).dy, expandedY);
+        expect(chapter.hitTestable(), findsOne);
+        expect(search.hitTestable(), findsNothing);
+
+        await showTab(tester, 'Graph');
+        expect(find.byType(Slider).hitTestable(), findsOne);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Overview pins the chips and the guide during list and chip scrolling',
+      (tester) async {
+        await pumpLongLists(tester);
+        await showTab(tester, 'Overview');
+        expect(find.textContaining('What’s new in'), findsNothing);
+        expect(
+          find.textContaining('weren’t checked against the book'),
+          findsNothing,
+        );
+
+        final bar = find.descendant(
+          of: find.byType(ChapterDigestView),
+          matching: find.byType(SingleChildScrollView),
+        );
+        final guideBefore = tester.getCenter(guide);
+        await tester.drag(bar, const Offset(-300, 0));
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(guide), guideBefore);
+        await tester.ensureVisible(
+          find.widgetWithText(ChoiceChip, 'Events 37'),
+        );
+        await tester.pumpAndSettle();
+        await showPage(tester, 'Events');
+        expect(find.byType(Divider), findsWidgets);
+
+        await tester.drag(factList, const Offset(0, -300));
+        await tester.pumpAndSettle();
+        expect(chapter.hitTestable(), findsNothing);
+        expect(segment.hitTestable(), findsOne);
+        expect(tester.getCenter(guide).dx, guideBefore.dx);
+        expect(tester.getCenter(guide).dy, lessThan(guideBefore.dy));
+        expect(bar.hitTestable(), findsOne);
+
+        await tester.drag(factList, const Offset(0, 45));
+        await tester.pumpAndSettle();
+        expect(chapter.hitTestable(), findsOne);
+        expect(tester.getCenter(guide), guideBefore);
+        await tester.tap(guide);
+        await tester.pumpAndSettle();
+        expect(find.byType(LabelGuideView), findsOne);
+      },
+    );
+
+    testWidgets('keeps the timeline open while a card is expanded', (
+      tester,
+    ) async {
+      await pumpLongLists(tester, keepOpen: true);
+      await showTab(tester, 'Characters');
+      final expandedY = tester.getCenter(segment).dy;
+      await tester.drag(find.byType(CharacterListView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(chapter.hitTestable(), findsOne);
+      expect(tester.getCenter(segment).dy, expandedY);
+    });
+  });
 
   testWidgets('starts at the latest chapter with the graph', (tester) async {
     await pumpStoryMap(tester);
@@ -479,7 +629,11 @@ void main() {
     await pumpStoryMap(tester);
     await showTab(tester, 'Overview');
 
-    expect(find.text('What’s new in Chapter 2: The Letter'), findsOne);
+    expect(find.textContaining('What’s new in'), findsNothing);
+    expect(
+      find.textContaining('weren’t checked against the book'),
+      findsNothing,
+    );
     expect(find.text('Mara → Mara Quinn'), findsOne);
 
     await showPage(tester, 'Entities');
@@ -487,7 +641,7 @@ void main() {
     expect(find.widgetWithText(ActionChip, 'Elian'), findsOne);
 
     await slideToFirstChapter(tester);
-    expect(find.text('What’s new in Chapter 1: Arrival'), findsOne);
+    expect(find.text('Known by the end of Chapter 1: Arrival'), findsOne);
   });
 
   testWidgets('events show the temporal context as the model words it', (
@@ -660,7 +814,7 @@ void main() {
     });
 
     testWidgets('start from the top', (tester) async {
-      tester.view.physicalSize = const Size(800, 420);
+      tester.view.physicalSize = const Size(800, 270);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await pumpStoryMap(tester);
@@ -911,6 +1065,21 @@ void main() {
         ..scaleByDouble(1.25, 1.25, 1.25, 1);
       await tester.pump();
       final inlineTransform = inlineController.value.clone();
+      void expectFloatingControls(Finder fullscreen) {
+        final canvas = tester.getRect(viewer);
+        final filters = tester.getRect(groups);
+        final help = tester.getRect(guide);
+        final expand = tester.getRect(fullscreen);
+        expect(filters.left - canvas.left, lessThan(20));
+        expect(expand.right, closeTo(canvas.right, 20));
+        expect(help.left, greaterThan(filters.right));
+        for (final control in [filters, help, expand]) {
+          expect(canvas.contains(control.center), isTrue);
+          expect(control.top - canvas.top, lessThan(20));
+        }
+      }
+
+      expectFloatingControls(fullscreenButton);
       final buttonOffset =
           tester.getCenter(fullscreenButton) - tester.getCenter(guide);
       expect(buttonOffset.dx, greaterThan(0));
@@ -919,6 +1088,7 @@ void main() {
       await tester.tap(fullscreenButton);
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.fullscreen_exit), findsOne);
+      expectFloatingControls(exitFullscreen);
       expect(
         tester.getCenter(exitFullscreen) - tester.getCenter(guide),
         buttonOffset,
@@ -1353,7 +1523,7 @@ void main() {
 
     group('partway through a section', () {
       final soFar = find.text('Known so far in Chapter 2: The Letter');
-      final wholeChapter = find.byType(Switch);
+      final wholeChapter = find.widgetWithText(FilterChip, 'Whole chapter');
 
       Future<void> pumpPartway(
         WidgetTester tester,
@@ -1399,12 +1569,12 @@ void main() {
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
         expect(soFar, findsOne);
-        expect(tester.widget<Switch>(wholeChapter).value, isFalse);
+        expect(tester.widget<FilterChip>(wholeChapter).selected, isFalse);
 
         await switchToWhole(tester);
         expect(latest, findsOne);
         expect(soFar, findsNothing);
-        expect(tester.widget<Switch>(wholeChapter).value, isTrue);
+        expect(tester.widget<FilterChip>(wholeChapter).selected, isTrue);
       });
 
       testWidgets('can go back to what has been read, without asking', (
@@ -1417,7 +1587,7 @@ void main() {
 
         expect(warning, findsNothing);
         expect(soFar, findsOne);
-        expect(tester.widget<Switch>(wholeChapter).value, isFalse);
+        expect(tester.widget<FilterChip>(wholeChapter).selected, isFalse);
       });
 
       testWidgets('stays on while reading on in that section', (tester) async {
@@ -1434,7 +1604,7 @@ void main() {
 
         await pumpPartway(tester, {'f004'});
         expect(soFar, findsOne);
-        expect(tester.widget<Switch>(wholeChapter).value, isFalse);
+        expect(tester.widget<FilterChip>(wholeChapter).selected, isFalse);
       });
 
       testWidgets('agreeing to a later section leaves this one partial', (
@@ -1450,7 +1620,9 @@ void main() {
         expect(find.text('Known so far in Chapter 1: Arrival'), findsOne);
       });
 
-      testWidgets('there is no switch on a finished section', (tester) async {
+      testWidgets('there is no Whole chapter chip on a finished section', (
+        tester,
+      ) async {
         await pumpPartway(tester, {'f004'});
         await slideToFirstChapter(tester);
         expect(earliest, findsOne);

@@ -254,9 +254,23 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> pressUpdate(WidgetTester tester) async {
+  Future<void> openSections(WidgetTester tester) async {
     await tester.tap(find.widgetWithText(FilledButton, 'Update'));
     await tester.pumpAndSettle();
+  }
+
+  Future<void> pressUpdate(WidgetTester tester) async {
+    await openSections(tester);
+    await tester.tap(find.text('Add 1 section'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> dismissResult(WidgetTester tester) async {
+    final close = find.byTooltip('Dismiss result');
+    expect(close, findsOne);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(find.byType(StoryActivityMessage), findsNothing);
   }
 
   FilledButton updateButton(WidgetTester tester) =>
@@ -277,6 +291,35 @@ void main() {
           .value ??
       false;
 
+  testWidgets('keeps most of the narrow Story Map available for content', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpTab(
+      tester,
+      _FakeBackend(model: storyModelFixture(), finished: 2),
+    );
+
+    // With the previous toolbar these viewports were 294, 334 and 278 dp.
+    expect(
+      tester.getSize(find.byType(InteractiveViewer)).height,
+      greaterThan(450),
+    );
+    for (final (view, viewport, minHeight) in [
+      ('Characters', CustomScrollView, 450),
+      ('Overview', ListView, 400),
+    ]) {
+      await tester.tap(find.text(view));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byType(viewport)).height,
+        greaterThan(minHeight),
+      );
+    }
+  });
+
   group('a book with no Story Map', () {
     testWidgets('says so and offers to start', (tester) async {
       await pumpTab(tester, _FakeBackend(status: _newStore));
@@ -285,10 +328,26 @@ void main() {
       expect(find.byType(StoryMapScreen), findsNothing);
     });
 
+    testWidgets(
+      'explains offline building and keeps the files menu available',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await pumpTab(tester, _FakeBackend(status: _newStore), online: false);
+        expect(updateButton(tester).onPressed, isNull);
+        expect(find.textContaining('You’re offline'), findsOne);
+        await tester.tap(find.byTooltip('Story Map files'));
+        await tester.pumpAndSettle();
+        expect(find.text('Load from file…'), findsOne);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets('asks where to start and says what it costs', (tester) async {
       final backend = _FakeBackend(status: _newStore);
       await pumpTab(tester, backend);
-      await pressUpdate(tester);
+      await openSections(tester);
 
       expect(find.text('Build a Story Map'), findsOne);
       expect(
@@ -315,7 +374,7 @@ void main() {
     testWidgets('can start from another section', (tester) async {
       final backend = _FakeBackend(status: _newStore);
       await pumpTab(tester, backend);
-      await pressUpdate(tester);
+      await openSections(tester);
       await tester.tap(find.text('Chapter 1: Arrival'));
       await tester.tap(find.text('Front Matter'));
       await tester.pumpAndSettle();
@@ -328,7 +387,7 @@ void main() {
     testWidgets('cancelling sends nothing', (tester) async {
       final backend = _FakeBackend(status: _newStore);
       await pumpTab(tester, backend);
-      await pressUpdate(tester);
+      await openSections(tester);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(backend.updates, isEmpty);
@@ -336,10 +395,29 @@ void main() {
   });
 
   group('the Update button', () {
-    testWidgets('names the next section', (tester) async {
-      await pumpTab(tester, _FakeBackend(model: storyModelFixture()));
-      expect(find.text('Next: Chapter 3'), findsOne);
-      expect(updateButton(tester).onPressed, isNotNull);
+    testWidgets('shares the current chapter row with the files menu', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        _FakeBackend(model: storyModelFixture(), finished: 2),
+      );
+      final known = find.text('Known by the end of Chapter 2: The Letter');
+      final update = find.widgetWithText(FilledButton, 'Update');
+      final files = find.byTooltip('Story Map files');
+      expect(find.text('The Glass Harbor'), findsNothing);
+      expect(find.textContaining('Next:'), findsNothing);
+      expect(find.text('Choose'), findsNothing);
+      expect(tester.getCenter(known).dy, tester.getCenter(update).dy);
+      expect(tester.getCenter(update).dy, tester.getCenter(files).dy);
+      expect(
+        tester.getCenter(update).dx,
+        greaterThan(tester.getCenter(known).dx),
+      );
+      expect(
+        tester.getCenter(files).dx,
+        greaterThan(tester.getCenter(update).dx),
+      );
     });
 
     testWidgets('works however far the reader has got', (tester) async {
@@ -365,7 +443,7 @@ void main() {
       });
     });
 
-    testWidgets('adds one section per press', (tester) async {
+    testWidgets('adds one section per confirmation', (tester) async {
       final backend = _FakeBackend(model: storyModelFixture());
       await pumpTab(tester, backend);
       await pressUpdate(tester);
@@ -392,7 +470,6 @@ void main() {
           status: const StoryUpdateStatus.finished(),
         ),
       );
-      expect(find.text('Every section is in the map.'), findsOne);
       expect(find.text('Update'), findsNothing);
     });
 
@@ -416,7 +493,16 @@ void main() {
       expect(find.text('Adding Chapter 3…'), findsOne);
       expect(find.textContaining('Keep Loremark open'), findsOne);
       expect(find.widgetWithText(FilledButton, 'Update'), findsNothing);
-      expect(cancelButton(tester).onPressed, isNotNull);
+      final cancel = cancelButton(tester);
+      expect(cancel.onPressed, isNotNull);
+      final theme = Theme.of(
+        tester.element(find.widgetWithText(FilledButton, 'Cancel')),
+      );
+      expect(
+        cancel.style?.backgroundColor?.resolve({}),
+        theme.colorScheme.error,
+      );
+      expect(find.byTooltip('Dismiss result'), findsNothing);
       expect(backend.updates, hasLength(1));
 
       backend.hold!.complete();
@@ -521,6 +607,7 @@ void main() {
       );
       expect(find.text('Adding Chapter 3…'), findsNothing);
       expect(updateButton(tester).onPressed, isNotNull);
+      await dismissResult(tester);
     });
 
     testWidgets('waits, unpressable, until it has stopped', (tester) async {
@@ -729,6 +816,28 @@ void main() {
   });
 
   group('after an update', () {
+    testWidgets(
+      'guides the reader to a single unread section without a slider',
+      (tester) async {
+        final json = storyModelFixtureJson();
+        (json['processed_sections'] as List).removeAt(0);
+        final backend = _FakeBackend(status: _newStore);
+        await pumpTab(tester, backend);
+        backend.model = StoryModel.fromJson(json);
+        await pressUpdate(tester);
+
+        expect(find.byType(Slider), findsNothing);
+        expect(find.textContaining('Use Show anyway to see it.'), findsOne);
+        await tester.tap(find.text('Show Chapter 1 anyway'));
+        await tester.pumpAndSettle();
+        expect(find.text('Past where you’ve read'), findsOne);
+        await tester.tap(find.text('Show anyway'));
+        await tester.pumpAndSettle();
+        expect(find.text('Known by the end of Chapter 1: Arrival'), findsOne);
+        expect(find.byType(Slider), findsNothing);
+      },
+    );
+
     testWidgets('shows the new section if the reader has finished it', (
       tester,
     ) async {
@@ -737,6 +846,10 @@ void main() {
       await pressUpdate(tester);
       expect(find.textContaining('Added Chapter 3 in '), findsOne);
       expect(find.textContaining('Drag the slider'), findsNothing);
+      final graph = find.byType(InteractiveViewer);
+      final beforeDismiss = tester.getSize(graph).height;
+      await dismissResult(tester);
+      expect(tester.getSize(graph).height, greaterThan(beforeDismiss));
     });
 
     testWidgets('doesn\'t jump past where the reader is', (tester) async {
@@ -776,6 +889,17 @@ void main() {
       await pressUpdate(tester);
       expect(find.textContaining('limiting requests'), findsOne);
       expect(updateButton(tester).onPressed, isNotNull);
+      final message = find.byType(StoryActivityMessage);
+      final color = Theme.of(tester.element(message))
+          .colorScheme
+          .errorContainer;
+      final card = find.descendant(
+        of: message,
+        matching: find.byType(Material),
+      );
+      expect(tester.widget<Material>(card.first).color, color);
+      await dismissResult(tester);
+      expect(find.textContaining('limiting requests'), findsNothing);
 
       backend.answer = () =>
           const StoryUpdateOutcome('committed', sectionTitle: 'Chapter 3');
@@ -875,18 +999,9 @@ void main() {
       ],
     );
     const sheetTitle = 'Add sections';
-    final chooseButton = find.widgetWithText(TextButton, 'Choose');
 
     _FakeBackend backendWithChoices() =>
         _FakeBackend(model: storyModelFixture(), status: severalChoices);
-
-    TextButton choose(WidgetTester tester) =>
-        tester.widget<TextButton>(chooseButton);
-
-    Future<void> pressChoose(WidgetTester tester) async {
-      await tester.tap(chooseButton);
-      await tester.pumpAndSettle();
-    }
 
     Future<void> toggle(WidgetTester tester, String title) async {
       await tester.tap(find.text(title));
@@ -895,7 +1010,7 @@ void main() {
 
     /// Picks every section of the story, and adds them.
     Future<void> addMainText(WidgetTester tester) async {
-      await pressChoose(tester);
+      await openSections(tester);
       await tester.tap(find.text('Select all main text'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Add 3 sections'));
@@ -905,25 +1020,15 @@ void main() {
     StoryUpdateOutcome added(StorySectionChoice section) =>
         StoryUpdateOutcome('committed', sectionTitle: section.title);
 
-    testWidgets('isn\'t offered with nothing to choose from', (tester) async {
-      await pumpTab(tester, _FakeBackend(model: storyModelFixture()));
-      expect(chooseButton, findsNothing);
-    });
-
-    testWidgets('isn\'t offered for a new map, which asks anyway', (
+    testWidgets('opens the sheet even when only one section is available', (
       tester,
     ) async {
-      await pumpTab(tester, _FakeBackend(status: _newStore));
-      expect(chooseButton, findsNothing);
-    });
-
-    testWidgets('leaves Update one press, with no sheet', (tester) async {
-      final backend = backendWithChoices();
+      final backend = _FakeBackend(model: storyModelFixture());
       await pumpTab(tester, backend);
-      expect(chooseButton, findsOne);
-      await pressUpdate(tester);
-      expect(find.text(sheetTitle), findsNothing);
-      expect(backend.updates.single['section'], 'section-003');
+      await openSections(tester);
+      expect(find.text(sheetTitle), findsOne);
+      expect(picked(tester, 'Chapter 3'), isTrue);
+      expect(backend.updates, isEmpty);
     });
 
     testWidgets('starts with only the next section, and warns of nothing', (
@@ -931,7 +1036,7 @@ void main() {
     ) async {
       final backend = backendWithChoices();
       await pumpTab(tester, backend);
-      await pressChoose(tester);
+      await openSections(tester);
       expect(find.text(sheetTitle), findsOne);
       expect(picked(tester, 'Chapter 3'), isTrue);
       expect(picked(tester, 'Chapter 4'), isFalse);
@@ -944,7 +1049,7 @@ void main() {
 
     testWidgets('labels what isn\'t the story', (tester) async {
       await pumpTab(tester, backendWithChoices());
-      await pressChoose(tester);
+      await openSections(tester);
       expect(find.text('Afterword'), findsOne);
       expect(find.text('Illustrations'), findsOne);
       expect(find.text('Next'), findsOne);
@@ -955,7 +1060,7 @@ void main() {
     ) async {
       final backend = backendWithChoices();
       await pumpTab(tester, backend);
-      await pressChoose(tester);
+      await openSections(tester);
       await tester.tap(find.text('Select all main text'));
       await tester.pumpAndSettle();
       expect(picked(tester, 'Chapter 3'), isTrue);
@@ -983,7 +1088,7 @@ void main() {
     testWidgets('can pick nothing, and then adds nothing', (tester) async {
       final backend = backendWithChoices();
       await pumpTab(tester, backend);
-      await pressChoose(tester);
+      await openSections(tester);
       await tester.tap(find.text('Clear'));
       await tester.pumpAndSettle();
       expect(picked(tester, 'Chapter 3'), isFalse);
@@ -996,12 +1101,12 @@ void main() {
     testWidgets('cancelling sends nothing', (tester) async {
       final backend = backendWithChoices();
       await pumpTab(tester, backend);
-      await pressChoose(tester);
+      await openSections(tester);
       await toggle(tester, 'Chapter 4');
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(backend.updates, isEmpty);
-      expect(find.text('Next: Chapter 3'), findsOne);
+      expect(updateButton(tester).onPressed, isNotNull);
     });
 
     testWidgets('adds them one at a time, saying which', (tester) async {
@@ -1023,7 +1128,7 @@ void main() {
       expect(find.text('Adding 1 of 3: Chapter 3…'), findsOne);
       expect(find.text('Section 1 of 3'), findsOne);
       expect((status.step, status.total), (0, 3));
-      expect(choose(tester).onPressed, isNull);
+      expect(find.widgetWithText(FilledButton, 'Update'), findsNothing);
       expect(cancelButton(tester).onPressed, isNotNull);
 
       backend.holds['section-003']!.complete();
@@ -1045,7 +1150,8 @@ void main() {
       expect(find.textContaining('Added 3 sections in '), findsOne);
       expect(status.updateStartedAt, isNull);
       expect(ended.single.complete, isTrue);
-      expect(choose(tester).onPressed, isNotNull);
+      expect(updateButton(tester).onPressed, isNotNull);
+      await dismissResult(tester);
     });
 
     testWidgets('stops at the first that doesn\'t go through', (tester) async {
@@ -1103,6 +1209,7 @@ void main() {
         ),
         findsOne,
       );
+      await dismissResult(tester);
     });
 
     testWidgets('cancelling one stops the rest too', (tester) async {
@@ -1132,6 +1239,7 @@ void main() {
         ),
         findsOne,
       );
+      await dismissResult(tester);
     });
 
     testWidgets('finds them again on coming back', (tester) async {
@@ -1150,7 +1258,7 @@ void main() {
 
     testWidgets('is off while offline', (tester) async {
       await pumpTab(tester, backendWithChoices(), online: false);
-      expect(choose(tester).onPressed, isNull);
+      expect(updateButton(tester).onPressed, isNull);
     });
 
     testWidgets('gets past a section that can\'t be read', (tester) async {
@@ -1171,10 +1279,9 @@ void main() {
       );
       await pumpTab(tester, backend);
       expect(find.text('Chapter 3 cannot be read reliably.'), findsOne);
-      expect(updateButton(tester).onPressed, isNull);
-      expect(choose(tester).onPressed, isNotNull);
+      expect(updateButton(tester).onPressed, isNotNull);
 
-      await pressChoose(tester);
+      await openSections(tester);
       expect(find.text('Can’t be read reliably'), findsOne);
       // Nothing is picked to begin with, since the next can't be.
       expect(picked(tester, 'Chapter 3'), isFalse);
@@ -1218,7 +1325,7 @@ void main() {
         ),
       );
       expect(tester.takeException(), isNull);
-      await pressChoose(tester);
+      await openSections(tester);
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('Select all main text'));
       await tester.pumpAndSettle();
@@ -1245,16 +1352,16 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: StoryUpdateBar(
-              status: const StoryUpdateStatus.ready('s', 'Chapter 3'),
-              online: true,
-              hasKey: true,
-              onUpdate: () {},
+            body: StoryUpdatingCard(
+              title: 'Adding Chapter 3…',
               onCancel: () {},
-              onChoose: () {},
-              onLoad: () {},
-              onExport: () {},
-              updateStartedAt: started,
+              onKeepReading: null,
+              startedAt: started,
+              step: 0,
+              total: 1,
+              runStartedAt: started,
+              cancelling: false,
+              stopping: false,
               now: () => now,
             ),
           ),
@@ -1368,8 +1475,47 @@ void main() {
         ),
       );
       expect(tester.takeException(), isNull);
-      expect(find.text('Next: $longTitle'), findsOne);
+      await openSections(tester);
+      expect(find.text(longTitle), findsOne);
+      expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'a long current chapter and Whole chapter fit beside the actions',
+      (tester) async {
+        useSmallPhone(tester);
+        final json = storyModelFixtureJson();
+        final latest = (json['processed_sections'] as List).first as Map;
+        latest['title'] = longTitle;
+        final backend = _FakeBackend(
+          model: StoryModel.fromJson(json),
+          finished: 1,
+        )..hiddenInNext = const {'f004'};
+        await pumpTab(tester, backend);
+
+        final known = find.text('Known so far in $longTitle');
+        final whole = find.widgetWithText(FilterChip, 'Whole chapter');
+        final files = find.byTooltip('Story Map files');
+        final slider = find.byType(Slider);
+        expect(
+          tester.getRect(known).right,
+          lessThan(tester.getRect(find.text('Update')).left),
+        );
+        expect(tester.getRect(files).right, lessThanOrEqualTo(320));
+        expect(
+          tester.getRect(slider).right,
+          lessThanOrEqualTo(tester.getRect(whole).left),
+        );
+        expect(tester.getSize(slider).height, 36);
+        await tester.tap(whole);
+        await tester.pumpAndSettle();
+        expect(find.text('Past where you’ve read'), findsOne);
+        await tester.tap(find.text('Show anyway'));
+        await tester.pumpAndSettle();
+        expect(find.text('Known by the end of $longTitle'), findsOne);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('the start dialog fits', (tester) async {
       useSmallPhone(tester);
@@ -1382,7 +1528,7 @@ void main() {
           ),
         ),
       );
-      await pressUpdate(tester);
+      await openSections(tester);
       expect(tester.takeException(), isNull);
       expect(find.text('Build a Story Map'), findsOne);
       expect(find.text('Add 1 section'), findsOne);
@@ -1457,9 +1603,7 @@ void main() {
       final backend = _FakeBackend(model: storyModelFixture())
         ..hold = Completer<void>();
       await pumpTab(tester, backend);
-      await tester.tap(find.widgetWithText(FilledButton, 'Update'));
-      await tester.pump();
-      await tester.pump();
+      await pressUpdate(tester);
       expect(menuEnabled(tester), isFalse);
 
       backend.hold!.complete();
@@ -1474,6 +1618,7 @@ void main() {
         await pick(tester, 'Export files…');
         expect(backend.exports, 1);
         expect(find.text('Exported.'), findsOne);
+        await dismissResult(tester);
       });
 
       testWidgets('says nothing if the reader backs out', (tester) async {
@@ -1603,6 +1748,7 @@ void main() {
         expect(backend.discards, 0);
         expect(tester.state(find.byType(StoryMapScreen)), isNot(before));
         expect(find.textContaining('Loaded 2 sections.'), findsOne);
+        await dismissResult(tester);
       });
 
       testWidgets('asks before replacing a map that can’t be read', (
@@ -1694,13 +1840,13 @@ void main() {
             ),
           ),
         );
-        expect(find.text('Choose'), findsOne);
+        expect(find.text('Update'), findsOne);
         expect(find.byTooltip('Story Map files'), findsOne);
         expect(tester.takeException(), isNull);
         // The title isn't squeezed out, even in the test font, whose letters are
         // all as wide as they are tall. Real text leaves it a good deal more.
         expect(
-          tester.getSize(find.textContaining('A very long')).width,
+          tester.getSize(find.textContaining('You haven’t finished')).width,
           greaterThan(0),
         );
       });
@@ -1758,18 +1904,13 @@ void main() {
         ),
         hasKey: false,
       );
-      expect(
-        tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Choose'))
-            .onPressed,
-        isNull,
-      );
+      expect(updateButton(tester).onPressed, isNull);
     });
 
     testWidgets('with no map, it suggests a key or a file', (tester) async {
       await pumpTab(tester, _FakeBackend(status: _newStore), hasKey: false);
-      expect(find.textContaining('Add an API key to build'), findsOne);
-      expect(find.textContaining('load one'), findsOne);
+      expect(find.textContaining('Add an API key in Settings'), findsOne);
+      expect(find.textContaining('load a map from a file'), findsOne);
       expect(find.textContaining('Press Update'), findsNothing);
     });
 

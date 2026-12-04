@@ -347,6 +347,8 @@ void main() {
       await openTab(tester, 'Story Map');
       await tester.tap(find.widgetWithText(FilledButton, 'Update'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Add 1 section'));
+      await tester.pumpAndSettle();
       await openTab(tester, tab);
     }
 
@@ -436,7 +438,7 @@ void main() {
     testWidgets('of several sections says so once, at the end', (tester) async {
       await pumpBook(tester, storyMapBackend: backend);
       await openTab(tester, 'Story Map');
-      await tester.tap(find.widgetWithText(TextButton, 'Choose'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Update'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Select all main text'));
       await tester.pumpAndSettle();

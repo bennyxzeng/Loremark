@@ -1,9 +1,11 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../story_model/story_model.dart';
 import '../story_model/story_snapshot.dart';
+import '../theme/loremark_theme.dart';
 import 'chapter_digest_view.dart';
 import 'character_card_view.dart';
 import 'character_graph_view.dart';
@@ -11,7 +13,15 @@ import 'character_list_view.dart';
 import 'graph_guide_sheet.dart';
 import 'label_guide_sheet.dart';
 
-enum _StoryMapTab { graph, characters, chapter }
+enum _StoryMapTab {
+  graph('Graph'),
+  characters('Characters'),
+  chapter('Overview');
+
+  const _StoryMapTab(this.label);
+
+  final String label;
+}
 
 /// The story as known at a chapter the reader picks.
 ///
@@ -26,6 +36,9 @@ class StoryMapScreen extends StatefulWidget {
     required this.model,
     this.finishedSections,
     this.hiddenInNext,
+    this.actions,
+    this.updateHint,
+    this.keepTimelineOpen = false,
   });
 
   final StoryModel model;
@@ -37,6 +50,12 @@ class StoryMapScreen extends StatefulWidget {
   /// If the reader is partway through the section after those, what of it they
   /// haven't reached: see [StoryReadingProgress.hiddenInNext].
   final Set<String>? hiddenInNext;
+
+  final Widget? actions;
+  final String? updateHint;
+
+  /// Keeps the chapter controls visible alongside a running update or result.
+  final bool keepTimelineOpen;
 
   @override
   State<StoryMapScreen> createState() => _StoryMapScreenState();
@@ -55,6 +74,7 @@ class _StoryMapScreenState extends State<StoryMapScreen> {
   late int _sectionIndex = _shownSections(widget) - 1;
   late StorySnapshot? _snapshot = _snapshotAt(_sectionIndex);
   _StoryMapTab _tab = _StoryMapTab.graph;
+  bool _timelineCollapsed = false;
 
   /// Where the slider is while it is past what may be shown.
   int? _pendingIndex;
@@ -89,6 +109,7 @@ class _StoryMapScreenState extends State<StoryMapScreen> {
   @override
   void didUpdateWidget(StoryMapScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.keepTimelineOpen) _timelineCollapsed = false;
     final oldShown = _shownSections(oldWidget);
     final shown = _shownSections(widget);
     // Someone at the newest section they may see stays at the newest, and
@@ -207,79 +228,234 @@ class _StoryMapScreenState extends State<StoryMapScreen> {
     );
   }
 
+  bool _onListScroll(UserScrollNotification notification) {
+    if (notification.depth != 0 ||
+        notification.metrics.axis != Axis.vertical ||
+        widget.keepTimelineOpen) {
+      return false;
+    }
+    final collapsed = switch (notification.direction) {
+      ScrollDirection.reverse when notification.metrics.maxScrollExtent > 0 =>
+        true,
+      ScrollDirection.forward => false,
+      _ => _timelineCollapsed,
+    };
+    if (collapsed != _timelineCollapsed) {
+      setState(() => _timelineCollapsed = collapsed);
+    }
+    return false;
+  }
+
+  Widget _timeline(BuildContext context, List<StorySection> sections) {
+    final theme = Theme.of(context);
+    final snapshot = _snapshot;
+    final sliderIndex = _pendingIndex ?? max(_sectionIndex, 0);
+    final knownThrough = snapshot == null
+        ? 'You haven’t finished any of these sections yet.'
+        : _isPartial(_sectionIndex)
+        ? 'Known so far in ${snapshot.section.title}'
+        : 'Known by the end of ${snapshot.section.title}';
+    final wholeChapter = _isBeingRead(_sectionIndex)
+        ? FilterChip(
+            label: const Text('Whole chapter'),
+            selected: !_isPartial(_sectionIndex),
+            onSelected: _setWholeChapter,
+            showCheckmark: true,
+            labelStyle: theme.textTheme.labelSmall,
+            visualDensity: VisualDensity.compact,
+          )
+        : null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Tooltip(
+                    message: knownThrough,
+                    excludeFromSemantics: true,
+                    child: Text(
+                      knownThrough,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (widget.actions case final actions?) ...[
+                const SizedBox(width: 8),
+                actions,
+              ],
+            ],
+          ),
+          if (widget.updateHint case final hint?)
+            Padding(
+              padding: const EdgeInsets.only(right: 8, bottom: 4),
+              child: Text(
+                hint,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          if (sections.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 36,
+                      child: SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 3,
+                          trackShape: const RoundedRectSliderTrackShape(),
+                          thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 6,
+                          ),
+                          overlayShape: const RoundSliderOverlayShape(
+                            overlayRadius: 14,
+                          ),
+                          tickMarkShape: SliderTickMarkShape.noTickMark,
+                          activeTrackColor: LoremarkColors.gold,
+                          inactiveTrackColor: LoremarkColors.line,
+                          thumbColor: LoremarkColors.olive,
+                        ),
+                        child: Slider(
+                          value: sliderIndex.toDouble(),
+                          max: (sections.length - 1).toDouble(),
+                          divisions: sections.length - 1,
+                          label: sections[sliderIndex].label,
+                          semanticFormatterCallback: (value) =>
+                              '${value.round() + 1} of ${sections.length}',
+                          onChangeStart: (_) => _dragStartIndex = _sectionIndex,
+                          onChanged: (value) => _slideTo(value.round()),
+                          onChangeEnd: (value) => _slideEnded(value.round()),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (wholeChapter != null) ...[
+                    const SizedBox(width: 4),
+                    wholeChapter,
+                  ],
+                ],
+              ),
+            )
+          else if (wholeChapter != null)
+            Align(alignment: Alignment.centerRight, child: wholeChapter),
+        ],
+      ),
+    );
+  }
+
+  Widget _segments(BuildContext context) {
+    final labelStyle = Theme.of(context).textTheme.labelLarge;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: LoremarkColors.panel,
+          shape: StadiumBorder(side: BorderSide(color: LoremarkColors.line)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(3),
+          child: Row(
+            children: [
+              for (final tab in _StoryMapTab.values)
+                Expanded(
+                  child: Semantics(
+                    selected: tab == _tab,
+                    button: true,
+                    child: Material(
+                      color: tab == _tab
+                          ? LoremarkColors.card
+                          : Colors.transparent,
+                      elevation: tab == _tab ? 1 : 0,
+                      shadowColor: LoremarkColors.ink.withValues(alpha: 0.22),
+                      shape: const StadiumBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => setState(() {
+                          _tab = tab;
+                          _timelineCollapsed = false;
+                        }),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 36),
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 4,
+                              ),
+                              child: Text(
+                                tab.label,
+                                textAlign: TextAlign.center,
+                                style: labelStyle?.copyWith(
+                                  color: tab == _tab
+                                      ? LoremarkColors.olive
+                                      : LoremarkColors.readerText,
+                                  fontWeight: tab == _tab
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final sections = widget.model.sections;
     if (sections.isEmpty) {
       return const Center(child: Text('No chapters processed yet.'));
     }
-    final theme = Theme.of(context);
     final snapshot = _snapshot;
-    final sliderIndex = _pendingIndex ?? max(_sectionIndex, 0);
-
+    final timeline = _timeline(context, sections);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(widget.model.bookTitle, style: theme.textTheme.titleMedium),
-              const SizedBox(height: 2),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      snapshot == null
-                          ? 'You haven’t finished any of these sections yet.'
-                          : _isPartial(_sectionIndex)
-                          ? 'Known so far in ${snapshot.section.title}'
-                          : 'Known by the end of ${snapshot.section.title}',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                  if (_isBeingRead(_sectionIndex)) ...[
-                    const SizedBox(width: 8),
-                    Text('Whole chapter', style: theme.textTheme.labelSmall),
-                    Switch(
-                      value: !_isPartial(_sectionIndex),
-                      onChanged: _setWholeChapter,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                  ],
-                ],
-              ),
-            ],
-          ),
-        ),
-        if (sections.length > 1)
-          // No names at the ends: a section without a number goes by its
-          // whole title, which could leave the slider no room. Dragging shows
-          // the section's name above the thumb.
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Slider(
-              value: sliderIndex.toDouble(),
-              max: (sections.length - 1).toDouble(),
-              divisions: sections.length - 1,
-              label: sections[sliderIndex].label,
-              semanticFormatterCallback: (value) =>
-                  '${value.round() + 1} of ${sections.length}',
-              onChangeStart: (_) => _dragStartIndex = _sectionIndex,
-              onChanged: (value) => _slideTo(value.round()),
-              onChangeEnd: (value) => _slideEnded(value.round()),
-            ),
-          )
+        if (_tab == _StoryMapTab.graph || snapshot == null)
+          timeline
         else
-          const SizedBox(height: 12),
+          ClipRect(
+            child: AnimatedAlign(
+              alignment: Alignment.bottomCenter,
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              heightFactor: _timelineCollapsed ? 0 : 1,
+              child: ExcludeSemantics(
+                excluding: _timelineCollapsed,
+                child: ExcludeFocus(
+                  excluding: _timelineCollapsed,
+                  child: IgnorePointer(
+                    ignoring: _timelineCollapsed,
+                    child: timeline,
+                  ),
+                ),
+              ),
+            ),
+          ),
         if (snapshot == null)
           Expanded(
             child: Center(
-              // A long title wraps, so it needs room at the sides and between
-              // the lines and the button's edges.
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 32),
                 child: FilledButton.tonal(
@@ -302,48 +478,32 @@ class _StoryMapScreenState extends State<StoryMapScreen> {
             ),
           )
         else ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: SegmentedButton<_StoryMapTab>(
-              segments: const [
-                ButtonSegment(value: _StoryMapTab.graph, label: Text('Graph')),
-                ButtonSegment(
-                  value: _StoryMapTab.characters,
-                  label: Text('Characters'),
-                ),
-                ButtonSegment(
-                  value: _StoryMapTab.chapter,
-                  label: Text('Overview'),
-                ),
-              ],
-              showSelectedIcon: false,
-              selected: {_tab},
-              onSelectionChanged: (selection) =>
-                  setState(() => _tab = selection.single),
-            ),
-          ),
+          _segments(context),
           Expanded(
-            child: switch (_tab) {
-              _StoryMapTab.graph => CharacterGraphView(
-                snapshot: snapshot,
-                onEntityTap: _openCard,
-                onGuideTap: () => showGraphGuide(
-                  context,
-                  sectionLabel: snapshot.section.label,
+            child: NotificationListener<UserScrollNotification>(
+              onNotification: _onListScroll,
+              child: switch (_tab) {
+                _StoryMapTab.graph => CharacterGraphView(
+                  snapshot: snapshot,
+                  onEntityTap: _openCard,
+                  onGuideTap: () => showGraphGuide(
+                    context,
+                    sectionLabel: snapshot.section.label,
+                  ),
+                  onFullscreenToggle: (filters) =>
+                      _openFullscreenGraph(snapshot, filters),
                 ),
-                onFullscreenToggle: (filters) =>
-                    _openFullscreenGraph(snapshot, filters),
-              ),
-              _StoryMapTab.characters => CharacterListView(
-                snapshot: snapshot,
-                onEntityTap: _openCard,
-              ),
-              _StoryMapTab.chapter => ChapterDigestView(
-                snapshot: snapshot,
-                onEntityTap: _openCard,
-                onGuideTap: () => showLabelGuide(context),
-              ),
-            },
+                _StoryMapTab.characters => CharacterListView(
+                  snapshot: snapshot,
+                  onEntityTap: _openCard,
+                ),
+                _StoryMapTab.chapter => ChapterDigestView(
+                  snapshot: snapshot,
+                  onEntityTap: _openCard,
+                  onGuideTap: () => showLabelGuide(context),
+                ),
+              },
+            ),
           ),
         ],
       ],

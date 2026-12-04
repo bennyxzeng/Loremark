@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../story_model/story_model.dart';
 import '../story_model/story_snapshot.dart';
+import '../theme/loremark_theme.dart';
 
 /// Node positions for the relationship graph.
 ///
@@ -317,17 +318,23 @@ class _CharacterGraphViewState extends State<CharacterGraphView> {
 
   /// Fits the whole graph on screen. Only a new layout or screen size resets
   /// the view, so moving the chapter slider keeps the reader's zoom.
-  void _fitView(GraphLayout layout, Size viewport) {
+  void _fitView(GraphLayout layout, Size viewport, double controlsInset) {
     if (identical(layout, _viewLayout) && viewport == _viewSize) return;
     _viewLayout = layout;
     _viewSize = viewport;
-    // Screen margin for names that stick out past the nodes at the edges.
-    const margin = 48.0;
-    final scale = math.min(
-      1.0,
+    // Leave room for edge labels and start the graph clear of the controls.
+    final margin = math.min(48.0, viewport.width * 0.2);
+    final top = math.min(controlsInset, viewport.height * 0.4);
+    final bottom = math.min(24.0, viewport.height * 0.1);
+    final usableHeight = viewport.height - top - bottom;
+    final scale = math.max(
+      0.1,
       math.min(
-        (viewport.width - 2 * margin) / layout.size.width,
-        (viewport.height - margin) / layout.size.height,
+        1.0,
+        math.min(
+          (viewport.width - 2 * margin) / layout.size.width,
+          usableHeight / layout.size.height,
+        ),
       ),
     );
     // Scaled on all three axes, as InteractiveViewer does, so that
@@ -335,7 +342,7 @@ class _CharacterGraphViewState extends State<CharacterGraphView> {
     _view.value = Matrix4.diagonal3Values(scale, scale, scale)
       ..setTranslationRaw(
         (viewport.width - layout.size.width * scale) / 2,
-        (viewport.height - margin - layout.size.height * scale) / 2,
+        top + (usableHeight - layout.size.height * scale) / 2,
         0,
       );
   }
@@ -397,104 +404,147 @@ class _CharacterGraphViewState extends State<CharacterGraphView> {
     final theme = Theme.of(context);
     final onFullscreenToggle = widget.onFullscreenToggle;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 16, right: 8),
+        if (nodes.isEmpty)
+          const Center(child: Text('No characters introduced yet.'))
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+              _fitView(layout, constraints.biggest, textScale > 1.4 ? 100 : 58);
+              return InteractiveViewer(
+                transformationController: _view,
+                constrained: false,
+                minScale: 0.1,
+                maxScale: 4,
+                boundaryMargin: const EdgeInsets.all(double.infinity),
+                child: SizedBox.fromSize(
+                  size: layout.size,
+                  // The graph is painted. Describe it and point screen readers
+                  // to the Characters tab, where they can open the cards.
+                  child: Semantics(
+                    label: _graphSemanticsLabel(
+                      names: nodes.length,
+                      connections: edges.length,
+                    ),
+                    child: GestureDetector(
+                      excludeFromSemantics: true,
+                      onTapUp: (details) =>
+                          _onTap(details.localPosition, nodes.values),
+                      child: CustomPaint(
+                        painter: _GraphPainter(
+                          nodes: nodes.values.toList(),
+                          edges: edges,
+                          view: _view,
+                          colors: theme.colorScheme,
+                          textStyle:
+                              theme.textTheme.bodySmall ?? const TextStyle(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        Positioned(
+          top: 4,
+          left: 12,
+          right: 12,
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: Wrap(
-                  spacing: 8,
+                  spacing: 6,
                   children: [
-                    FilterChip(
-                      label: Text(EntityKind.organization.name),
-                      selected: _showGroups,
-                      onSelected: (value) =>
-                          setState(() => _showGroups = value),
+                    _filter(
+                      context,
+                      EntityKind.organization,
+                      _showGroups,
+                      (value) => setState(() => _showGroups = value),
                     ),
-                    FilterChip(
-                      label: Text(EntityKind.location.name),
-                      selected: _showPlaces,
-                      onSelected: (value) =>
-                          setState(() => _showPlaces = value),
+                    _filter(
+                      context,
+                      EntityKind.location,
+                      _showPlaces,
+                      (value) => setState(() => _showPlaces = value),
                     ),
                   ],
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.help_outline),
-                tooltip: 'Graph guide',
-                onPressed: widget.onGuideTap,
-              ),
-              if (onFullscreenToggle != null)
-                IconButton(
-                  icon: Icon(
-                    widget.isFullscreen
-                        ? Icons.fullscreen_exit
-                        : Icons.fullscreen,
-                  ),
-                  tooltip: widget.isFullscreen
-                      ? 'Exit full screen'
-                      : 'View full screen',
-                  onPressed: () => onFullscreenToggle((
-                    showGroups: _showGroups,
-                    showPlaces: _showPlaces,
-                  )),
+              const SizedBox(width: 8),
+              Material(
+                color: LoremarkColors.panel.withValues(alpha: 0.94),
+                shape: const StadiumBorder(
+                  side: BorderSide(color: LoremarkColors.line),
                 ),
+                clipBehavior: Clip.antiAlias,
+                child: IconButtonTheme(
+                  data: IconButtonThemeData(
+                    style: IconButton.styleFrom(
+                      foregroundColor: LoremarkColors.olive,
+                      minimumSize: const Size(42, 42),
+                      padding: EdgeInsets.zero,
+                      iconSize: 20,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.help_outline),
+                        tooltip: 'Graph guide',
+                        onPressed: widget.onGuideTap,
+                      ),
+                      if (onFullscreenToggle != null)
+                        IconButton(
+                          icon: Icon(
+                            widget.isFullscreen
+                                ? Icons.fullscreen_exit
+                                : Icons.fullscreen,
+                          ),
+                          tooltip: widget.isFullscreen
+                              ? 'Exit full screen'
+                              : 'View full screen',
+                          onPressed: () => onFullscreenToggle((
+                            showGroups: _showGroups,
+                            showPlaces: _showPlaces,
+                          )),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
-        ),
-        Expanded(
-          child: nodes.isEmpty
-              ? const Center(child: Text('No characters introduced yet.'))
-              : LayoutBuilder(
-                  builder: (context, constraints) {
-                    _fitView(layout, constraints.biggest);
-                    return InteractiveViewer(
-                      transformationController: _view,
-                      constrained: false,
-                      minScale: 0.1,
-                      maxScale: 4,
-                      boundaryMargin: const EdgeInsets.all(double.infinity),
-                      child: SizedBox.fromSize(
-                        size: layout.size,
-                        // The graph is only painted, so a screen reader has
-                        // nothing to read in it: say what it is and point to
-                        // the list that names everyone (issue #111).
-                        child: Semantics(
-                          label: _graphSemanticsLabel(
-                            names: nodes.length,
-                            connections: edges.length,
-                          ),
-                          child: GestureDetector(
-                            // A tap picks a circle by where it's drawn, which
-                            // a screen reader can't aim at.
-                            excludeFromSemantics: true,
-                            onTapUp: (details) =>
-                                _onTap(details.localPosition, nodes.values),
-                            child: CustomPaint(
-                              painter: _GraphPainter(
-                                nodes: nodes.values.toList(),
-                                edges: edges,
-                                view: _view,
-                                colors: theme.colorScheme,
-                                textStyle:
-                                    theme.textTheme.bodySmall ??
-                                    const TextStyle(),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
         ),
       ],
     );
   }
+
+  Widget _filter(
+    BuildContext context,
+    EntityKind kind,
+    bool selected,
+    ValueChanged<bool> onSelected,
+  ) => FilterChip(
+    label: Text(kind.name),
+    selected: selected,
+    onSelected: onSelected,
+    labelStyle: Theme.of(context).textTheme.labelMedium
+        ?.copyWith(color: LoremarkColors.olive),
+    showCheckmark: false,
+    padding: const EdgeInsets.symmetric(horizontal: 2),
+    visualDensity: VisualDensity.compact,
+    backgroundColor: LoremarkColors.panel.withValues(alpha: 0.94),
+    selectedColor: const Color(0xF2DDE0CA),
+    shape: const StadiumBorder(),
+    side: const BorderSide(color: LoremarkColors.line),
+  );
 
   List<_GraphEdge> _edges(
     List<StoryRecord<Relationship>> relationships,

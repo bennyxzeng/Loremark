@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../story_model/story_model.dart';
 import '../story_model/story_snapshot.dart';
+import '../theme/loremark_theme.dart';
 import 'story_facts.dart';
 
 /// The kinds of fact [ChapterDigestView] shows, one page each.
@@ -142,66 +143,61 @@ class _ChapterDigestViewState extends State<ChapterDigestView> {
       ],
     };
 
+    final page = pages.contains(_pickedPage) ? _pickedPage : pages.firstOrNull;
+    final facts = page == null ? const <Widget>[] : factsOn(page);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.only(left: 16, right: 8),
+          padding: const EdgeInsets.only(right: 8),
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  'What’s new in ${section.title}',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+                child: page == null
+                    ? const SizedBox.shrink()
+                    : FactPageBar(
+                        pages: pages,
+                        current: page,
+                        label: (page) => '${page.label} ${counts[page]}',
+                        onSelected: (page) =>
+                            setState(() => _pickedPage = page),
+                        padding: const EdgeInsets.fromLTRB(16, 0, 4, 0),
+                      ),
               ),
               IconButton(
-                icon: const Icon(Icons.help_outline),
+                icon: const Icon(Icons.help_outline, size: 20),
                 tooltip: 'Label guide',
                 onPressed: widget.onGuideTap,
+                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
               ),
             ],
           ),
         ),
-        if (!section.quotesChecked)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: Text(
-              'The quotes in this chapter weren’t checked against the book, '
-              'so one may not match its passage.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        if (pages.isEmpty)
+        if (page == null)
           const Expanded(
             child: Center(child: Text('Nothing new in this chapter.')),
           )
-        else ...[
-          _pageBar(pages, counts),
+        else
           Expanded(
-            child: ListView(
+            child: ListView.separated(
               // A new key starts a new page or chapter from the top.
-              key: ValueKey((_currentPage(pages), section.id)),
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              children: factsOn(_currentPage(pages)),
+              key: ValueKey((page, section.id)),
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
+              itemCount: facts.length,
+              itemBuilder: (context, index) => facts[index],
+              separatorBuilder: (context, index) => facts[index] is FactTile
+                  ? const Divider(
+                      height: 1,
+                      thickness: 1,
+                      color: LoremarkColors.line,
+                    )
+                  : const SizedBox.shrink(),
             ),
           ),
-        ],
       ],
     );
   }
-
-  _DigestPage _currentPage(List<_DigestPage> pages) =>
-      pages.contains(_pickedPage) ? _pickedPage! : pages.first;
-
-  Widget _pageBar(List<_DigestPage> pages, Map<_DigestPage, int> counts) =>
-      FactPageBar(
-        pages: pages,
-        current: _currentPage(pages),
-        label: (page) => '${page.label} ${counts[page]}',
-        onSelected: (page) => setState(() => _pickedPage = page),
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-      );
 
   Widget _chips(List<String> entityIds) => Wrap(
     spacing: 8,

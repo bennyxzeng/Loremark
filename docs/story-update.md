@@ -1,8 +1,8 @@
 # Story Map updates
 
 The app builds a book's story model itself, one section at a time, with the reader's own API
-key. There is no backend. Pressing **Update** on the Story Map tab sends the next section and
-the model so far to the provider, checks the answer, and saves a new revision.
+key. Press **Update** on the Story Map tab to pick sections. For each section confirmed, the app
+sends the text and the model so far to the provider, checks the answer, and saves a new revision.
 Each section can take a few minutes depending on its length, the model and reasoning effort,
 and the provider's response time. You can keep reading while the update runs.
 
@@ -36,8 +36,8 @@ it, in `<book id>.runs/`. Both go when the book does.
 
 - **One section, one paid request.** Nothing retries by itself. A retry is another paid request,
   so it is the reader's call.
-- **Update adds the next section; Choose picks several.** Choose lists every section after the map
-  with a checkbox, the next one picked to begin with, and "Select all main text". The picked
+- **Update opens the section picker.** It lists every section after the map with a checkbox, the
+  next one picked to begin with, and "Select all main text". The picked
   sections run one after another, in reading order, each as its own request, and stop at the first
   that doesn't go in (`StoryUpdater.runSections`). The run carries on if the reader leaves the
   book. Cancel offers "Stop after this one", which keeps the section under way since it has been
@@ -55,17 +55,16 @@ it, in `<book id>.runs/`. Both go when the book does.
   Afterword, Front Matter and so on), then the text: a little text around pictures is a page of
   illustrations. It is only a label and what "Select all main text" picks, and section IDs don't
   change: the lab cuts the same sections.
-- **A section that can't be read doesn't end the map.** Update stops there rather than stepping past
-  it unasked, and Choose gets past it: the list shows it, but it can't be picked. A section with no
+- **A section that can't be read doesn't end the map.** The picker shows it as unavailable and
+  starts with no section selected. The reader can pick a later section. A section with no
   text is stepped over and not counted.
-- **The bar shows how long an update has been running,** and the result says how long it took. The
+- **The timer card shows how long an update has been running,** and the result card says how long it took. The
   time is read from the clock and from when the update really began, so it stays right after the
   system holds the app back, and after leaving the book and coming back.
 - **A failed update changes nothing.** The store only moves when the whole answer passes.
-- **Every update leaves a folder.** The bar names the first check that failed, and the update's run
+- **Every update leaves a folder.** The result card names the first check that failed, and the update's run
   folder holds the rest: see [Files on the phone](#files-on-the-phone).
-- **Looking at a map needs no API key.** Only Update and Choose do, since a map is stored data. So a
-  reader with no key can load a map from a file, and look at it.
+- **Updating requires an API key.** A reader with no key can load a map from a file and look at it.
 - **Updating isn't tied to reading progress.** The reader can update past where they are. The
   slider asks before showing anything past their position instead (`StoryMapScreen`). That uses
   `ReaderPosition.current`, because the furthest position isn't stored yet; once it is, pass it to
@@ -79,16 +78,17 @@ it, in `<book id>.runs/`. Both go when the book does.
   placed, only finished sections show.
 - **The quote check is a setting, off by default.** Off, a quote that isn't in its paragraph is
   only a warning, and `processed_sections[].quotes_checked` remembers that for the section. The
-  Overview tab says so. On, one bad quote rejects an update that has already been paid for.
+  update result reports unmatched quotes. On, one bad quote rejects an update that has already been paid for.
 - **Requests run in the foreground.** Leaving the book doesn't stop one, but the OS can suspend
   the app, which ends the request. Nothing is saved then, though the provider may still charge.
-- **Update turns into Cancel while an update runs.** It asks first, since pressing Update twice
-  would otherwise throw a paid request away. Cancelling drops the request's connection and saves
+- **The timer card offers Cancel while an update runs.** Cancel asks for confirmation.
+  Cancelling drops the request's connection and saves
   nothing, though the provider may still charge. An answer that has already come has been paid
   for, so it is checked and kept as usual (`StoryUpdater.cancel`). The run folder ends `cancelled`,
   which the lab doesn't have, with exit code 130.
 - **An update is hard to miss, from every tab.** On the Story Map tab a card shows how long it has
-  run, in large figures, says the reader can keep reading, and has a Keep reading button. The book's
+  run, in large figures, says the reader can keep reading, and has a Keep reading button. When the
+  run ends, the result card stays open until dismissed or another activity starts. The book's
   header shows `UPDATING` and the same time on every tab. If the update ends while the reader is on
   another tab, a banner slides in under the header, like the offline one, with a View button. It
   goes after 6 seconds, and isn't shown for an update the reader cancelled. Having left the book,
