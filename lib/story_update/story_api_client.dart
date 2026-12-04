@@ -109,7 +109,7 @@ String redactStoryKey(String text, String apiKey) =>
     apiKey.isEmpty ? text : text.replaceAll(apiKey, '[API key removed]');
 
 Uri storyUpdateUri(StoryModelChoice model) => model.usesGemini
-    ? geminiGenerationUri(model)
+    ? geminiInteractionsUri
     : Uri.parse(StoryProvider.named(model.providerName).responsesUrl);
 
 const _statusCategories = {
@@ -190,14 +190,19 @@ JsonMap buildUpdateRequest({
   final chapter = serializeUpdateContext(context);
   if (model.usesGemini) {
     return {
-      'systemInstruction': geminiText(prompt),
-      'contents': [
-        {'role': 'user', ...geminiText(chapter)},
-      ],
-      'generationConfig': {
-        ...geminiThinking(model, effort),
-        'responseMimeType': 'application/json',
-        'responseJsonSchema': schema,
+      ...buildGeminiInteraction(
+        model: model,
+        effort: effort,
+        instructions: prompt,
+        input: [
+          {'type': 'user_input', 'content': chapter},
+        ],
+        stream: false,
+      ),
+      'response_format': {
+        'type': 'text',
+        'mime_type': 'application/json',
+        'schema': schema,
       },
     };
   }
@@ -287,7 +292,9 @@ Future<StoryCallResult> _send(
     );
   }
   if (response == null || (cancel?.cancelled ?? false)) return _cancelledCall();
-  final text = redactStoryKey(response.body, apiKey);
+  final text = model.usesGemini
+      ? _redactGeminiJson(response.body, apiKey)
+      : redactStoryKey(response.body, apiKey);
   final result = response.statusCode >= 200 && response.statusCode < 300
       ? (model.usesGemini ? _interpretGemini(text, apiKey) : _interpret(text))
       : storyApiError(
@@ -302,6 +309,19 @@ Future<StoryCallResult> _send(
         : redactStoryKey(response.requestId!, apiKey)
     ..responseBody = text
     ..httpStatus = response.statusCode;
+}
+
+/// Handles JSON-escaped credentials before archiving a provider response.
+String _redactGeminiJson(String body, String apiKey) {
+  final text = redactStoryKey(body, apiKey);
+  if (!text.contains(r'\u')) return text;
+  try {
+    final normalized = jsonEncode(jsonDecode(text));
+    final redacted = redactStoryKey(normalized, apiKey);
+    return normalized == redacted ? text : redacted;
+  } on FormatException {
+    return text;
+  }
 }
 
 /// A provider's refusal with HTTP status [code] and body [text], with the
@@ -325,8 +345,9 @@ StoryCallResult storyApiError(
   } on FormatException {
     // Not JSON: the status code says enough.
   }
+  if (gemini) category ??= geminiErrorCategory({'code': code});
   return StoryCallResult(
-    'api_error',
+    category == 'refusal' ? 'refusal' : 'api_error',
     error: {
       'category':
           category ??
@@ -342,24 +363,28 @@ StoryCallResult storyApiError(
 StoryCallResult _interpretGemini(String body, String apiKey) {
   try {
     final response = jsonDecode(body) as JsonMap;
-    final candidate = geminiCandidate(response);
-    final finishReason = candidate?['finishReason'] as String?;
-    final blocked = geminiBlockReason(response);
-    final finish = geminiFinish(reason: finishReason, blockReason: blocked);
-    final output = redactStoryKey(
-      geminiParts(candidate)
-          .where((part) => part['thought'] != true)
-          .map((part) => part['text'])
-          .whereType<String>()
-          .join(),
+    final finish = geminiFinish(response);
+    final steps = ((response['steps'] as List?) ?? const []).cast<JsonMap>();
+    final output = _redactGeminiJson(
+      steps.expand(geminiOutputText).join(),
       apiKey,
     );
-    final result = StoryCallResult(finish.status, error: finish.error)
-      ..apiStatus = blocked ?? finishReason
-      ..responseId = response['responseId'] as String?
-      ..responseModel = response['modelVersion'] as String?
-      ..usage = geminiUsage(response)
-      ..outputText = output.isEmpty ? null : output;
+    final unexpectedTool = finish.status == 'requires_action';
+    final result =
+        StoryCallResult(
+            unexpectedTool ? 'failed' : finish.status,
+            error: unexpectedTool
+                ? {
+                    'category': 'response_failed',
+                    'message': 'Gemini requested a tool.',
+                  }
+                : finish.error,
+          )
+          ..apiStatus = response['status']
+          ..responseId = response['id'] as String?
+          ..responseModel = response['model'] as String?
+          ..usage = geminiUsage(response['usage'])
+          ..outputText = output.isEmpty ? null : output;
     if (result.status != 'completed') return result;
     if (output.trim().isEmpty) {
       return result

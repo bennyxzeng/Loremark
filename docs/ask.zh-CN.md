@@ -160,11 +160,11 @@ f000293 · section-008 · reported · according to 佐伯沙弥香 [c001] | 沙�
 
 ## 请求
 
-`ask_stream.dart` 从两种接口接收服务器发送事件。OpenAI 和 DeepSeek 使用带 `stream: true` 的 Responses API，从最后一个事件读取工具调用、用量和状态。Gemini 使用 `streamGenerateContent?alt=sse`，通过 `x-goog-api-key` 发送密钥。客户端按顺序接收内容、即时显示正文，并记录结束原因与用量。OpenAI 和 DeepSeek 的空闲超时为 3 分钟，Gemini 为 15 分钟。
+`ask_stream.dart` 接收服务器发送事件。OpenAI 和 DeepSeek 使用带 `stream: true` 的 Responses API，从最后一个事件读取工具调用、用量和状态。Gemini 调用 Interactions API 的 `POST /v1/interactions`，请求设置 `stream: true` 和 `store: false`，通过 `x-goog-api-key` 发送密钥。客户端即时显示 `step.delta` 中的正文，从 `interaction.completed` 读取状态和用量。OpenAI 和 DeepSeek 的空闲超时为 3 分钟，Gemini 为 15 分钟。
 
-在一个问题内部，每一轮请求的输出（推理过程、工具调用）会原样连同工具的结果一起发回去。最后一轮请求会带上 `tool_choice: none`，强制模型作答；工具列表照样发送，以保持请求开头不变。OpenAI 不保存任何内容（`store: false`），所以推理过程以加密形式传回（`include: ["reasoning.encrypted_content"]`）；发给 DeepSeek 时不带这些字段。已在 OpenAI 的 `gpt-6.1-terra` 上试过；DeepSeek 的 Responses API 文档里写了同样的函数调用和事件，但还没实际跑过。
+对 OpenAI 和 DeepSeek，一个问题内部每一轮请求的输出（推理过程、工具调用）会原样连同工具的结果一起发回去。最后一轮请求会带上 `tool_choice: none`，强制模型作答；工具列表照样发送，以保持请求开头不变。OpenAI 不保存任何内容（`store: false`），所以推理过程以加密形式传回（`include: ["reasoning.encrypted_content"]`）；发给 DeepSeek 时不带这些字段。已在 OpenAI 的 `gpt-6.1-terra` 上试过；DeepSeek 的 Responses API 文档里写了同样的函数调用和事件，但还没实际跑过。
 
-Gemini 后续请求会按顺序带回模型内容和推理签名，并用一条用户消息回传当轮所有 `functionResponse`。最后一轮将 `functionCallingConfig.mode` 设为 `NONE`，要求模型直接作答。Gemini 的推理 token 计入输出用量。[Gemini GenerateContent REST 文档](https://aistudio.google.com/api-reference/generate-content)
+Gemini 返回 `requires_action` 时，下一轮从设备端按顺序带回输入和模型步骤，包含每个推理签名及从事件中拼接的工具参数。每次工具调用用对应的 `call_id` 回传一个 `function_result`。最后一轮将 `generation_config.tool_choice` 设为 `none`，要求模型直接作答。推理 token 计入输出用量，缓存 token 单独统计。[Gemini Interactions REST 文档](https://aistudio.google.com/api-reference/interactions-api/create-interaction) · [流式事件文档](https://aistudio.google.com/docs/streaming)
 
 在设置里可以分别为 Ask 和 Story Map 更新选择模型及推理强度（Ask 使用 `chat_model` 和 `chat_effort`）。OpenAI 提供 GPT-6.1 Terra 和 Sol，DeepSeek 提供 DeepSeek Flash，Gemini 提供 Gemini 4 Hydrogen（默认）和 Gemini 4 Neon，两个 Gemini 模型都有 Low、Medium、High（默认）和 Extra high。
 

@@ -8,6 +8,7 @@ import 'package:loremark/ask/ask_engine.dart';
 import 'package:loremark/ask/ask_stream.dart';
 import 'package:loremark/reading/text_position.dart';
 import 'package:loremark/story_model/story_snapshot.dart';
+import 'package:loremark/story_update/story_book.dart' show JsonMap;
 import 'package:loremark/story_update/story_model_choice.dart';
 
 import '../acceptance/synthetic_story_model.dart';
@@ -62,28 +63,37 @@ void main() {
     const neon = StoryModelChoice.gemini4Neon;
     const key = 'AQ.test.secret';
     const usage = {
-      'promptTokenCount': 10,
-      'cachedContentTokenCount': 2,
-      'toolUsePromptTokenCount': 1,
-      'candidatesTokenCount': 3,
-      'thoughtsTokenCount': 4,
-      'totalTokenCount': 18,
+      'total_input_tokens': 10,
+      'total_cached_tokens': 2,
+      'total_tool_use_tokens': 1,
+      'total_output_tokens': 3,
+      'total_thought_tokens': 4,
+      'total_tokens': 17,
     };
 
-    Map<String, dynamic> candidate({
-      List<Map<String, dynamic>> parts = const [],
-      String? reason,
-    }) => {
-      'candidates': [
-        {
-          if (parts.isNotEmpty) 'content': {'role': 'model', 'parts': parts},
-          'finishReason': ?reason,
-        },
-      ],
+    JsonMap start(int index, JsonMap step) => {
+      'event_type': 'step.start',
+      'index': index,
+      'step': step,
+    };
+    JsonMap delta(int index, JsonMap data) => {
+      'event_type': 'step.delta',
+      'index': index,
+      'delta': data,
+    };
+    JsonMap stop(int index) => {'event_type': 'step.stop', 'index': index};
+    JsonMap output(int index, String text) =>
+        delta(index, {'type': 'text', 'text': text});
+    JsonMap terminal(String status) => {
+      'event_type': 'interaction.completed',
+      'interaction': {'status': status, 'usage': usage},
     };
 
-    String events(List<Map<String, dynamic>> frames) =>
-        frames.map((frame) => 'data: ${jsonEncode(frame)}\n\n').join();
+    String events(List<JsonMap> frames, {bool done = false}) => [
+      for (final frame in frames)
+        'event: ${frame['event_type']}\ndata: ${jsonEncode(frame)}\n\n',
+      if (done) 'event: done\ndata: [DONE]\n\n',
+    ].join();
 
     Future<AskAnswer> askGemini(
       AskHttpPost post, {
@@ -109,71 +119,95 @@ void main() {
     );
 
     test(
-      'replays signed calls, bounds the lookups and forces the final answer',
+      'replays signed steps, bounds lookups and forces the final answer',
       () async {
+        const thought = {'type': 'thought'};
+        const modelOutput = {'type': 'model_output'};
+        const summary = {'type': 'text', 'text': 'Hidden summary'};
         const first = {
-          'thoughtSignature': 'signature-1',
-          'functionCall': {
-            'id': 'call-1',
-            'name': 'read_paragraphs',
-            'args': {
-              'refs': ['s1/p0001', 's2/p0001'],
-            },
-          },
+          'type': 'function_call',
+          'id': 'call-1',
+          'name': 'read_paragraphs',
         };
         const parallel = {
-          'functionCall': {
-            'name': 'get_entity',
-            'args': {'entity_id': 'c001'},
-          },
+          'type': 'function_call',
+          'id': 'call-parallel',
+          'name': 'get_entity',
         };
         const second = {
-          'thoughtSignature': 'signature-2',
-          'functionCall': {
-            'id': 'call-2',
-            'name': 'find_facts',
-            'args': {'query': 'Mara'},
-          },
+          'type': 'function_call',
+          'id': 'call-2',
+          'name': 'find_facts',
         };
         final provider = FakeAskProvider([
           (
             200,
             events([
-              candidate(parts: [first]),
-              candidate(parts: [parallel], reason: 'STOP'),
-              {'usageMetadata': usage},
+              {
+                'event_type': 'interaction.created',
+                'interaction': {'id': 'unused'},
+              },
+              start(0, thought),
+              delta(0, {'type': 'thought_summary', 'content': summary}),
+              delta(0, {
+                'type': 'thought_signature',
+                'signature': 'signature-1',
+              }),
+              stop(0),
+              start(1, {...first, 'arguments': {}}),
+              delta(1, {
+                'type': 'arguments_delta',
+                'arguments': '{"refs":["s1/p0001",',
+              }),
+              start(2, parallel),
+              delta(2, {
+                'type': 'arguments_delta',
+                'arguments': '{"entity_id":"c001"}',
+              }),
+              stop(2),
+              delta(1, {
+                'type': 'arguments_delta',
+                'arguments': '"s2/p0001"]}',
+              }),
+              stop(1),
+              terminal('requires_action'),
             ]),
           ),
           (
             200,
             events([
-              candidate(parts: [second], reason: 'STOP'),
-              {'usageMetadata': usage},
+              start(0, thought),
+              delta(0, {
+                'type': 'thought_signature',
+                'signature': 'signature-2',
+              }),
+              stop(0),
+              start(1, {
+                ...second,
+                'arguments': {'query': 'Mara'},
+              }),
+              stop(1),
+              terminal('requires_action'),
             ]),
           ),
           (
             200,
             events([
-              candidate(
-                parts: [
-                  {'thought': true, 'text': 'internal reasoning'},
-                ],
-              ),
-              candidate(
-                parts: [
-                  {'text': 'Mara [s1/p0001] '},
-                ],
-              ),
-              candidate(
-                parts: [
-                  {'text': '[s2/p0001] [page/1] [page/99].'},
-                ],
-                reason: 'STOP',
-              ),
-              {'usageMetadata': usage},
-            ]),
+              start(0, thought),
+              delta(0, {
+                'type': 'thought_signature',
+                'signature': 'signature-3',
+              }),
+              stop(0),
+              start(1, modelOutput),
+              output(1, 'Mara [s1/p0001] '),
+              output(1, '[s2/p0001] [page/1] [page/99].'),
+              stop(1),
+              terminal('completed'),
+            ], done: true),
           ),
         ]);
+
         final text = <String>[];
         final lookups = <List<String>>[];
         final answer = await askGemini(
@@ -201,84 +235,120 @@ void main() {
           ['find_facts'],
         ]);
         expect(askUsageSummary(answer.usage), {
-          'input_tokens': 33,
+          'input_tokens': 30,
           'cached_tokens': 6,
           'output_tokens': 21,
           'rounds': [
-            [11, 2, 7],
-            [11, 2, 7],
-            [11, 2, 7],
+            [10, 2, 7],
+            [10, 2, 7],
+            [10, 2, 7],
           ],
         });
+        expect(answer.usage.last['input_tokens_details']['tool_use_tokens'], 1);
+        expect(
+          answer.usage.last['output_tokens_details']['reasoning_tokens'],
+          4,
+        );
+        expect(answer.usage.last['total_tokens'], 17);
 
-        final url = provider.urls.first;
-        expect(url.host, 'generativelanguage.googleapis.com');
-        expect(url.path, '/v1beta/models/gemini-4-neon:streamGenerateContent');
-        expect(url.queryParameters, {'alt': 'sse'});
+        for (final url in provider.urls) {
+          expect(
+            url.toString(),
+            'https://generativelanguage.googleapis.com/v1/interactions',
+          );
+        }
         expect(provider.headers.first['x-goog-api-key'], key);
         expect(provider.headers.first['authorization'], isNull);
         final [initial, followUp, last] = provider.bodies;
-        expect(initial['generationConfig'], {
-          'thinkingConfig': {'thinkingLevel': 'XHIGH'},
+        for (final request in provider.bodies) {
+          expect(request['model'], 'gemini-4-neon');
+          expect(request['store'], false);
+          expect(request['stream'], true);
+          expect(request['background'], false);
+          expect(request, isNot(contains('previous_interaction_id')));
+        }
+        expect(initial['system_instruction'], startsWith('PROMPT'));
+        expect(initial['generation_config'], {
+          'thinking_level': 'xhigh',
+          'tool_choice': 'auto',
         });
         expect(
-          initial['systemInstruction']['parts'].single['text'],
-          startsWith('PROMPT'),
+          initial['tools'].first,
+          allOf(containsPair('type', 'function'), contains('parameters')),
         );
-        expect((initial['contents'] as List).map((turn) => turn['role']), [
-          'user',
-          'model',
-          'user',
-        ]);
+        final base = initial['input'] as List;
+        expect(base[0], {'type': 'user_input', 'content': 'Earlier?'});
+        expect(base[1], {
+          'type': 'model_output',
+          'content': [
+            {'type': 'text', 'text': 'Earlier answer.'},
+          ],
+        });
         expect(
-          initial['contents'][1]['parts'].single['text'],
-          'Earlier answer.',
-        );
-        expect(
-          initial['contents'][2]['parts'].single['text'],
+          base[2]['content'],
           contains('[1] Mara looked out at the water.'),
         );
-        expect(
-          initial['tools'].single['functionDeclarations'].first,
-          contains('parametersJsonSchema'),
-        );
-        expect(initial['toolConfig']['functionCallingConfig']['mode'], 'AUTO');
-        final nextContents = followUp['contents'] as List;
-        expect(nextContents[3], {
-          'role': 'model',
-          'parts': [first, parallel],
+        final next = followUp['input'] as List;
+        expect(next.take(3), base);
+        expect(next[3], {
+          ...thought,
+          'signature': 'signature-1',
+          'summary': [summary],
         });
-        final results = nextContents[4]['parts'] as List;
-        expect(nextContents[4]['role'], 'user');
-        expect(results[0]['functionResponse']['id'], 'call-1');
+        expect(next[4], {
+          ...first,
+          'arguments': {
+            'refs': ['s1/p0001', 's2/p0001'],
+          },
+        });
+        expect(next[5], {
+          ...parallel,
+          'arguments': {'entity_id': 'c001'},
+        });
         expect(
-          results[0]['functionResponse']['response']['result'],
+          next[6],
+          allOf(
+            containsPair('type', 'function_result'),
+            containsPair('call_id', 'call-1'),
+            containsPair('name', 'read_paragraphs'),
+          ),
+        );
+        expect(
+          jsonDecode(next[6]['result'].single['text'])['result'],
           allOf(
             contains('Text of s1 paragraph 1.'),
             isNot(contains('Text of s2')),
           ),
         );
-        expect(results[1]['functionResponse'], isNot(contains('id')));
-        expect(last['toolConfig']['functionCallingConfig']['mode'], 'NONE');
+        expect(next[7]['call_id'], 'call-parallel');
+
+        expect(last['generation_config'], {
+          'thinking_level': 'xhigh',
+          'tool_choice': 'none',
+        });
         expect(last['tools'], initial['tools']);
-        expect((last['contents'] as List).take(5), nextContents);
-        expect(last['contents'][5]['parts'], [second]);
-        expect(
-          last['contents'][6]['parts'].single['functionResponse']['id'],
-          'call-2',
-        );
+        final finalInput = last['input'] as List;
+        expect(finalInput.take(next.length), next);
+        expect(finalInput[8], {...thought, 'signature': 'signature-2'});
+        expect(finalInput[9], {
+          ...second,
+          'arguments': {'query': 'Mara'},
+        });
+        expect(finalInput[10]['call_id'], 'call-2');
         expect(jsonEncode(provider.bodies), isNot(contains(key)));
       },
     );
 
     test(
-      'emits text before the stream ends and redacts keys spanning deltas',
+      'streams immediately, redacts across deltas and stops at completion',
       () async {
         final chunks = StreamController<String>();
         final first = Completer<String>();
         final deltas = <String>[];
+        var closed = false;
         final pending = askGemini(
-          (_, _, _) async => AskHttpReply(200, chunks.stream),
+          (_, _, _) async =>
+              AskHttpReply(200, chunks.stream, () => closed = true),
           onText: (text) {
             deltas.add(text);
             if (!first.isCompleted) first.complete(text);
@@ -286,27 +356,18 @@ void main() {
         );
         chunks.add(
           events([
-            candidate(
-              parts: [
-                {'text': 'Answer AQ.test.'},
-              ],
-            ),
+            start(0, {'type': 'model_output'}),
+            output(0, 'Answer AQ.test.'),
           ]),
         );
         expect(await first.future, 'Answer ');
         chunks.add(
-          events([
-            candidate(
-              parts: [
-                {'text': 'secret.'},
-              ],
-              reason: 'STOP',
-            ),
-            {'usageMetadata': usage},
-          ]),
+          events([output(0, 'secret.'), stop(0), terminal('completed')]),
         );
-        await chunks.close();
         final answer = await pending;
+        await chunks.close();
+
+        expect(closed, isTrue);
         expect(deltas, ['Answer ', '[API key removed].']);
         expect(answer.text, 'Answer [API key removed].');
         expect(answer.usage.single['output_tokens'], 7);
@@ -326,121 +387,155 @@ void main() {
       await closed.future;
     });
 
-    test(
-      'cancels during streaming, closes the reply and keeps available usage',
-      () async {
-        final cancel = AskCancel();
-        final chunks = StreamController<String>();
-        var closed = false;
-        final pending = askGemini(
-          (_, _, _) async =>
-              AskHttpReply(200, chunks.stream, () => closed = true),
-          cancel: cancel,
-          onText: (_) => cancel.cancel(),
-        );
-        chunks.add(
+    test('cancels during streaming and keeps available usage', () async {
+      final cancel = AskCancel();
+      final chunks = StreamController<String>();
+      var closed = false;
+      final pending = askGemini(
+        (_, _, _) async =>
+            AskHttpReply(200, chunks.stream, () => closed = true),
+        cancel: cancel,
+        onText: (_) => cancel.cancel(),
+      );
+      chunks.add(
+        events([
+          start(0, {'type': 'thought'}),
+          {...stop(0), 'usage': usage},
+          start(1, {'type': 'model_output'}),
+          output(1, 'Partial answer'),
+        ]),
+      );
+      final answer = await pending;
+      await chunks.close();
+      expect(answer.status, 'cancelled');
+      expect(answer.usage.single['output_tokens'], 7);
+      expect(closed, isTrue);
+    });
+
+    test('keeps text and usage when the interaction is incomplete', () async {
+      final provider = FakeAskProvider([
+        (
+          200,
           events([
-            {'usageMetadata': usage},
-            candidate(
-              parts: [
-                {'text': 'Partial answer'},
-              ],
-            ),
+            start(0, {'type': 'model_output'}),
+            output(0, 'Partial answer'),
+            terminal('incomplete'),
           ]),
-        );
-        final answer = await pending;
-        await chunks.close();
-        expect(answer.status, 'cancelled');
-        expect(answer.usage.single['output_tokens'], 7);
-        expect(closed, isTrue);
+        ),
+      ]);
+      final answer = await askGemini(provider.post);
+      expect(answer.status, 'incomplete');
+      expect(answer.error?['category'], 'incomplete');
+      expect(answer.text, 'Partial answer');
+      expect(answer.usage.single['output_tokens'], 7);
+    });
+
+    test(
+      'terminates malformed or unexpected tool calls without using the tool',
+      () async {
+        final tool = start(0, {
+          'type': 'function_call',
+          'id': 'call',
+          'name': 'get_entity',
+        });
+        for (final (arguments, expected) in [
+          ('{"bad', 'api_error'),
+          ('{}', 'no_answer'),
+        ]) {
+          final provider = FakeAskProvider([
+            (
+              200,
+              events([
+                tool,
+                delta(0, {'type': 'arguments_delta', 'arguments': arguments}),
+                stop(0),
+                terminal('requires_action'),
+              ]),
+            ),
+          ]);
+          final answer = await askGemini(
+            provider.post,
+            rounds: 1,
+            onLookup: (_) => fail('Unexpected tool call'),
+          );
+          expect(answer.status, expected);
+          expect(
+            provider.bodies.single['generation_config']['tool_choice'],
+            'none',
+          );
+        }
       },
     );
 
-    test(
-      'classifies API errors, refusal, truncation and interrupted streams',
-      () async {
-        for (final (status, category, post) in <(String, String, AskHttpPost)>[
+    test('classifies HTTP, SSE and interrupted-stream errors', () async {
+      for (final (status, category, post) in <(String, String, AskHttpPost)>[
+        (
+          'api_error',
+          'network',
+          (_, _, _) async => throw const SocketException(key),
+        ),
+        (
+          'api_error',
+          'timeout',
+          (_, _, _) async => throw TimeoutException(key),
+        ),
+        for (final (code, rpc, label) in [
+          (403, 'PERMISSION_DENIED', 'permission_denied'),
+          (429, 'RESOURCE_EXHAUSTED', 'rate_limit'),
+        ])
           (
             'api_error',
-            'network',
-            (_, _, _) async => throw const SocketException(key),
+            label,
+            FakeAskProvider([
+              (
+                code,
+                jsonEncode({
+                  'error': {'status': rpc, 'message': 'Error $key'},
+                }),
+              ),
+            ]).post,
           ),
+        for (final (code, status, category) in [
+          ('content_blocked', 'refusal', 'refusal'),
+          ('gateway_timeout', 'api_error', 'timeout'),
+          ('resource_exhausted', 'api_error', 'rate_limit'),
+        ])
           (
-            'api_error',
-            'timeout',
-            (_, _, _) async => throw TimeoutException(key),
-          ),
-          for (final (code, rpc, label) in [
-            (403, 'PERMISSION_DENIED', 'permission_denied'),
-            (429, 'RESOURCE_EXHAUSTED', 'rate_limit'),
-          ])
-            (
-              'api_error',
-              label,
-              FakeAskProvider([
-                (
-                  code,
-                  jsonEncode({
-                    'error': {'status': rpc, 'message': 'Error $key'},
-                  }),
-                ),
-              ]).post,
-            ),
-          (
-            'refusal',
-            'refusal',
+            status,
+            category,
             FakeAskProvider([
               (
                 200,
                 events([
                   {
-                    'promptFeedback': {'blockReason': 'SAFETY'},
+                    'event_type': 'error',
+                    'error': {'code': code, 'message': key},
                   },
                 ]),
               ),
             ]).post,
           ),
-          (
-            'incomplete',
-            'incomplete',
-            FakeAskProvider([
-              (
-                200,
-                events([
-                  candidate(
-                    parts: [
-                      {'text': 'Partial'},
-                    ],
-                    reason: 'MAX_TOKENS',
-                  ),
-                ]),
-              ),
-            ]).post,
-          ),
-          (
-            'api_error',
-            'network',
-            FakeAskProvider([
-              (
-                200,
-                events([
-                  candidate(
-                    parts: [
-                      {'text': 'Interrupted'},
-                    ],
-                  ),
-                ]),
-              ),
-            ]).post,
-          ),
-        ]) {
-          final answer = await askGemini(post);
-          expect(answer.status, status);
-          expect(answer.error?['category'], category);
-          expect('${answer.error}', isNot(contains(key)));
-        }
-      },
-    );
+        (
+          'api_error',
+          'network',
+          FakeAskProvider([
+            (
+              200,
+              events([
+                start(0, {'type': 'model_output'}),
+                output(0, 'Interrupted'),
+                stop(0),
+              ]),
+            ),
+          ]).post,
+        ),
+      ]) {
+        final answer = await askGemini(post);
+        expect(answer.status, status);
+        expect(answer.error?['category'], category);
+        expect('${answer.error}', isNot(contains(key)));
+      }
+    });
   });
 
   group('a question', () {

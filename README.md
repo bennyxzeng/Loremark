@@ -122,7 +122,7 @@ flowchart TB
 | **App** | Flutter 3.47.7 and Dart: one codebase for Android and iOS. |
 | **Book rendering** | Readium, through the [`flutter_readium`](https://pub.dev/packages/flutter_readium) 0.8.0 plugin, with one fix so its page script runs on iOS (`third_party/flutter_readium`). |
 | **On-device storage** | JSON files in the app's private folder: the library, reading positions, each book's notes, and search indexes. |
-| **AI provider** | OpenAI, DeepSeek, or Gemini, called straight from the app with the reader's own key. With a Gemini key, Story Map and Ask each offer Gemini 4 Hydrogen (default) and Gemini 4 Neon. The key is kept with `flutter_secure_storage`. There is no Loremark server. |
+| **AI provider** | OpenAI, DeepSeek, or Gemini, called straight from the app with the reader's own key. With a Gemini key, Story Map and Ask each offer Gemini 4 Hydrogen (default) and Gemini 4 Neon, using the stateless Interactions API (`store: false`). The key is kept with `flutter_secure_storage`. There is no Loremark server. |
 | **[Story model](#the-story-model)** | Versioned JSON of characters, relationships and events, each linked to the chapter it comes from. The app shows the snapshot for the chosen chapter. |
 | **Connectivity** | `connectivity_plus` drives the offline banner and locks features that need the network. |
 

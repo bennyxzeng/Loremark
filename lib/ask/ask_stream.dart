@@ -88,7 +88,7 @@ class AskCancel {
 class AskToolCall {
   const AskToolCall(this.callId, this.name, this.arguments);
 
-  final String? callId;
+  final String callId;
   final String name;
 
   /// JSON, as the model wrote it.
@@ -270,17 +270,15 @@ Future<AskRound> streamAskRound({
         text.write(chunk);
       },
       onError: failed,
-      onDone: () => end(
-        AskRound(
-          'api_error',
-          error: storyApiError(
-            reply.statusCode,
-            redactStoryKey(text.toString(), apiKey),
-            gemini: gemini,
-            apiKey: apiKey,
-          ).error,
-        ),
-      ),
+      onDone: () {
+        final failure = storyApiError(
+          reply.statusCode,
+          redactStoryKey(text.toString(), apiKey),
+          gemini: gemini,
+          apiKey: apiKey,
+        );
+        end(AskRound(failure.status, error: failure.error));
+      },
       cancelOnError: true,
     );
     return done.future;
@@ -290,11 +288,14 @@ Future<AskRound> streamAskRound({
     subscription = serverSentEvents(reply.body).listen(
       (event) {
         stillTalking();
-        final error = geminiRound.add(event);
-        if (error != null) end(error);
+        final result = geminiRound.add(event);
+        if (result != null) end(result);
       },
       onError: failed,
-      onDone: () => end(geminiRound.finish()),
+      onDone: () => end(
+        _failure('network', 'The reply stopped before it finished')
+          ..usage = geminiRound.usage,
+      ),
       cancelOnError: true,
     );
     return done.future;
@@ -352,61 +353,60 @@ Future<AskRound> streamAskRound({
   return done.future;
 }
 
-/// Gemini sends parts across events and may send usage after the finish reason.
+/// Reassembles the steps the Interactions API expects in stateless history.
 class _GeminiAskRound {
   _GeminiAskRound(this._apiKey, this._onText);
 
   final String _apiKey;
   final void Function(String)? _onText;
-  final _parts = <JsonMap>[];
-  final _calls = <AskToolCall>[];
+  final _steps = <int, _GeminiStep>{};
   final _text = StringBuffer();
   String _pendingText = '';
-  String? _reason;
-  String? _blocked;
   JsonMap? usage;
 
   AskRound? add(JsonMap event) {
     try {
-      if (event['error'] case final Map error) {
-        final code = error['code'] as int?;
-        return AskRound(
-          'api_error',
-          error: storyApiError(
-            code ?? 500,
-            redactStoryKey(jsonEncode(event), _apiKey),
-            gemini: true,
-            apiKey: _apiKey,
-          ).error,
-        )..usage = usage;
-      }
-      usage = geminiUsage(event) ?? usage;
-      _blocked = geminiBlockReason(event) ?? _blocked;
-      final candidate = geminiCandidate(event);
-      _reason = (candidate?['finishReason'] as String?) ?? _reason;
-      for (final part in geminiParts(candidate)) {
-        _parts.add(part);
-        if (part['functionCall'] case final JsonMap call) {
-          _calls.add(
-            AskToolCall(
-              call['id'] as String?,
-              call['name'] as String,
-              jsonEncode(call['args'] ?? const {}),
-            ),
-          );
-        }
-        if (part['text'] case final String text when part['thought'] != true) {
-          _emit(text);
-        }
+      usage = geminiUsage(event['usage']) ?? usage;
+      switch (event['event_type']) {
+        case 'step.start':
+          final index = event['index'] as int;
+          if (_steps.containsKey(index)) throw const FormatException();
+          final step = event['step'] as JsonMap;
+          _steps[index] = _GeminiStep(step);
+          for (final text in geminiOutputText(step)) {
+            _emit(text);
+          }
+        case 'step.delta':
+          final step = _steps[event['index']];
+          if (step == null || step.stopped) throw const FormatException();
+          if (step.add(event['delta'] as JsonMap) case final String text) {
+            _emit(text);
+          }
+        case 'step.stop':
+          final step = _steps[event['index']];
+          if (step == null || step.stopped) throw const FormatException();
+          step.stopped = true;
+        case 'interaction.completed':
+          final interaction = event['interaction'] as JsonMap;
+          usage = geminiUsage(interaction['usage']) ?? usage;
+          return _finishInteraction(interaction);
+        case 'error':
+          final error = event['error'] as JsonMap;
+          final finish = geminiFinish({'error': error});
+          return AskRound(finish.status, error: finish.error)..usage = usage;
       }
     } on TypeError {
-      return _failure(
-        'invalid_response_body',
-        'The Gemini reply is not in the expected form.',
-      )..usage = usage;
+      return _invalidReply();
+    } on FormatException {
+      return _invalidReply();
     }
     return null;
   }
+
+  AskRound _invalidReply() => _failure(
+    'invalid_response_body',
+    'The Gemini reply is not in the expected form.',
+  )..usage = usage;
 
   void _emit(String delta, {bool finished = false}) {
     var text = redactStoryKey(_pendingText + delta, _apiKey);
@@ -426,22 +426,86 @@ class _GeminiAskRound {
     _onText?.call(text);
   }
 
-  AskRound finish() {
-    if (_reason == null && _blocked == null) {
-      return _failure('network', 'The reply stopped before it finished')
+  AskRound _finishInteraction(JsonMap interaction) {
+    final finish = geminiFinish(interaction);
+    if (finish.status == 'incomplete') {
+      final calledTool = _steps.values.any(
+        (step) => step.type == 'function_call',
+      );
+      if (!calledTool) _emit('', finished: true);
+      return AskRound(finish.status, error: finish.error)
+        ..text = calledTool ? '' : _text.toString()
         ..usage = usage;
     }
-    final finish = geminiFinish(reason: _reason, blockReason: _blocked);
-    if (finish.status == 'completed' || finish.status == 'incomplete') {
-      _emit('', finished: true);
+    if (finish.status != 'completed' && finish.status != 'requires_action') {
+      return AskRound(finish.status, error: finish.error)..usage = usage;
     }
-    return AskRound(finish.status, error: finish.error)
-      ..output = [
-        {'role': 'model', 'parts': _parts},
-      ]
-      ..calls = _calls
+
+    final indices = _steps.keys.toList()..sort();
+    final output = [for (final index in indices) _steps[index]!.assemble()];
+    final calls = [
+      for (final step in output)
+        if (step['type'] == 'function_call')
+          AskToolCall(
+            step['id'] as String,
+            step['name'] as String,
+            jsonEncode(step['arguments'] as JsonMap),
+          ),
+    ];
+    if (finish.status == 'requires_action' && calls.isEmpty) {
+      return _invalidReply();
+    }
+    _emit('', finished: true);
+    return AskRound('completed')
+      ..output = output
+      ..calls = calls
       ..text = _text.toString()
       ..usage = usage;
+  }
+}
+
+class _GeminiStep {
+  _GeminiStep(JsonMap step) : _step = Map.of(step);
+  final JsonMap _step;
+  final _text = StringBuffer();
+  final _arguments = StringBuffer();
+  bool stopped = false;
+
+  Object? get type => _step['type'];
+
+  String? add(JsonMap delta) {
+    switch ((type, delta['type'])) {
+      case ('model_output', 'text'):
+        final text = delta['text'] as String;
+        _text.write(text);
+        return text;
+      case ('thought', 'thought_signature'):
+        _step['signature'] = delta['signature'] as String;
+      case ('thought', 'thought_summary'):
+        _step['summary'] = [
+          ...?(_step['summary'] as List?),
+          delta['content'] as JsonMap,
+        ];
+      case ('function_call', 'arguments_delta'):
+        _arguments.write(delta['arguments'] as String);
+    }
+    return null;
+  }
+
+  JsonMap assemble() {
+    if (!stopped) throw const FormatException();
+    switch (type) {
+      case 'model_output':
+        _step['content'] = [
+          ...?(_step['content'] as List?),
+          if (_text.isNotEmpty) geminiText(_text.toString()),
+        ];
+      case 'function_call':
+        _step['arguments'] = _arguments.isEmpty
+            ? (_step['arguments'] ?? <String, dynamic>{}) as JsonMap
+            : jsonDecode(_arguments.toString()) as JsonMap;
+    }
+    return _step;
   }
 }
 

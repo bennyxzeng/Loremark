@@ -265,12 +265,14 @@ Story Map supports OpenAI, DeepSeek, and Gemini. With a Gemini key, choose
 takes `low`, `medium`, `high` (default), or `xhigh` in the CLI or the corresponding label in
 Settings.
 
-OpenAI and DeepSeek use the Responses API. Gemini sends the StoryDelta JSON Schema with
-`responseMimeType: application/json` to `generateContent`, using the `x-goog-api-key` header.
-The client reads the candidate's text and finish reason and maps Gemini token usage to the run
-record, including thinking tokens in the output count. The same local schema validation,
-story merge, and quote checks apply to every provider.
-[Gemini GenerateContent REST reference](https://aistudio.google.com/api-reference/generate-content)
+OpenAI and DeepSeek use the Responses API. Gemini uses the Interactions API at
+`POST /v1/interactions` with `x-goog-api-key` and `store: false`. The request runs in the
+foreground and sends the StoryDelta JSON Schema in `response_format` with
+`mime_type: application/json`. The client reads the interaction status and the text in
+its `model_output` steps. It records cached tokens separately and includes thinking
+tokens in the output count. The same local schema validation, story merge, and quote
+checks apply to every provider.
+[Gemini Interactions REST reference](https://aistudio.google.com/api-reference/interactions-api/create-interaction)
 
 `deepseek-flash` and `gpt-6.1-terra` were tested with the lab. With this port, `deepseek-flash`
 was run at `low` and `high`, and `gpt-6.1-sol` at `high`. Sol's other efforts come from

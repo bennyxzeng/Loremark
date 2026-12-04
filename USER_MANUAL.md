@@ -63,6 +63,7 @@ second copy; Loremark says it's already there.
 
 Ask and Story Map updates use your own **OpenAI**, **DeepSeek**, or **Gemini** API key. Requests go
 straight from your phone to the provider. Usage depends on your provider's plan and quota.
+With Gemini, Loremark uses the Interactions API with `store: false` and keeps Ask conversation history on your device.
 
 **Get a key**
 

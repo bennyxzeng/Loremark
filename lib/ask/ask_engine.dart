@@ -64,35 +64,37 @@ JsonMap buildAskRequest({
 }) {
   if (model.usesGemini) {
     return {
-      'systemInstruction': geminiText(instructions),
-      'contents': [
-        for (final turn in input)
-          if (turn['content'] case final String text)
-            {
-              'role': turn['role'] == 'assistant' ? 'model' : 'user',
-              ...geminiText(text),
-            }
-          else
-            turn,
-      ],
-      'generationConfig': geminiThinking(model, effort),
-      if (tools.isNotEmpty) ...{
-        'tools': [
-          {
-            'functionDeclarations': [
-              for (final tool in tools)
-                {
-                  'name': tool['name'],
-                  'description': tool['description'],
-                  'parametersJsonSchema': tool['parameters'],
-                },
-            ],
-          },
+      ...buildGeminiInteraction(
+        model: model,
+        effort: effort,
+        instructions: instructions,
+        input: [
+          for (final turn in input)
+            switch (turn) {
+              {'role': 'assistant', 'content': final String text} => {
+                'type': 'model_output',
+                'content': [geminiText(text)],
+              },
+              {'role': 'user', 'content': final String text} => {
+                'type': 'user_input',
+                'content': text,
+              },
+              _ => turn,
+            },
         ],
-        'toolConfig': {
-          'functionCallingConfig': {'mode': lastRound ? 'NONE' : 'AUTO'},
-        },
-      },
+        stream: true,
+        toolChoice: tools.isEmpty ? null : (lastRound ? 'none' : 'auto'),
+      ),
+      if (tools.isNotEmpty)
+        'tools': [
+          for (final tool in tools)
+            {
+              'type': 'function',
+              'name': tool['name'],
+              'description': tool['description'],
+              'parameters': tool['parameters'],
+            },
+        ],
     };
   }
   final provider = StoryProvider.named(model.providerName);
@@ -195,7 +197,7 @@ Future<AskAnswer> askStory({
   final usage = <JsonMap>[];
   final gemini = model.usesGemini;
   final url = gemini
-      ? geminiGenerationUri(model, stream: true).toString()
+      ? geminiInteractionsUri.toString()
       : StoryProvider.named(model.providerName).responsesUrl;
 
   for (var round = 1; round <= maxRounds; round++) {
@@ -253,28 +255,24 @@ Future<AskAnswer> askStory({
     // Everything the model said this round goes back as it was, reasoning
     // included, so it carries on from where it was.
     calls.addAll(result.output);
-    if (gemini) {
-      calls.add({
-        'role': 'user',
-        'parts': [
-          for (final call in result.calls)
-            {
-              'functionResponse': {
-                'id': ?call.callId,
+    for (final call in result.calls) {
+      final output = lookup.run(call.name, call.arguments);
+      calls.add(
+        gemini
+            ? {
+                'type': 'function_result',
                 'name': call.name,
-                'response': {'result': lookup.run(call.name, call.arguments)},
+                'call_id': call.callId,
+                'result': [
+                  geminiText(jsonEncode({'result': output})),
+                ],
+              }
+            : {
+                'type': 'function_call_output',
+                'call_id': call.callId,
+                'output': output,
               },
-            },
-        ],
-      });
-    } else {
-      for (final call in result.calls) {
-        calls.add({
-          'type': 'function_call_output',
-          'call_id': call.callId,
-          'output': lookup.run(call.name, call.arguments),
-        });
-      }
+      );
     }
   }
   return AskAnswer('no_answer', rounds: maxRounds, usage: usage);

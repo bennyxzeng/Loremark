@@ -106,46 +106,49 @@ void main() {
     test('each effort resolves to the REST enum for both Gemini models', () {
       for (final model in [hydrogen, neon]) {
         for (final (effort, expected) in [
-          (StoryEffort.low, 'LOW'),
-          (StoryEffort.medium, 'MEDIUM'),
-          (StoryEffort.high, 'HIGH'),
-          (StoryEffort.xhigh, 'XHIGH'),
-          (StoryEffort.none, 'HIGH'),
+          (StoryEffort.low, 'low'),
+          (StoryEffort.medium, 'medium'),
+          (StoryEffort.high, 'high'),
+          (StoryEffort.xhigh, 'xhigh'),
+          (StoryEffort.none, 'high'),
         ]) {
           final prepared = prepareStoryUpdate(
             request(model: model, effort: effort),
           )!;
-          final config = jsonDecode(prepared.body)['generationConfig'];
-          expect(config['thinkingConfig'], {'thinkingLevel': expected});
+          final config = jsonDecode(prepared.body)['generation_config'];
+          expect(config, {'thinking_level': expected});
         }
       }
     });
 
-    StoryHttpResponse response(Object delta) {
+    StoryHttpResponse response(
+      Object delta, {
+      StoryModelChoice model = hydrogen,
+    }) {
       final json = jsonEncode(delta);
       return StoryHttpResponse(
         200,
         jsonEncode({
-          'responseId': 'gemini-response',
-          'candidates': [
+          'id': 'gemini-response',
+          'object': 'interaction',
+          'model': model.id,
+          'status': 'completed',
+          'steps': [
+            {'type': 'thought', 'signature': 'internal $_apiKey'},
             {
-              'finishReason': 'STOP',
-              'content': {
-                'role': 'model',
-                'parts': [
-                  {'thought': true, 'text': 'internal $_apiKey'},
-                  {'text': json.substring(0, 12)},
-                  {'text': json.substring(12)},
-                ],
-              },
+              'type': 'model_output',
+              'content': [
+                {'type': 'text', 'text': json.substring(0, 12)},
+                {'type': 'text', 'text': json.substring(12)},
+              ],
             },
           ],
-          'usageMetadata': {
-            'promptTokenCount': 10,
-            'cachedContentTokenCount': 2,
-            'candidatesTokenCount': 20,
-            'thoughtsTokenCount': 5,
-            'totalTokenCount': 35,
+          'usage': {
+            'total_input_tokens': 10,
+            'total_cached_tokens': 2,
+            'total_output_tokens': 20,
+            'total_thought_tokens': 5,
+            'total_tokens': 35,
           },
         }),
         requestId: 'request-$_apiKey',
@@ -160,39 +163,53 @@ void main() {
       ) async {
         expect(
           url.toString(),
-          'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent',
+          'https://generativelanguage.googleapis.com/v1/interactions',
         );
         expect(headers['x-goog-api-key'], _apiKey);
         expect(headers['authorization'], isNull);
         expect(body, isNot(contains(_apiKey)));
         final payload = jsonDecode(body) as JsonMap;
-        expect(payload['systemInstruction']['parts'].single['text'], prompt);
-        final config = payload['generationConfig'] as JsonMap;
-        expect(config['responseMimeType'], 'application/json');
-        expect(config['responseJsonSchema'], jsonDecode(schemaText));
-        expect(config['thinkingConfig'], {'thinkingLevel': 'HIGH'});
+        expect(payload['model'], hydrogen.id);
+        expect(payload['system_instruction'], prompt);
+        expect(payload['store'], false);
+        expect(payload['background'], false);
+        expect(payload['stream'], false);
+        expect(payload, isNot(contains('previous_interaction_id')));
+        expect(payload['input'].single['type'], 'user_input');
+        expect(payload['generation_config'], {'thinking_level': 'high'});
+        expect(payload['response_format'], {
+          'type': 'text',
+          'mime_type': 'application/json',
+          'schema': jsonDecode(schemaText),
+        });
         return response(chapter1Delta);
       });
       expect(start.committed, isTrue, reason: '${start.issues}');
       final next = await update(
         request(section: null, model: neon, effort: StoryEffort.xhigh),
         (url, _, body) async {
-          expect(url.path, endsWith('gemini-4-neon:generateContent'));
-          expect(body, contains('"thinkingLevel":"XHIGH"'));
+          expect(url.path, '/v1/interactions');
+          final payload = jsonDecode(body) as JsonMap;
+          expect(payload['model'], neon.id);
+          expect(payload['store'], false);
+          expect(payload['generation_config'], {'thinking_level': 'xhigh'});
           expect(body, contains('PRIOR_STORY_MODEL (revision 1;'));
           expect(body, contains('Section ID: section-003'));
-          return response(chapter2Delta);
+          return response(chapter2Delta, model: neon);
         },
       );
       expect(next.revision, 2, reason: '${next.issues}');
       expect(next.usage, containsPair('output_tokens', 25));
       expect(next.usage, containsPair('total_tokens', 35));
+      expect(next.usage?['input_tokens_details']['cached_tokens'], 2);
+      expect(next.usage?['output_tokens_details']['reasoning_tokens'], 5);
       final run = runOf('section-003');
-      expect(
-        readJson(run, 'request.json')['endpoint'],
-        'POST /gemini-4-neon:generateContent',
-      );
+      final sent = readJson(run, 'request.json');
+      expect(sent['endpoint'], 'POST /interactions');
+      expect(sent['base_url'], 'https://generativelanguage.googleapis.com/v1');
+      expect(sent['store'], false);
       expect(readJson(run, 'delta.candidate.json'), chapter2Delta);
+      expect(readJson(run, 'run.json')['response']['api_status'], 'completed');
       expect(
         readJson(run, 'run.json')['response']['request_id'],
         'request-[API key removed]',
@@ -240,6 +257,7 @@ void main() {
         (400, 'authentication'),
         (403, 'permission_denied'),
         (429, 'rate_limit'),
+        (504, 'timeout'),
       ])
         (
           'HTTP $code',
@@ -254,34 +272,43 @@ void main() {
                   'details': [
                     {'reason': 'API_KEY_INVALID'},
                   ],
+                if (code == 504) 'code': 'gateway_timeout',
               },
             }),
           ),
         ),
-      for (final (reason, outcome) in [
-        ('SAFETY', 'refusal'),
-        ('MAX_TOKENS', 'incomplete'),
-      ])
+      for (final status in ['incomplete', 'requires_continuation'])
         (
-          reason,
-          outcome,
-          outcome,
+          status,
+          'incomplete',
+          'incomplete',
           (_, _, _) async => StoryHttpResponse(
             200,
-            jsonEncode({
-              'candidates': [
-                {'finishReason': reason, 'finishMessage': _apiKey},
-              ],
-            }),
+            jsonEncode({'status': status, 'steps': []}),
           ),
         ),
       (
         'blocked prompt',
         'refusal',
         'refusal',
+        (_, _, _) async => StoryHttpResponse(
+          400,
+          jsonEncode({
+            'error': {
+              'code': 'https://example.test/errors/content-filtered',
+              'status': 'INVALID_ARGUMENT',
+              'message': _apiKey,
+            },
+          }).replaceFirst(_apiKey, r'\u0073' + _apiKey.substring(1)),
+        ),
+      ),
+      (
+        'unexpected function call',
+        'failed',
+        'response_failed',
         (_, _, _) async => const StoryHttpResponse(
           200,
-          '{"promptFeedback":{"blockReason":"SAFETY"}}',
+          '{"status":"requires_action","steps":[]}',
         ),
       ),
       (
@@ -304,6 +331,12 @@ void main() {
             file.readAsStringSync(),
             isNot(contains(_apiKey)),
             reason: file.path,
+          );
+        }
+        if (name == 'blocked prompt') {
+          expect(
+            readJson(runs().single, 'response.json')['error']['message'],
+            '[API key removed]',
           );
         }
       });

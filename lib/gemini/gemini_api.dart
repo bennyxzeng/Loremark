@@ -1,119 +1,146 @@
 import '../story_update/story_book.dart' show JsonMap;
 import '../story_update/story_model_choice.dart';
 
-const geminiModelsUrl =
-    'https://generativelanguage.googleapis.com/v1beta/models';
+const _geminiOrigin = 'https://generativelanguage.googleapis.com';
+const geminiModelsUrl = '$_geminiOrigin/v1beta/models';
+final geminiInteractionsUri = Uri.parse('$_geminiOrigin/v1/interactions');
 const geminiKeyHeader = 'x-goog-api-key';
 
-Uri geminiGenerationUri(StoryModelChoice model, {bool stream = false}) =>
-    Uri.parse(
-      '$geminiModelsUrl/${model.id}:'
-      '${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}',
-    );
+JsonMap geminiText(String text) => {'type': 'text', 'text': text};
 
-JsonMap geminiText(String text) => {
-  'parts': [
-    {'text': text},
-  ],
-};
-
-JsonMap geminiThinking(StoryModelChoice model, StoryEffort? effort) => {
-  'thinkingConfig': {
-    'thinkingLevel': model.resolveEffort(effort?.name).name.toUpperCase(),
+JsonMap buildGeminiInteraction({
+  required StoryModelChoice model,
+  required StoryEffort? effort,
+  required String instructions,
+  required List<JsonMap> input,
+  required bool stream,
+  String? toolChoice,
+}) => {
+  'model': model.id,
+  'system_instruction': instructions,
+  'input': input,
+  'store': false,
+  'background': false,
+  'stream': stream,
+  'generation_config': {
+    'thinking_level': model.resolveEffort(effort?.name).name,
+    'tool_choice': ?toolChoice,
   },
 };
 
-JsonMap? geminiCandidate(JsonMap response) =>
-    (response['candidates'] as List?)?.firstOrNull as JsonMap?;
-
-List<JsonMap> geminiParts(JsonMap? candidate) =>
-    ((candidate?['content'] as JsonMap?)?['parts'] as List? ?? const [])
-        .cast<JsonMap>();
-
-String? geminiBlockReason(JsonMap response) {
-  final reason = (response['promptFeedback'] as JsonMap?)?['blockReason'];
-  return reason is String && reason != 'BLOCK_REASON_UNSPECIFIED'
-      ? reason
-      : null;
-}
-
-/// Shared statuses for GenerateContent and StreamGenerateContent.
-({String status, JsonMap? error}) geminiFinish({
-  required String? reason,
-  String? blockReason,
-}) {
-  if (blockReason != null) {
-    return (
-      status: 'refusal',
-      error: {'category': 'refusal', 'message': 'Gemini blocked the prompt.'},
-    );
-  }
-  final status = switch (reason) {
-    'STOP' => 'completed',
-    'MAX_TOKENS' || 'CONTINUATION' => 'incomplete',
-    'SAFETY' ||
-    'RECITATION' ||
-    'LANGUAGE' ||
-    'BLOCKLIST' ||
-    'PROHIBITED_CONTENT' ||
-    'SPII' ||
-    'IMAGE_SAFETY' ||
-    'IMAGE_PROHIBITED_CONTENT' ||
-    'IMAGE_RECITATION' ||
-    'ESCALATION' ||
-    'PUP_LIMITED_DISABLED' => 'refusal',
-    _ => 'failed',
-  };
-  final error = switch (status) {
-    'completed' => null,
-    'refusal' => {
-      'category': 'refusal',
-      'message': 'Gemini blocked the response.',
-    },
-    'incomplete' => {
-      'category': 'incomplete',
-      'message': 'Gemini reached the output limit.',
-    },
-    _ => {
-      'category': 'response_failed',
-      'message': 'Gemini did not finish generating a response.',
-    },
-  };
-  return (status: status, error: error);
-}
-
-/// Maps Google RPC errors, including invalid keys returned as HTTP 400.
+/// Maps Google RPC status names, Interactions error codes and ErrorInfo details.
 String? geminiErrorCategory(Map error) {
   final details = error['details'];
-  if (details is List &&
-      details.whereType<Map>().any(
-        (detail) =>
-            detail['reason'] == 'API_KEY_INVALID' ||
-            detail['reason'] == 'API_KEY_EXPIRED',
-      )) {
-    return 'authentication';
+  if (details is List) {
+    for (final detail in details.whereType<Map>()) {
+      final category = _geminiErrorCode(detail['reason']);
+      if (category != null) return category;
+    }
   }
-  return switch (error['status']) {
-    'UNAUTHENTICATED' => 'authentication',
-    'PERMISSION_DENIED' => 'permission_denied',
-    'RESOURCE_EXHAUSTED' => 'rate_limit',
-    'DEADLINE_EXCEEDED' => 'timeout',
-    _ => null,
+  final code = error['code'];
+  return (code is String ? _geminiErrorCode(code) : null) ??
+      _geminiErrorCode(error['status']) ??
+      _geminiErrorCode(code);
+}
+
+String? _geminiErrorCode(Object? code) => switch (code is String
+    ? code.toLowerCase().split('/').last.replaceAll('-', '_')
+    : code) {
+  'api_key_invalid' ||
+  'api_key_expired' ||
+  'unauthenticated' ||
+  'unauthorized' ||
+  401 => 'authentication',
+  'permission_denied' || 'forbidden' || 403 => 'permission_denied',
+  'resource_exhausted' || 'too_many_requests' || 429 => 'rate_limit',
+  'deadline_exceeded' ||
+  'request_timeout' ||
+  'gateway_timeout' ||
+  408 ||
+  504 => 'timeout',
+  'unavailable' ||
+  'internal' ||
+  'internal_server_error' ||
+  'service_unavailable' ||
+  500 ||
+  503 => 'server_error',
+  'invalid_argument' || 'invalid_request' || 400 => 'invalid_request',
+  'not_found' || 404 => 'not_found',
+  'safety' ||
+  'safety_violation' ||
+  'content_blocked' ||
+  'content_filtered' ||
+  'prohibited_content' ||
+  'recitation' ||
+  'blocklist' ||
+  'spii' => 'refusal',
+  _ => null,
+};
+
+/// Both REST responses and terminal SSE events carry an Interaction status.
+({String status, JsonMap? error}) geminiFinish(JsonMap interaction) {
+  if (interaction['error'] case final Map error) {
+    final category = geminiErrorCategory(error) ?? 'response_failed';
+    return (
+      status: category == 'refusal' ? 'refusal' : 'api_error',
+      error: {
+        'category': category,
+        'message': category == 'refusal'
+            ? 'Gemini blocked the response.'
+            : 'Gemini could not complete the request.',
+      },
+    );
+  }
+  return switch (interaction['status']) {
+    'completed' => (status: 'completed', error: null),
+    'requires_action' => (status: 'requires_action', error: null),
+    'incomplete' || 'requires_continuation' => (
+      status: 'incomplete',
+      error: {
+        'category': 'incomplete',
+        'message': 'Gemini did not finish the response.',
+      },
+    ),
+    'cancelled' => (
+      status: 'cancelled',
+      error: {
+        'category': 'cancelled',
+        'message': 'Gemini cancelled the request.',
+      },
+    ),
+    _ => (
+      status: 'failed',
+      error: {
+        'category': 'response_failed',
+        'message': 'Gemini did not finish generating a response.',
+      },
+    ),
   };
+}
+
+Iterable<String> geminiOutputText(JsonMap step) sync* {
+  if (step['type'] != 'model_output') return;
+  for (final content in (step['content'] as List?) ?? const []) {
+    if (content case {'type': 'text', 'text': final String text}) yield text;
+  }
 }
 
 /// Uses the existing token counters, with thinking counted as output.
-JsonMap? geminiUsage(JsonMap response) {
-  final usage = response['usageMetadata'] as JsonMap?;
-  if (usage == null) return null;
-  int count(String name) => (usage[name] as int?) ?? 0;
+/// Tool-use tokens are reported separately from the provider's input total.
+JsonMap? geminiUsage(Object? rawUsage) {
+  if (rawUsage is! JsonMap) return null;
+  int count(String name) => (rawUsage[name] as int?) ?? 0;
   return {
-    'input_tokens':
-        count('promptTokenCount') + count('toolUsePromptTokenCount'),
-    'input_tokens_details': {'cached_tokens': count('cachedContentTokenCount')},
+    'input_tokens': count('total_input_tokens'),
+    'input_tokens_details': {
+      'cached_tokens': count('total_cached_tokens'),
+      'tool_use_tokens': count('total_tool_use_tokens'),
+    },
     'output_tokens':
-        count('candidatesTokenCount') + count('thoughtsTokenCount'),
-    'output_tokens_details': {'reasoning_tokens': count('thoughtsTokenCount')},
-    'total_tokens': count('totalTokenCount'),
+        count('total_output_tokens') + count('total_thought_tokens'),
+    'output_tokens_details': {
+      'reasoning_tokens': count('total_thought_tokens'),
+    },
+    'total_tokens': count('total_tokens'),
   };
 }
