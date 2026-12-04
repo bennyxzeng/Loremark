@@ -159,37 +159,20 @@ class StoryUpdatingCard extends StatelessWidget {
       height: 1.4,
       color: LoremarkColors.muted,
     );
+    final buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(9),
+    );
     final theme = Theme.of(context);
     return _StoryActivityCard(
       color: LoremarkColors.card,
       border: LoremarkColors.line,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 2, 8, 6),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: theme.colorScheme.error,
-                    foregroundColor: theme.colorScheme.onError,
-                    textStyle: theme.textTheme.labelLarge,
-                  ),
-                  onPressed: onCancel,
-                  child: const Text('Cancel'),
-                ),
-              ],
-            ),
+            Text(title, style: theme.textTheme.titleSmall),
+            const SizedBox(height: 4),
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.end,
               spacing: 8,
@@ -240,18 +223,38 @@ class StoryUpdatingCard extends StatelessWidget {
                           'open.',
                 style: muted,
               ),
-              if (onKeepReading != null)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
+            ],
+            const SizedBox(height: 8),
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              overflowAlignment: OverflowBarAlignment.end,
+              spacing: 8,
+              overflowSpacing: 4,
+              children: [
+                if (!cancelling && onKeepReading != null)
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: LoremarkColors.panel,
+                      foregroundColor: LoremarkColors.olive,
+                      side: const BorderSide(color: LoremarkColors.chipBorder),
+                      shape: buttonShape,
+                      textStyle: theme.textTheme.labelLarge,
+                    ),
                     onPressed: onKeepReading,
                     child: const Text('Keep reading'),
                   ),
-                )
-              else
-                const SizedBox(height: 8),
-            ] else
-              const SizedBox(height: 6),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: theme.colorScheme.error,
+                    foregroundColor: theme.colorScheme.onError,
+                    shape: buttonShape,
+                    textStyle: theme.textTheme.labelLarge,
+                  ),
+                  onPressed: cancelling ? null : onCancel,
+                  child: const Text('Cancel'),
+                ),
+              ],
+            ),
           ],
         ),
       ),

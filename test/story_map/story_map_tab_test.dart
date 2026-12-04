@@ -20,6 +20,7 @@ import 'package:loremark/story_update/story_model_choice.dart';
 import 'package:loremark/story_update/story_paragraphs.dart';
 import 'package:loremark/story_update/story_section_kind.dart';
 import 'package:loremark/story_update/story_updater.dart';
+import 'package:loremark/theme/loremark_theme.dart';
 
 import '../story_model/story_model_fixture.dart';
 
@@ -615,14 +616,21 @@ void main() {
       // Cancelling takes a moment to land.
       final stop = backend.onCancel!;
       backend.onCancel = () {};
-      await pumpTab(tester, backend);
+      await pumpTab(tester, backend, onKeepReading: () {});
       await pressUpdate(tester);
+      expect(find.widgetWithText(OutlinedButton, 'Keep reading'), findsOne);
       await pressCancel(tester);
       await tester.tap(find.text('Cancel update'));
       await tester.pumpAndSettle();
 
       expect(find.text('Cancelling…'), findsOne);
+      expect(find.text('elapsed'), findsOne);
+      expect(find.text('Keep reading'), findsNothing);
       expect(cancelButton(tester).onPressed, isNull);
+      expect(
+        tester.getTopLeft(find.widgetWithText(FilledButton, 'Cancel')).dy,
+        greaterThan(tester.getBottomLeft(find.text('elapsed')).dy),
+      );
 
       stop();
       await tester.pumpAndSettle();
@@ -703,7 +711,7 @@ void main() {
       await pumpTab(tester, backend, onKeepReading: () => kept++);
       await pressUpdate(tester);
       expect(find.textContaining('You can keep reading'), findsOne);
-      await tester.tap(find.text('Keep reading'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Keep reading'));
       expect(kept, 1);
 
       backend.hold!.complete();
@@ -717,6 +725,15 @@ void main() {
       await pumpTab(tester, backend);
       await pressUpdate(tester);
       expect(find.text('Keep reading'), findsNothing);
+      final cancel = find.widgetWithText(FilledButton, 'Cancel');
+      expect(
+        tester.getRect(cancel).right,
+        tester.getRect(find.byType(OverflowBar)).right,
+      );
+      expect(
+        tester.getTopLeft(cancel).dy,
+        greaterThan(tester.getBottomLeft(find.text('elapsed')).dy),
+      );
       backend.hold!.complete();
       await tester.pumpAndSettle();
     });
@@ -1431,27 +1448,83 @@ void main() {
       );
     });
 
-    testWidgets('fits a small phone with both buttons', (tester) async {
-      tester.view.physicalSize = const Size(320, 568);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final backend = _FakeBackend(
-        model: storyModelFixture(),
-        status: const StoryUpdateStatus.ready(
-          's3',
-          'A Very Long Chapter Title That Goes On And On And On',
-          choices: [
-            StorySectionChoice('s3', 'A', 1),
-            StorySectionChoice('s4', 'B', 1),
-          ],
-        ),
-      )..hold = Completer<void>();
-      await pumpTab(tester, backend);
-      await pressUpdate(tester);
-      expect(tester.takeException(), isNull);
-      backend.hold!.complete();
-      await tester.pumpAndSettle();
-    });
+    for (final width in [320.0, 360.0]) {
+      testWidgets('fits a long title and both actions at ${width.toInt()}pt', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(width, 568);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        const longTitle =
+            'Chapter 3: The Letter the Ferryman Carried Across the Harbor';
+        final backend = _FakeBackend(
+          model: storyModelFixture(),
+          status: const StoryUpdateStatus.ready(
+            's3',
+            longTitle,
+            choices: [
+              StorySectionChoice('s3', longTitle, 1),
+              StorySectionChoice('s4', 'Chapter 4', 1),
+            ],
+          ),
+        )..hold = Completer<void>();
+        await pumpTab(tester, backend, onKeepReading: () {});
+        await openSections(tester);
+        await tester.tap(find.text('Chapter 4'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Add 2 sections'));
+        await tester.pumpAndSettle();
+
+        final card = find.byType(StoryUpdatingCard);
+        final surface = find.descendant(
+          of: card,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Material && widget.color == LoremarkColors.card,
+          ),
+        );
+        final title = find.text('Adding 1 of 2: $longTitle…');
+        final actions = find.descendant(
+          of: card,
+          matching: find.byType(OverflowBar),
+        );
+        final keep = find.widgetWithText(OutlinedButton, 'Keep reading');
+        final cancel = find.widgetWithText(FilledButton, 'Cancel');
+        final cardRect = tester.getRect(surface);
+        final titleRect = tester.getRect(title);
+        final actionsRect = tester.getRect(actions);
+        expect(titleRect.left - cardRect.left, 14);
+        expect(titleRect.top - cardRect.top, 14);
+        expect(cardRect.right - titleRect.right, 14);
+        expect(cardRect.bottom - actionsRect.bottom, 14);
+        expect(tester.widget<Text>(title).maxLines, isNull);
+        expect(find.text('Section 1 of 2'), findsOne);
+        expect(find.text(' in all'), findsOne);
+        expect(
+          actionsRect.top,
+          greaterThan(
+            tester.getRect(find.textContaining('Keep Loremark open')).bottom,
+          ),
+        );
+        expect(keep.hitTestable(), findsOne);
+        // The test font can stack the buttons and make the activity area scroll.
+        await tester.ensureVisible(cancel);
+        await tester.pumpAndSettle();
+        expect(cancel.hitTestable(), findsOne);
+        expect(tester.getRect(cancel).right, actionsRect.right);
+        expect(
+          tester
+              .widget<OutlinedButton>(keep)
+              .style
+              ?.backgroundColor
+              ?.resolve({}),
+          LoremarkColors.panel,
+        );
+        expect(tester.takeException(), isNull);
+        backend.hold!.complete();
+        await tester.pumpAndSettle();
+      });
+    }
   });
 
   group('on a small phone', () {
