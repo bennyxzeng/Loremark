@@ -252,7 +252,10 @@ void main() {
 
     await openTab(tester, 'Ask');
     expect(find.text('Ask needs an API key'), findsOne);
-    expect(find.textContaining('Ask uses an AI model'), findsOne);
+    expect(
+      find.textContaining('Ask uses your own OpenAI, DeepSeek, or Gemini'),
+      findsOne,
+    );
 
     await openTab(tester, 'Story Map');
     expect(find.text('Story Map needs an API key'), findsNothing);

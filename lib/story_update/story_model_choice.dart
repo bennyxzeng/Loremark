@@ -1,4 +1,4 @@
-/// How hard a model thinks: sent as `reasoning.effort`.
+/// How hard a model thinks.
 enum StoryEffort {
   none('None'),
   low('Low'),
@@ -14,6 +14,13 @@ enum StoryEffort {
 
 /// The effort used until the reader picks one, the lab's own default.
 const defaultStoryEffort = StoryEffort.high;
+
+const _geminiEfforts = [
+  StoryEffort.low,
+  StoryEffort.medium,
+  StoryEffort.high,
+  StoryEffort.xhigh,
+];
 
 /// A model the Story Map can be built with.
 ///
@@ -50,6 +57,18 @@ enum StoryModelChoice {
       StoryEffort.xhigh,
       StoryEffort.max,
     ],
+  ),
+  gemini4Hydrogen(
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    providerName: 'gemini',
+    efforts: _geminiEfforts,
+  ),
+  gemini4Neon(
+    id: 'gemini-4-neon',
+    label: 'Gemini 4 Neon',
+    providerName: 'gemini',
+    efforts: _geminiEfforts,
   );
 
   const StoryModelChoice({
@@ -64,6 +83,8 @@ enum StoryModelChoice {
   final String label;
   final String providerName;
   final List<StoryEffort> efforts;
+
+  bool get usesGemini => providerName == 'gemini';
 
   /// The models of a provider; the first is its default.
   static List<StoryModelChoice> forProvider(String providerName) => [

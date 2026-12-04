@@ -72,7 +72,8 @@ class StoryRunFolder {
     final path = '$runsPath/$runId';
     final paragraphs = (chapter['paragraphs'] as List).cast<JsonMap>();
     final baseRevision = state.model['revision'] as JsonMap;
-    final providerUrl = StoryProvider.named(model.providerName).responsesUrl;
+    final uri = storyUpdateUri(model);
+    final baseUrl = _baseUrl(uri.toString());
     final folder = StoryRunFolder._(path, DateTime.now(), {
       'run_id': runId,
       'command': 'update',
@@ -107,7 +108,7 @@ class StoryRunFolder {
       'prompt_source': promptSource,
       'request': {
         'provider': model.providerName,
-        'base_url': _baseUrl(providerUrl),
+        'base_url': baseUrl,
         'model': model.id,
         'max_output_tokens': null,
         'timeout_seconds': storyRequestTimeout.inSeconds,
@@ -148,19 +149,20 @@ class StoryRunFolder {
       .._writeText('prompt.txt', prompt)
       .._writeJson('schema.json', schema)
       .._writeJson('request.json', {
-        'endpoint': 'POST /responses',
+        'endpoint': 'POST /${uri.pathSegments.last}',
         'provider': model.providerName,
-        'base_url': _baseUrl(providerUrl),
+        'base_url': baseUrl,
         ...requestBody,
-        'text': {
-          'format': {
-            'type': 'json_schema',
-            'name': 'StoryDelta',
-            'strict': true,
-            'schema_file': 'schema.json',
-            'schema_sha256': sha256OfJson(schema),
+        if (!model.usesGemini)
+          'text': {
+            'format': {
+              'type': 'json_schema',
+              'name': 'StoryDelta',
+              'strict': true,
+              'schema_file': 'schema.json',
+              'schema_sha256': sha256OfJson(schema),
+            },
           },
-        },
       })
       .._writeJson('context.json', context)
       .._write(

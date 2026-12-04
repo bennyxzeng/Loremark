@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../gemini/gemini_api.dart';
+import '../story_update/story_api_client.dart' show redactStoryKey;
 import '../story_update/story_book.dart' show JsonMap;
 import '../story_update/story_model_choice.dart';
 import 'ask_boundary.dart';
@@ -60,6 +62,41 @@ JsonMap buildAskRequest({
   required List<JsonMap> tools,
   required bool lastRound,
 }) {
+  if (model.usesGemini) {
+    return {
+      ...buildGeminiInteraction(
+        model: model,
+        effort: effort,
+        instructions: instructions,
+        input: [
+          for (final turn in input)
+            switch (turn) {
+              {'role': 'assistant', 'content': final String text} => {
+                'type': 'model_output',
+                'content': [geminiText(text)],
+              },
+              {'role': 'user', 'content': final String text} => {
+                'type': 'user_input',
+                'content': text,
+              },
+              _ => turn,
+            },
+        ],
+        stream: true,
+        toolChoice: tools.isEmpty ? null : (lastRound ? 'none' : 'auto'),
+      ),
+      if (tools.isNotEmpty)
+        'tools': [
+          for (final tool in tools)
+            {
+              'type': 'function',
+              'name': tool['name'],
+              'description': tool['description'],
+              'parameters': tool['parameters'],
+            },
+        ],
+    };
+  }
   final provider = StoryProvider.named(model.providerName);
   return {
     'model': model.id,
@@ -158,7 +195,10 @@ Future<AskAnswer> askStory({
   ];
   final calls = <JsonMap>[];
   final usage = <JsonMap>[];
-  final url = StoryProvider.named(model.providerName).responsesUrl;
+  final gemini = model.usesGemini;
+  final url = gemini
+      ? geminiInteractionsUri.toString()
+      : StoryProvider.named(model.providerName).responsesUrl;
 
   for (var round = 1; round <= maxRounds; round++) {
     if (cancel?.cancelled ?? false) {
@@ -167,6 +207,7 @@ Future<AskAnswer> askStory({
     onRound?.call();
     final result = await streamAskRound(
       url: url,
+      gemini: gemini,
       apiKey: apiKey,
       body: jsonEncode(
         buildAskRequest(
@@ -205,19 +246,33 @@ Future<AskAnswer> askStory({
           ? end('empty_output')
           : end('answered', text: result.text);
     }
-    // Only possible if the provider ignored `tool_choice: none`.
+    // Only possible if the provider ignored the last round's tool setting.
     if (round == maxRounds) return end('no_answer');
 
-    onLookup?.call([for (final call in result.calls) call.name]);
+    onLookup?.call([
+      for (final call in result.calls) redactStoryKey(call.name, apiKey),
+    ]);
     // Everything the model said this round goes back as it was, reasoning
     // included, so it carries on from where it was.
     calls.addAll(result.output);
     for (final call in result.calls) {
-      calls.add({
-        'type': 'function_call_output',
-        'call_id': call.callId,
-        'output': lookup.run(call.name, call.arguments),
-      });
+      final output = lookup.run(call.name, call.arguments);
+      calls.add(
+        gemini
+            ? {
+                'type': 'function_result',
+                'name': call.name,
+                'call_id': call.callId,
+                'result': [
+                  geminiText(jsonEncode({'result': output})),
+                ],
+              }
+            : {
+                'type': 'function_call_output',
+                'call_id': call.callId,
+                'output': output,
+              },
+      );
     }
   }
   return AskAnswer('no_answer', rounds: maxRounds, usage: usage);

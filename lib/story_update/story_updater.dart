@@ -1008,7 +1008,7 @@ class StoryUpdater {
           message: 'Every section is already in the Story Map.',
         );
       }
-      final call = await callResponsesApi(
+      final call = await callStoryApi(
         model: request.model,
         apiKey: apiKey,
         body: ready.body,

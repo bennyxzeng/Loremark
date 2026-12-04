@@ -52,7 +52,7 @@ These are the seven use cases that ship in the final release and where each one 
 | **Look up a character** | **Operational** | A searchable list of the characters you have met, and a card for each one showing what is known as of the chosen chapter: description, relationships, events and first appearance. Opening a card by tapping a name in the reader isn't in yet. |
 | **Explore the character graph** | **Operational** | A relationship graph of the characters, with a chapter slider. Move the slider back and facts from later chapters disappear, and relationship labels go back to how the book described them then. **Overview** lists what was new in the chapter selected by the slider. Tap a character to open their card. Updates can take a few minutes per section. You can keep reading while they run. |
 | **Ask about the story** | **Operational** | Ask a question in the Ask tab. The AI sees the page you are on and the few before it, and looks the rest up in the Story Map, up to the end of that page and no further. If the answer isn't known yet at your point in the story, it says so. Answers stream in and cite the paragraphs they come from: tap a number to read it, then **Open in book** to go there. Pick Ask's model and effort in Settings, apart from Story Map updates. See [docs/ask.md](docs/ask.md). |
-| **Connect your own AI key** | **Operational** | On first launch, connect an OpenAI or DeepSeek API key. Loremark checks the key with the provider and keeps it in the phone's secure storage. In Settings you can save up to five keys, name them, and switch between them; the key in use can't be switched or removed while a Story Map update or an Ask answer is running on it. **Skip for now** still lets you read and take notes, with Ask and the Story Map locked until you add a key. |
+| **Connect your own AI key** | **Operational** | On first launch, connect an OpenAI, DeepSeek, or Gemini API key. Loremark checks the key with the provider and keeps it in the phone's secure storage. In Settings you can save up to five keys, name them, and switch between them. The key in use can't be switched or removed while a Story Map update or an Ask answer is running on it. **Skip for now** still lets you read and take notes, with Ask and the Story Map locked until you add a key. |
 | **Search what you've read** | **Operational** | Tap Search in the Read tab. The sheet shows how far it searches ("Searching what you've read, through Chapter 7"). Results are grouped by chapter, best match first, with the matched words marked. Part of a word matches longer words, and quotes match an exact phrase. Matches later in the book are never shown or hinted at. Tap a result to jump there with the passage highlighted. The first search builds an index that is saved on the phone. |
 
 These features support the use cases above, and all of them work in the final release:
@@ -65,7 +65,7 @@ These features support the use cases above, and all of them work in the final re
 
 Taking notes and highlights, with the setup it needs, runs through every major part of the app: the AI provider connection, the library, the Readium reader, on-device storage and the Notes tab. Follow these steps on a fresh install:
 
-1. **Connect an AI provider.** Enter an OpenAI or DeepSeek API key. Loremark calls the provider to check it, rejects a key that doesn't work, and saves one that does.
+1. **Connect an AI provider.** Enter an OpenAI, DeepSeek, or Gemini API key. Loremark checks the key with the provider before saving it. If the provider is unreachable, you can save without checking.
 2. **Import a book.** In the library, tap **Import EPUB** and pick a DRM-free EPUB. Loremark copies it into the app's storage and adds it to your library.
 3. **Read.** Open the book. Turn pages by swiping or with the arrows, and use the contents button to jump to a chapter.
 4. **Highlight and add a note.** Long-press to select a sentence and tap **Highlight**. Select another passage, tap **Add note**, type a thought and save it.
@@ -101,7 +101,7 @@ flowchart TB
     READ ~~~ KEY & RECAP & CTX
     COORD -->|validated new revision| MAP
     MAP -->|Update| COORD
-    API <-->|HTTPS + your key| LLM[External LLM provider: OpenAI or DeepSeek]
+    API <-->|HTTPS + your key| LLM[OpenAI, DeepSeek, or Gemini]
 
     classDef reading fill:#fed9a0,stroke:#b8862f,color:#2b2116;
     classDef ai fill:#b9d9f9,stroke:#3d6e99,color:#14273a;
@@ -122,7 +122,7 @@ flowchart TB
 | **App** | Flutter 3.47.7 and Dart: one codebase for Android and iOS. |
 | **Book rendering** | Readium, through the [`flutter_readium`](https://pub.dev/packages/flutter_readium) 0.8.0 plugin, with one fix so its page script runs on iOS (`third_party/flutter_readium`). |
 | **On-device storage** | JSON files in the app's private folder: the library, reading positions, each book's notes, and search indexes. |
-| **AI provider** | OpenAI or DeepSeek, called straight from the app with the reader's own key. The key is kept with `flutter_secure_storage`. There is no Loremark server. |
+| **AI provider** | OpenAI, DeepSeek, or Gemini, called straight from the app with the reader's own key. With a Gemini key, Story Map and Ask each offer Gemini 4 Hydrogen (default) and Gemini 4 Neon, using the stateless Interactions API (`store: false`). The key is kept with `flutter_secure_storage`. There is no Loremark server. |
 | **[Story model](#the-story-model)** | Versioned JSON of characters, relationships and events, each linked to the chapter it comes from. The app shows the snapshot for the chosen chapter. |
 | **Connectivity** | `connectivity_plus` drives the offline banner and locks features that need the network. |
 

@@ -6,7 +6,7 @@ import '../theme/decor.dart';
 import '../theme/loremark_theme.dart';
 import 'ai_settings.dart';
 
-/// Asks for the reader's OpenAI or DeepSeek API key.
+/// Asks for the reader's API key.
 ///
 /// On first run ([onboarding]) it is the whole app until the reader saves a
 /// key or skips; otherwise it is pushed from Settings or a locked tab to add
@@ -59,15 +59,17 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
   }
 
   String get _key => _keyField.text.trim();
+  bool get _isGemini => _provider == AiProvider.gemini;
 
   Future<void> _submit({bool check = true}) async {
+    if (_checking) return;
     final settings = AiSettingsScope.of(context);
     final key = _key;
     if (key.isEmpty) {
       setState(() => _error = 'Paste your API key first.');
       return;
     }
-    if (!key.startsWith('sk-')) {
+    if (!_isGemini && !key.startsWith('sk-')) {
       setState(
         () => _error =
             '${_provider.label} API keys start with “sk-”. '
@@ -95,9 +97,11 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
           break;
         case KeyCheck.rejected:
           setState(
-            () => _error =
-                '${_provider.label} didn’t accept this key. Check that it’s '
-                'a ${_provider.label} key and that it hasn’t been revoked.',
+            () => _error = _isGemini
+                ? 'Gemini didn’t accept this key. Check your API key and its '
+                      'Gemini API permissions in Google AI Studio.'
+                : '${_provider.label} didn’t accept this key. Check that it’s '
+                      'a ${_provider.label} key and that it hasn’t been revoked.',
           );
           return;
         case KeyCheck.unreachable:
@@ -213,8 +217,8 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
                     ),
                     const SizedBox(height: 14),
                     const _Body(
-                      'Ask and Story Map use an AI model that you pay for with your '
-                      'own API key. Loremark supports OpenAI and DeepSeek keys only.',
+                      'Use your own OpenAI, DeepSeek, or Gemini API key for Ask '
+                      'and Story Map.',
                     ),
                     const SizedBox(height: 22),
                     Text(
@@ -273,15 +277,23 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
                         style: _Body.style,
                       ),
                     ),
-                    const _Step(
+                    _Step(
                       number: 2,
-                      child: _Body('Create a new secret key and copy it.'),
+                      child: _Body(
+                        _isGemini
+                            ? 'Choose Create API key, select or create a '
+                                  'Google Cloud project, and copy the key.'
+                            : 'Create a new secret key and copy it.',
+                      ),
                     ),
                     _Step(
                       number: 3,
                       child: _Body(
-                        'Add credit to your ${_provider.label} account. Keys don’t '
-                        'work without a balance.',
+                        _isGemini
+                            ? 'Check which models your project can use and '
+                                  'enable billing if needed.'
+                            : 'Add credit to your ${_provider.label} account. '
+                                  'Keys don’t work without a balance.',
                       ),
                     ),
                     const _Step(
@@ -310,7 +322,7 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
                       onSubmitted: (_) => _submit(),
                       decoration: InputDecoration(
                         labelText: '${_provider.label} API key',
-                        hintText: 'sk-…',
+                        hintText: _isGemini ? 'AQ… or AIza…' : 'sk-…',
                         errorText: _error,
                         errorMaxLines: 4,
                       ),

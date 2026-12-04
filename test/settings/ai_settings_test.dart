@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loremark/settings/ai_activity.dart';
@@ -19,6 +20,46 @@ void main() {
     await settings.load();
     return settings;
   }
+
+  group('Gemini model-list key check', () {
+    for (final (code, expected) in [
+      (200, KeyCheck.valid),
+      (400, KeyCheck.rejected),
+      (401, KeyCheck.rejected),
+      (403, KeyCheck.rejected),
+      (429, KeyCheck.unreachable),
+      (503, KeyCheck.unreachable),
+    ]) {
+      test('classifies HTTP $code and sends the key only in a header', () async {
+        final client = _KeyCheckClient(code);
+        final result = await verifyApiKey(
+          AiProvider.gemini,
+          'AQ.test.key',
+          createClient: () => client,
+        );
+        expect(result, expected);
+        expect(
+          client.uri.toString(),
+          'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
+        );
+        expect(client.request.header.values, {'x-goog-api-key': 'AQ.test.key'});
+        expect(client.request.followRedirects, isFalse);
+        expect(client.closed, isTrue);
+      });
+    }
+    test('unreachable network permits unchecked save', () async {
+      final client = _KeyCheckClient(null);
+      expect(
+        await verifyApiKey(
+          AiProvider.gemini,
+          'AIzaTestKey',
+          createClient: () => client,
+        ),
+        KeyCheck.unreachable,
+      );
+      expect(client.closed, isTrue);
+    });
+  });
 
   group('AiActivity', () {
     test('is busy until every task has ended', () {
@@ -259,6 +300,70 @@ void main() {
     expect(reopened.keys.map((key) => key.id), [first.id]);
     expect(reopened.credentials?.id, first.id);
   });
+}
+
+class _KeyCheckClient implements HttpClient {
+  _KeyCheckClient(int? status) : request = _KeyCheckRequest(status);
+  final _KeyCheckRequest request;
+  Uri? uri;
+  bool closed = false;
+
+  @override
+  Duration? connectionTimeout;
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async {
+    uri = url;
+    return request;
+  }
+
+  @override
+  void close({bool force = false}) => closed = true;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _KeyCheckRequest implements HttpClientRequest {
+  _KeyCheckRequest(this.status);
+  final int? status;
+  final header = _KeyCheckHeaders();
+
+  @override
+  HttpHeaders get headers => header;
+
+  @override
+  bool followRedirects = true;
+
+  @override
+  Future<HttpClientResponse> close() async {
+    if (status case final int code) return _KeyCheckResponse(code);
+    throw const SocketException('offline');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _KeyCheckHeaders implements HttpHeaders {
+  final values = <String, Object>{};
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) =>
+      values[name] = value;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _KeyCheckResponse implements HttpClientResponse {
+  _KeyCheckResponse(this.statusCode);
+
+  @override
+  final int statusCode;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// Holds writes until released, to see what changes before they land.

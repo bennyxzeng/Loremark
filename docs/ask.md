@@ -26,7 +26,7 @@ A citation is only a number. The app looks up the book's text for that number, s
 
 **③ The same question in two places.** At the end of Chapter 1 of *86*, Shin is still only "Undertaker", the Spearhead squadron's captain. Asked his real name, Ask says the story hasn't given it yet. A few pages into Chapter 2 the name Shinei Nouzen appears, and the same question gets it. Ask isn't hiding the name at Chapter 1: nothing it can reach contains it. When the book hasn't settled something, the AI says so plainly, without hinting that an answer is coming.
 
-**④ Conversations.** Opening the book, or coming back to Ask after 5 minutes away, starts a new conversation; back sooner, you carry on. **Conversations** lists the book's saved ones to carry on or delete. They stay on your phone. Questions go only to your own OpenAI or DeepSeek account, with your key. There is no Loremark server.
+**④ Conversations.** Opening the book, or coming back to Ask after 5 minutes away, starts a new conversation; back sooner, you carry on. **Conversations** lists the book's saved ones to carry on or delete. They stay on your phone. Questions go only to your own OpenAI, DeepSeek, or Gemini account, with your key. There is no Loremark server.
 
 **Where the picture's terms live in the code:**
 
@@ -150,11 +150,13 @@ Each answer is cut at 8,000 characters. A fact line carries only paragraph numbe
 
 ## Requests
 
-`ask_stream.dart` posts to the provider's Responses API with `stream: true`. Text deltas are only shown; tool calls, usage and how the reply ended are read from the final event's full response. A reply that goes quiet for 3 minutes is given up on.
+`ask_stream.dart` reads server-sent events. OpenAI and DeepSeek use the Responses API with `stream: true`. The final response carries tool calls, token counts, and status. Gemini uses the Interactions API at `POST /v1/interactions` with `x-goog-api-key`, `stream: true` and `store: false`. The client shows text from `step.delta` as it arrives and reads the interaction status and token use from `interaction.completed`. The idle timeout is 3 minutes for OpenAI and DeepSeek and 15 minutes for Gemini.
 
-Within a question, each request's output items (reasoning, tool calls) go back unchanged with the tools' answers. The last allowed request is sent with `tool_choice: none`, so it must answer; the tools are still listed so the start of the request stays the same. OpenAI stores nothing (`store: false`), so its reasoning comes back sealed (`include: ["reasoning.encrypted_content"]`); DeepSeek isn't sent those fields. Tried with `gpt-6.1-terra` on OpenAI; DeepSeek's Responses API documents the same function calls and events but hasn't been run.
+For OpenAI and DeepSeek, each request's output items (reasoning, tool calls) go back unchanged with the tools' answers. The last allowed request is sent with `tool_choice: none`, so it must answer; the tools are still listed so the start of the request stays the same. OpenAI stores nothing (`store: false`), so its reasoning comes back sealed (`include: ["reasoning.encrypted_content"]`); DeepSeek isn't sent those fields. Tried with `gpt-6.1-terra` on OpenAI; DeepSeek's Responses API documents the same function calls and events but hasn't been run.
 
-The model and effort come from Settings, apart from the ones for Story Map updates (`chat_model`, `chat_effort`): GPT-6.1 Terra or Sol with an OpenAI key, DeepSeek Flash with a DeepSeek key, each with the efforts it accepts.
+For Gemini, a `requires_action` interaction resumes with the full local sequence of input and model steps, including each thought signature and the function arguments assembled from the stream. Loremark appends one `function_result` per call using its `call_id`. The last request sets `generation_config.tool_choice` to `none`. Thinking tokens count towards output, and cached tokens are tracked separately. [Gemini Interactions REST reference](https://aistudio.google.com/api-reference/interactions-api/create-interaction) · [Streaming event guide](https://aistudio.google.com/docs/streaming)
+
+The model and effort come from Settings, separately from Story Map updates (`chat_model`, `chat_effort`). OpenAI offers GPT-6.1 Terra and Sol. DeepSeek offers DeepSeek Flash. Gemini offers Gemini 4 Hydrogen (default) and Gemini 4 Neon with Low, Medium, High (default), and Extra high.
 
 How a question can end:
 
@@ -197,7 +199,7 @@ The whole of the current conversation goes with a new question, as plain questio
 - Requests go only to the reader's provider, with their key. They carry the prompt and overview, the conversation so far, the recent pages, and whatever the tools return. No Loremark server is involved.
 - Conversations are saved only on the phone, and removing a book removes them.
 - Every request is paid for. A question takes one request plus one for each round of lookups, at most 10. A failed one is never retried without the reader.
-- Only the question and answer text of earlier turns go back, not the pages and lookups behind them, so the history stays small. Within a question each request repeats the one before it and adds to the end, and across questions the conversation only grows at the end, so providers that cache a repeated start (OpenAI and DeepSeek do it by themselves) charge less for it. Turning pages between questions changes the overview, which ends that shared start early.
+- Only the question and answer text of earlier turns go back, not the pages and lookups behind them, so the history stays small. Within a question each request repeats the one before it and adds to the end, and across questions the conversation only grows at the end, so eligible shared prefixes can receive provider caching discounts. Turning pages between questions changes the overview, which ends that shared start early.
 - Debug and profile builds log each question's tokens as a `LOREMARK_ASK_USAGE` line: the status, how many earlier questions went with it, the totals of input, cached input and output, and each request's `[input, cached, output]`. On the iOS simulator:
 
 ```bash
@@ -228,7 +230,7 @@ dart run tool/ask/run.dart --epub=book.epub --store=some/store \
   --through=section-005:40 --model=gpt-6.1-terra --effort=high --question="Who is Lena?"
 ```
 
-`--through=<section>:<n>` puts the reader after the first n paragraphs of that section, and `--through=<section>` at its end. The recent pages are the last 2,500 characters read. `--dry-run` prints the first request, and `--tool=get_entity --args='{"entity_id":"c001"}'` runs one lookup; neither sends anything. Otherwise the key comes from `OPENAI_API_KEY` or `DEEPSEEK_API_KEY`.
+`--through=<section>:<n>` puts the reader after the first n paragraphs of that section, and `--through=<section>` at its end. The recent pages are the last 2,500 characters read. `--dry-run` prints the first request, and `--tool=get_entity --args='{"entity_id":"c001"}'` runs one lookup; neither sends anything. Otherwise the key comes from `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, or `GEMINI_API_KEY`. For Gemini, use `--model=gemini-4-hydrogen` or `--model=gemini-4-neon`.
 
 ## Tests
 

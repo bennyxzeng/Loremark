@@ -509,8 +509,8 @@ class _StoryMapTabState extends State<StoryMapTab> {
             hasKey
                 ? 'Press Update to start this book’s Story Map, one section at '
                       'a time, or load one from a file with the ⋯ menu.'
-                : 'Add an API key to build this book’s Story Map, or load one '
-                      'from a file with the ⋯ menu.',
+                : 'Add an OpenAI, DeepSeek, or Gemini API key to build this '
+                      'book’s Story Map, or load one with the ⋯ menu.',
             textAlign: TextAlign.center,
           ),
         ),

@@ -1728,7 +1728,10 @@ void main() {
       await pumpTab(tester, backend, hasKey: false);
       expect(find.byType(StoryMapScreen), findsOne);
       expect(updateButton(tester).onPressed, isNull);
-      expect(find.text('Add an API key in Settings to update.'), findsOne);
+      expect(
+        find.text('Add an OpenAI, DeepSeek, or Gemini API key in Settings.'),
+        findsOne,
+      );
     });
 
     testWidgets('that comes before being offline', (tester) async {
@@ -1738,7 +1741,10 @@ void main() {
         hasKey: false,
         online: false,
       );
-      expect(find.text('Add an API key in Settings to update.'), findsOne);
+      expect(
+        find.text('Add an OpenAI, DeepSeek, or Gemini API key in Settings.'),
+        findsOne,
+      );
       expect(find.textContaining('You’re offline'), findsNothing);
     });
 
@@ -1768,7 +1774,12 @@ void main() {
 
     testWidgets('with no map, it suggests a key or a file', (tester) async {
       await pumpTab(tester, _FakeBackend(status: _newStore), hasKey: false);
-      expect(find.textContaining('Add an API key to build'), findsOne);
+      expect(
+        find.textContaining(
+          'Add an OpenAI, DeepSeek, or Gemini API key to build',
+        ),
+        findsOne,
+      );
       expect(find.textContaining('load one'), findsOne);
       expect(find.textContaining('Press Update'), findsNothing);
     });

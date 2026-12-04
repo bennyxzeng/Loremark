@@ -25,7 +25,7 @@ read: search, the Story Map and Ask never use pages you haven't reached.
   [Getting started](README.md#getting-started) in the README. An Android emulator works on any
   computer; an iPhone or the iOS Simulator needs a Mac.
 - **A DRM-free EPUB.** See [Get a book](#get-a-book).
-- **An OpenAI or DeepSeek API key, for the AI features only.** Reading, highlights, notes, search
+- **An OpenAI, DeepSeek, or Gemini API key, for the AI features only.** Reading, highlights, notes, search
   and looking at a Story Map loaded from a file all work without one. See
   [Connect an AI provider](#connect-an-ai-provider).
 
@@ -61,21 +61,23 @@ second copy; Loremark says it's already there.
 
 ## Connect an AI provider
 
-Ask and Story Map updates use an AI model that you pay for with your own **OpenAI** or **DeepSeek**
-account. Loremark has no server: requests go straight from your phone to the provider, with your
-key.
+Ask and Story Map updates use your own **OpenAI**, **DeepSeek**, or **Gemini** API key. Requests go
+straight from your phone to the provider. Usage depends on your provider's plan and quota.
+With Gemini, Loremark uses the Interactions API with `store: false` and keeps Ask conversation history on your device.
 
 **Get a key**
 
-1. Sign in at [platform.openai.com/api-keys](https://platform.openai.com/api-keys) or
-   [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys).
-2. Create a new secret key and copy it.
-3. Add credit to your account. Keys don't work without a balance. A ChatGPT Plus or Pro
-   subscription doesn't include API access.
+- **OpenAI or DeepSeek.** Create and copy a secret key, then add API credit to your account. OpenAI
+  API billing is separate from ChatGPT Plus or Pro.
+  [OpenAI API keys](https://platform.openai.com/api-keys) · [DeepSeek API keys](https://platform.deepseek.com/api_keys)
+- **Gemini.** Choose **Create API key** in Google AI Studio, select or create a Google Cloud project,
+  and copy the key. Gemini 4 Hydrogen has a free tier. Gemini 4 Neon requires a paid-tier project.
+  [Google AI Studio](https://aistudio.google.com/apikey) · [Gemini model pricing](https://ai.google.dev/gemini-api/docs/pricing)
 
 **Add it:** the first time you open Loremark, it asks for a key. Pick the provider, paste the key,
 optionally give it a name, and tap **Save key**. Loremark checks the key with the provider before
-saving it. The key is stored only on your device, in its secure storage.
+saving it. If the provider is unreachable, **Save without checking** keeps the key so you can try it
+later. The key is stored only on your device, in its secure storage.
 
 You can tap **Skip for now** and add a key later in [Settings](#settings).
 
@@ -235,7 +237,11 @@ While a Story Map update or an Ask answer is running, the key in use can't be sw
 the circles are grayed out until it finishes.
 
 **Story Map** and **Ask** each have their own **Model** and **Reasoning effort**. Higher effort can
-give better results, but takes longer and costs more. **Strict quote check** (Story Map) rejects an
+give better results, but takes longer and costs more. A Gemini key offers **Gemini 4 Hydrogen**
+(default) and **Gemini 4 Neon** for each feature. Both offer **Low**, **Medium**, **High** (default),
+and **Extra high**.
+
+**Strict quote check** (Story Map) rejects an
 update when a quote can't be found in the book; it's off by default, since a rejected update has
 still been paid for.
 
@@ -250,7 +256,7 @@ offline banner appears, and Ask and Story Map updates stay locked until you're b
 | :--- | :--- |
 | The file picker's **Recent** list is empty | Open the menu (☰) → **Downloads**. |
 | "That file isn't an EPUB Loremark can read" | Make sure it's a DRM-free `.epub`. Convert other formats first ([Get a book](#get-a-book)). |
-| The key is rejected | Check you copied the whole key, and that the account has credit. A ChatGPT subscription isn't an API key. |
+| The key is rejected | Check that you copied the whole key from the selected provider and that your account or Gemini project has API access. |
 | "Couldn't reach … to check the key" | Check your connection and try again, or tap **Save without checking**. |
 | Ask or Story Map **Update** is locked | You're offline, or there's no API key: see [Settings](#settings). |
 | A Story Map update failed | The map hasn't changed. The bar says why; try again, or try another model in Settings. Each try is a paid request. |

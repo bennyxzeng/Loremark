@@ -145,8 +145,8 @@ class _KeysCard extends StatelessWidget {
       Text('Not connected', style: serif(18)),
       const SizedBox(height: 6),
       const Text(
-        'Ask and Story Map are locked until you add an OpenAI or DeepSeek API '
-        'key.',
+        'Ask and Story Map are locked until you add an OpenAI, DeepSeek, or '
+        'Gemini API key.',
         style: TextStyle(
           fontSize: 13,
           height: 1.5,
