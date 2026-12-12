@@ -25,6 +25,8 @@
   <a href="#ask-the-ai-chat">Ask</a>
   &nbsp; · &nbsp;
   <a href="#the-team">Team</a>
+  &nbsp; · &nbsp;
+  <a href="#license">License</a>
 </p>
 
 <p align="center"><sub>CSE 403 · Flutter app for Android and iOS · Final release</sub></p>
@@ -309,6 +311,14 @@ Built as a **CSE 403** team project.
 | **Khanh (Kevin) Pham** | Full-stack Development, Infrastructure |
 | **Gregory Romashchenko** | Backend Development, System Design |
 | **Benjamin Zeng** | Project Management, Backend Development |
+
+## License
+
+Copyright © 2026 Loremark Contributors. All rights reserved except as granted in the [Loremark Personal Use License](LICENSE).
+
+You can download, build, install, and run Loremark for free for your own personal, noncommercial use. To share Loremark with friends, send them the [official repository link](https://github.com/bennyxzeng/Loremark). Redistributing the app or source code, publishing modified versions, and commercial use require prior written permission.
+
+Third-party components retain their own licenses, including [flutter_readium](third_party/flutter_readium/LICENSE) and the [Caveat font](assets/fonts/Caveat-OFL.txt).
 
 ---
 

@@ -1,0 +1,30 @@
+Loremark Personal Use License
+
+Copyright © 2026 Loremark Contributors. All rights reserved except as
+expressly granted below.
+
+This license covers the original Loremark software, source code,
+documentation, and bundled assets to the extent the copyright holders
+have the right to license them.
+
+Individuals may download or clone Loremark, build it from source, install
+it, and run it free of charge for their own personal, noncommercial use.
+This includes making the local copies and configuration changes needed to
+build, sign, test, and run the app on a device, simulator, or emulator.
+You may use the bundled assets as part of the app. Third-party service
+fees, such as charges for your own AI API usage, may still apply.
+
+You may share a link to the official repository. This license does not
+permit you to redistribute the source code or app (even for free), publish
+modified versions, reuse the code or artwork in another product, or use
+Loremark for commercial purposes. Commercial uses include selling copies,
+offering paid access, and running an ad-supported version.
+
+Other uses require prior written permission from the relevant copyright
+holders. Nothing here limits rights you have under applicable law or
+GitHub’s Terms of Service, including the right to fork a public repository
+on GitHub.
+
+Third-party components remain under their own licenses, including
+flutter_readium (BSD 3-Clause) and the Caveat font (SIL Open Font
+License 1.1).
