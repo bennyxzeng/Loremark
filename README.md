@@ -320,7 +320,7 @@ You can download, build, install, and run Loremark for free for your own persona
 
 These restrictions apply only to Loremark’s original work. Third-party components, including [flutter_readium](third_party/flutter_readium/LICENSE) and the [Caveat font](assets/fonts/Caveat-OFL.txt), retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md).
 
-This product includes software developed by the "Marcin Krzyzanowski" (http://krzyzanowskim.com/).
+iOS builds include CryptoSwift: This product includes software developed by the "Marcin Krzyzanowski" (http://krzyzanowskim.com/).
 
 ---
 
