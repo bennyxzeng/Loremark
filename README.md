@@ -316,7 +316,9 @@ Built as a **CSE 403** team project.
 
 Copyright © 2026 Loremark Contributors. All rights reserved except as granted in the [Loremark Personal Use License](LICENSE).
 
-You can download, build, install, and run Loremark for free for your own personal, noncommercial use. To share Loremark with friends, send them the [official repository link](https://github.com/bennyxzeng/Loremark). Redistributing the app or source code, publishing modified versions, and commercial use require prior written permission.
+You can download, build, install, and run Loremark for free for your own personal, noncommercial use. You can also modify the source code for your own private, noncommercial use.
+
+To share Loremark with friends, send them the [official repository link](https://github.com/bennyxzeng/Loremark). Redistributing the app or source code, publishing modified versions, and commercial use require prior written permission.
 
 These restrictions apply only to Loremark’s original work. Third-party components, including [flutter_readium](third_party/flutter_readium/LICENSE) and the [Caveat font](assets/fonts/Caveat-OFL.txt), retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md).
 

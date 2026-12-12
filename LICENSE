@@ -14,11 +14,14 @@ build, sign, test, and run the app on a device, simulator, or emulator.
 You may use the bundled assets as part of the app. Third-party service
 fees, such as charges for your own AI API usage, may still apply.
 
+You may modify the source code for your own private, noncommercial use.
+You may not distribute, publish, or commercially exploit modified versions.
+
 You may share a link to the official repository. This license does not
-permit you to redistribute the source code or app (even for free), publish
-modified versions, reuse the code or artwork in another product, or use
-Loremark for commercial purposes. Commercial uses include selling copies,
-offering paid access, and running an ad-supported version.
+permit you to redistribute the source code or app (even for free),
+reuse the code or artwork in another product, or use Loremark for
+commercial purposes. Commercial uses include selling copies, offering
+paid access, and running an ad-supported version.
 
 Other uses require prior written permission from the relevant copyright
 holders. Nothing here limits rights you have under applicable law or
