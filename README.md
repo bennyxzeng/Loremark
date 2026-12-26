@@ -230,7 +230,7 @@ A diagram of the story model at a glance, and every field and label explained, a
 
 ### Build a Story Map with an AI assistant
 
-The [loremark-analyze skill](skills/loremark-analyze/SKILL.md) guides an assistant through one EPUB section at a time. It uses your current AI session and the [offline Dart CLI](tool/story_update/README.md). Loremark makes no provider requests in this workflow. Your assistant may process the text remotely and use your plan allowance.
+The [loremark-analyze skill](skills/loremark-analyze/SKILL.md) guides an assistant through one EPUB section at a time using the [offline Dart CLI](tool/story_update/README.md). When subagents are available, the main conversation coordinates scope and CLI commands while delegating each section to a fresh, isolated subagent (falling back to the current session otherwise). Loremark makes no provider requests in this workflow. Your assistant may process the text remotely and use your plan allowance.
 
 After setup, open this checkout in your assistant and try this prompt, replacing the EPUB path with your own.
 

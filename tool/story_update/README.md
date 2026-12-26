@@ -8,7 +8,7 @@
 
 > 请按 `skills/loremark-analyze/SKILL.md` 分析这本 EPUB 的正篇。已有进度就接着做，最后给我可导入的 Story Map ZIP。
 
-把 EPUB 的路径一并告诉助手。分析使用当前助手自身的额度和数据处理方式。使用云端助手时，它读取的章节会进入云端会话。默认工作目录 `.scratch/loremark-analyze/` 已加入 Git 忽略列表。
+把 EPUB 的路径一并告诉助手。支持子代理的客户端里，主对话只负责对接范围、运行 CLI 和验收，每章派一个全新上下文的子代理单独阅读 `request.txt` 并写出 `answer.json`，与 App 逐章隔离更新一致（不支持子代理时则回退到当前会话逐章执行）。分析使用当前助手自身的额度和数据处理方式。使用云端助手时，它读取的章节会进入云端会话。默认工作目录 `.scratch/loremark-analyze/` 已加入 Git 忽略列表。
 
 ## 查看进度和打包
 
