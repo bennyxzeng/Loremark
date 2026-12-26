@@ -348,6 +348,18 @@ void main() {
     request.writeAsStringSync(text);
     run();
     expect(load(two).seed!.length, 1);
+    final book = ['--store=${two.root.path}', '--epub=$v2'];
+    final status = offline.runOffline(['status', ...book, '--json']);
+    expect(status['series'], isTrue);
+    expect(status['revision'], 2);
+    expect(status['processed_count'], 1);
+    expect(status['next_section_id'], 'section-004');
+    final zip = File('${root.path}/series.zip');
+    expect(
+      () => offline.runOffline(['pack', ...book, '--output=${zip.path}']),
+      throwsA(isA<StoryStoreError>()),
+    );
+    expect(zip.existsSync(), isFalse);
   });
 
   test('a stale first-volume bundle cannot apply against a newer source', () {

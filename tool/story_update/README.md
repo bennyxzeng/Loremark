@@ -1,6 +1,44 @@
-# 跨卷更新与离线验证
+# 离线分析、打包与跨卷更新
 
 在项目根目录使用 `offline.dart`。它不读取 API 密钥，也不发送请求。原有的 `run.dart` 仍用于单本书的联网更新。请把原书、模型和测试包留在 Git 忽略的本地目录，测试包里有整章原文。
+
+## 用 AI 助手分析单本书
+
+在仓库根目录运行过 `flutter pub get` 后，可以直接让有文件读写和终端权限的助手使用 [loremark-analyze](../../skills/loremark-analyze/SKILL.md)，试试下面的指令。
+
+> 请按 `skills/loremark-analyze/SKILL.md` 分析这本 EPUB 的正篇。已有进度就接着做，最后给我可导入的 Story Map ZIP。
+
+把 EPUB 的路径一并告诉助手。分析使用当前助手自身的额度和数据处理方式。使用云端助手时，它读取的章节会进入云端会话。默认工作目录 `.scratch/loremark-analyze/` 已加入 Git 忽略列表。
+
+## 查看进度和打包
+
+把 `epub`、`work` 和 `store` 换成实际路径。以下示例假定模型放在工作目录里的 `store/`。
+
+```sh
+epub="my-book.epub"
+work=".scratch/loremark-analyze/my-book"
+store="$work/store"
+dart run tool/story_update/offline.dart status --epub="$epub" --store="$store" --json
+```
+
+`status` 不写入文件。空目录或尚未创建的目录从零开始，有模型时会校验历史和 EPUB。章节进度只统计本卷，修订号、实体和记录总数包含继承的前情。实体按 ID 计数，记录包含已失效的历史记录。
+
+- `kind` 保留应用分类。`main_text` 从正文中排除空节和按标题识别的 `bonus`，例如特典和番外。核对标题后仍可按 ID 选取其他章节。
+- `processed` 已写入，`pending` 可以继续，`empty` 没有正文，`blocked` 无法可靠提取。`skipped` 位于已写入进度之前，需要另建模型才能补回。
+- `next_section_id` 是下一节待处理或受阻的正篇。遇到 `next_blocked: true` 时先检查原因。末尾没有下一节，仍可能有跳过的章节。
+
+逐章完成下文的 `export` 和 `apply` 后，选择一个位于 store 和 runs 目录外的新 ZIP 路径。
+
+```sh
+dart run tool/story_update/offline.dart pack --json \
+  --epub="$epub" --store="$store" --output="$work/Story Map.zip"
+```
+
+`pack` 复用 App 的打包和导入校验，核对 EPUB、完整修订历史与最新模型哈希。它允许打包部分进度，拒绝覆盖已有文件和打包 2.1 系列模型。用同一份 EPUB 在 **Story Map → ⋯ → Load from file…** 导入，操作会替换这本书当前的地图。ZIP 包含章节原文和已有的运行资料，请妥善保管。
+
+### 脚本调用
+
+所有子命令支持 `--json`。单独读取标准输出中的一个 JSON 对象，Dart 自身可能向标准错误写启动信息。成功返回退出码 0 和 `ok: true`，失败返回退出码 1、`ok: false` 和 `error`。保留 `warnings` 和 `issues`，后者包含严重度、错误代码、路径及说明。回填后先看是否为 `status: committed`，带警告的成功结果也已写入，不要重复回填。
 
 ## 准备第一卷
 
@@ -33,7 +71,7 @@ dart run tool/story_update/offline.dart export \
   --section=section-002 --bundle=.scratch/series/blind
 ```
 
-只把 `blind/request.txt` 交给一个没有对照答案的新窗口。它包含指令、输出 JSON Schema、前情和当前章节。让另一个窗口将完整的单个 JSON 对象写到 `answer.json`，不要加 Markdown 或外层包装。把文件放到 `blind/` 下，保留原始请求和 `manifest.json`。
+让当前助手读取 `blind/request.txt`，其中包含指令、输出 JSON Schema、前情和当前章节。将单个 JSON 对象写到 `blind/answer.json`，不要加 Markdown 或外层包装。保留原始请求和 `manifest.json`。做盲测时，另外开一个没有对照答案的窗口，只给它 `request.txt`。
 
 ```sh
 dart run tool/story_update/offline.dart apply \

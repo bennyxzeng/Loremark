@@ -9,9 +9,13 @@ import 'package:loremark/story_update/story_model_choice.dart';
 import 'package:loremark/story_update/story_store.dart';
 import 'package:loremark/story_update/story_updater.dart';
 
+import 'offline_store.dart';
+
 const _usage = '''
-dart run tool/story_update/offline.dart <command> --key=value ...
+dart run tool/story_update/offline.dart <command> [--json] --key=value ...
   list    --epub=...
+  status  --epub=... --store=...
+  pack    --epub=... --store=... --output=...zip
   export  --epub=... --store=... --section=... --bundle=...
           [--previous=... --previous-epub=...]
   apply   (same arguments as export) --answer=...
@@ -21,16 +25,45 @@ No network requests. Give only request.txt to the external reader.
 ''';
 
 void main(List<String> args) {
-  if (args.isEmpty || args.first == '--help') {
-    stdout.write(_usage);
-    return;
+  final json = args.contains('--json');
+  final result = runOffline(args, captureErrors: true);
+  if (json) {
+    stdout.writeln(jsonEncode(result));
+  } else {
+    for (final warning in result['warnings'] as List) {
+      stderr.writeln('Warning: $warning');
+    }
+    for (final issue in result['issues'] as List) {
+      stderr.writeln(
+        "${issue['severity']} ${issue['code']} at ${issue['path']}: ${issue['message']}",
+      );
+    }
+    if (result['ok'] == true) {
+      _printResult(result);
+    } else {
+      stderr.writeln("Offline update failed: ${result['error']}");
+    }
   }
+  if (result['ok'] != true) exitCode = 1;
+}
+
+/// Preserve any validation diagnostics even if the command fails.
+JsonMap runOffline(List<String> args, {bool captureErrors = false}) {
+  final arguments = [...args]..remove('--json');
+  final result = <String, dynamic>{
+    'command': arguments.firstOrNull ?? '--help',
+    'warnings': <String>[],
+    'issues': <JsonMap>[],
+  };
   try {
-    runOffline(args);
+    _execute(arguments, result);
+    result['ok'] = true;
   } on Object catch (error) {
-    stderr.writeln('Offline update failed: $error');
-    exitCode = 1;
+    if (!captureErrors) rethrow;
+    result['ok'] = false;
+    result['error'] = error.toString();
   }
+  return result;
 }
 
 StoryBook openBook(String path) => StoryBook.open(File(path).readAsBytesSync());
@@ -54,10 +87,17 @@ StoryUpdateRequest offlineRequest(
       .readAsStringSync(),
 );
 
-void runOffline(List<String> args) {
+void _execute(List<String> args, JsonMap result) {
+  if (args.isEmpty || args.first == '--help') {
+    result['usage'] = _usage;
+    return;
+  }
+  final warnings = result['warnings'] as List<String>;
   final command = args.first;
   final allowed = switch (command) {
     'list' => {'epub'},
+    'status' => {'epub', 'store'},
+    'pack' => {'epub', 'store', 'output'},
     'export' || 'apply' => {
       'epub',
       'store',
@@ -84,22 +124,18 @@ void runOffline(List<String> args) {
       options[name] ?? (throw FormatException('Missing --$name\n$_usage'));
 
   if (command == 'list') {
-    final book = openBook(need('epub'));
-    stdout.writeln('${book.title} [${book.language}]');
-    for (final s in book.sections) {
-      try {
-        final chapter = book.extract(s);
-        stdout.writeln(
-          '${s.sectionId} ${book.kindOf(s, chapter).name} '
-          '${(chapter['paragraphs'] as List).length} paragraphs  ${s.title}',
-        );
-      } on StoryEpubError catch (error) {
-        stdout.writeln('${s.sectionId} ${s.title}  ($error)');
-      }
-    }
+    result.addAll(describeBook(openBook(need('epub'))));
     return;
   }
   final store = StoryStore(Directory(need('store')));
+  if (command == 'status') {
+    result.addAll(describeBook(openBook(need('epub')), store: store));
+    return;
+  }
+  if (command == 'pack') {
+    result.addAll(packStoryMap(store, need('epub'), File(need('output'))));
+    return;
+  }
   final previous = options['previous'];
   if (command == 'inspect') {
     final state = store.load(allowSeries: true);
@@ -108,12 +144,12 @@ void runOffline(List<String> args) {
       if (last == null) throw const FormatException('No previous volume.');
       final source = StoryStore(Directory(previous)).load(allowSeries: true);
       if (source.latestSha256 != last['source_sha256']) {
-        stderr.writeln(
-          'Warning: previous store differs from frozen ${last['key']}. History unchanged.',
+        warnings.add(
+          'previous store differs from frozen ${last['key']}. History unchanged.',
         );
       }
     }
-    _inspect(state, options['at'], options['entity']);
+    result.addAll(_inspect(state, options['at'], options['entity']));
     return;
   }
 
@@ -135,8 +171,8 @@ void runOffline(List<String> args) {
   for (final volume in prepared.state.seed?.volumes ?? const <JsonMap>[]) {
     final missing = volume['missing_story_sections'] as List;
     if (missing.isNotEmpty) {
-      stderr.writeln(
-        'Warning: ${volume['key']} omits possible story sections: ${missing.join(', ')}',
+      warnings.add(
+        '${volume['key']} omits possible story sections: ${missing.join(', ')}',
       );
     }
   }
@@ -161,6 +197,8 @@ void runOffline(List<String> args) {
     'check_quotes': prepared.request.checkQuotes,
     ...prepared.hashes,
   });
+  result['section_id'] = prepared.chapter['section_id'];
+  result['title'] = prepared.chapter['title'];
   if (command == 'export') {
     for (final directory in [
       store.root,
@@ -178,10 +216,9 @@ void runOffline(List<String> args) {
     bundle.createSync(recursive: true);
     request.writeAsStringSync(text);
     manifest.writeAsBytesSync(metadata);
-    stdout.writeln(
-      '${prepared.chapter['title']}  ${text.runes.length} characters '
-      'including schema. Send only ${request.path}',
-    );
+    result['request'] = request.path;
+    result['manifest'] = manifest.path;
+    result['characters'] = text.runes.length;
     return;
   }
 
@@ -192,52 +229,128 @@ void runOffline(List<String> args) {
     throw const FormatException('Stale or modified bundle. Export again.');
   }
   final candidate = jsonDecode(File(need('answer')).readAsStringSync());
-  final result = finishStoryUpdate(
+  final outcome = finishStoryUpdate(
     prepared,
     StoryCallResult('completed')..candidate = candidate,
   );
-  for (final issue in result.issues) {
-    stderr.writeln(issue);
-  }
-  if (!result.committed) {
+  result['status'] = outcome.status;
+  result['issues'] = [
+    for (final issue in outcome.issues)
+      {
+        'severity': issue.severity,
+        'code': issue.code,
+        'path': issue.path,
+        'message': issue.message,
+        if (issue.recordId != null) 'record_id': issue.recordId,
+      },
+  ];
+  if (!outcome.committed) {
     throw FormatException(
-      '${result.status} ${result.message ?? ''}. Store unchanged.',
+      '${outcome.status} ${outcome.message ?? ''}. Store unchanged.',
     );
   }
-  stdout.writeln(
-    'Committed ${result.sectionTitle}, revision ${result.revision}.',
-  );
+  result['revision'] = outcome.revision;
 }
 
-void _inspect(StoryStoreState state, String? at, String? entity) {
+JsonMap _inspect(StoryStoreState state, String? at, String? entity) {
   final model = StoryModel.fromJson(state.model);
   final section = at == null ? model.sections.last : model.sectionById(at);
   if (section == null) throw FormatException('Unknown section $at');
   final snapshot = StorySnapshot(model, section);
-  stdout.writeln('Through ${section.id} ${section.title}');
-  for (final s in model.sections.where((s) => s.order <= section.order)) {
-    stdout.writeln('${s.id} ${s.title}');
-  }
+  final through = {
+    'at': section.id,
+    'title': section.title,
+    'sections': [
+      for (final s in model.sections.where((s) => s.order <= section.order))
+        {'section_id': s.id, 'title': s.title},
+    ],
+  };
   if (entity == null) {
-    for (final item in snapshot.knownEntities) {
-      stdout.writeln('${item.id} ${snapshot.displayName(item.id)}');
-    }
-    return;
+    return {
+      ...through,
+      'entities': [
+        for (final item in snapshot.knownEntities)
+          {'id': item.id, 'name': snapshot.displayName(item.id)},
+      ],
+    };
   }
   if (snapshot.firstSeenOrder(entity) == null) {
     throw FormatException('No such entity at ${section.id}.');
   }
   final members = snapshot.membersOf(entity);
-  for (final r in model.allRecords) {
-    if (snapshot.isActive(r) && r.payload.entityIds.any(members.contains)) {
+  return {
+    ...through,
+    'entity': entity,
+    'records': [
+      for (final r in model.allRecords)
+        if (snapshot.isActive(r) && r.payload.entityIds.any(members.contains))
+          {
+            'id': r.id,
+            'section_id': r.learnedInSectionId,
+            'description': snapshot.describe(r.payload),
+          },
+    ],
+    'transitions': [
+      for (final t in snapshot.transitionsOf(entity))
+        {
+          'id': t.id,
+          'section_id': t.learnedInSectionId,
+          'description': snapshot.describeTransition(t),
+        },
+    ],
+  };
+}
+
+void _printResult(JsonMap r) {
+  switch (r['command']) {
+    case 'list':
+    case 'status':
+      stdout.writeln("${r['title']} [${r['language']}]");
+      final status = r['command'] == 'status';
+      if (status) {
+        stdout.writeln(
+          "Revision ${r['revision']}, ${r['processed_count']} sections in this volume. "
+          "Main text: ${r['processed_story_count']}/${r['story_count']}. "
+          "Next: ${r['next_section_id'] ?? 'none'}${r['next_blocked'] ? ' (blocked)' : ''}",
+        );
+        stdout.writeln(
+          "Entities: ${r['entity_counts']}, records: ${r['record_count']}",
+        );
+      }
+      for (final s in r['sections']) {
+        final progress = status ? "${s['status']} " : '';
+        final bonus = s['bonus'] ? ' (bonus)' : '';
+        final detail = s['problem'] ?? "${s['paragraph_count']} paragraphs";
+        stdout.writeln(
+          "${s['section_id']} $progress${s['kind']}$bonus $detail  ${s['title']}",
+        );
+      }
+    case 'pack':
       stdout.writeln(
-        '${r.id} [${r.learnedInSectionId}] ${snapshot.describe(r.payload)}',
+        "Verified ${r['output']} (${r['section_count']} sections, revision ${r['revision']}).",
       );
-    }
-  }
-  for (final t in snapshot.transitionsOf(entity)) {
-    stdout.writeln(
-      '${t.id} [${t.learnedInSectionId}] ${snapshot.describeTransition(t)}',
-    );
+    case 'export':
+      stdout.writeln(
+        "${r['title']}  ${r['characters']} characters including schema. Send only ${r['request']}",
+      );
+    case 'apply':
+      stdout.writeln("Committed ${r['title']}, revision ${r['revision']}.");
+    case 'inspect':
+      stdout.writeln("Through ${r['at']} ${r['title']}");
+      for (final s in r['sections']) {
+        stdout.writeln("${s['section_id']} ${s['title']}");
+      }
+      for (final e in r['entities'] ?? []) {
+        stdout.writeln("${e['id']} ${e['name']}");
+      }
+      for (final key in ['records', 'transitions']) {
+        for (final item in r[key] ?? []) {
+          stdout.writeln(
+            "${item['id']} [${item['section_id']}] ${item['description']}",
+          );
+        }
+      }
+    default:
+      stdout.write(_usage);
   }
 }

@@ -228,6 +228,16 @@ Have feedback? [Open an issue](https://github.com/bennyxzeng/Loremark/issues) wi
 
 A diagram of the story model at a glance, and every field and label explained, are in [Story Model: file structure and labels](docs/story-model-format.md), in English and Chinese.
 
+### Build a Story Map with an AI assistant
+
+The [loremark-analyze skill](skills/loremark-analyze/SKILL.md) guides an assistant through one EPUB section at a time. It uses your current AI session and the [offline Dart CLI](tool/story_update/README.md). Loremark makes no provider requests in this workflow. Your assistant may process the text remotely and use your plan allowance.
+
+After setup, open this checkout in your assistant and try this prompt, replacing the EPUB path with your own.
+
+> Read `skills/loremark-analyze/SKILL.md` and follow it to analyze the main text of `my-book.epub`. Resume existing progress and create a verified Story Map ZIP.
+
+If you have installed the skill in your client, invoke `$loremark-analyze` directly. Load the ZIP from **Story Map → ⋯ → Load from file…** with the same EPUB. Series stores with inherited history are currently CLI-only.
+
 ## Ask: the AI chat
 
 How Ask works, from a diagram at a glance down to each request it sends, is in [Ask: how the AI chat works](docs/ask.md), in English and Chinese.
