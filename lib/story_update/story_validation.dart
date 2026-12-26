@@ -1249,6 +1249,7 @@ StoryUpdateValidation validateUpdate(
   required JsonMap section,
   required JsonMap revision,
   int inheritedSections = 0,
+  Set<String>? visibleTargets,
 }) {
   final (normalized, schemaIssues) = schema.check(candidate);
   if (schemaIssues.isNotEmpty) {
@@ -1256,6 +1257,24 @@ StoryUpdateValidation validateUpdate(
   }
   final delta = normalized! as JsonMap;
   final issues = checkDeltaIds(base, delta);
+  // The full history is needed for merging, but an answer may only change
+  // records the reader actually saw in this chapter's prompt.
+  if (visibleTargets != null) {
+    final transitions = (delta['transitions'] as List).cast<JsonMap>();
+    for (final (i, transition) in transitions.indexed) {
+      final target = transition['target_record_id'] as String;
+      if (!visibleTargets.contains(target)) {
+        issues.add(
+          StoryIssue(
+            'error',
+            'target_not_in_prompt',
+            'transitions[$i].target_record_id',
+            '"$target" was not an active record in the chapter request.',
+          ),
+        );
+      }
+    }
+  }
   if (issues.any((issue) => issue.isError)) {
     return StoryUpdateValidation(
       structureValid: true,

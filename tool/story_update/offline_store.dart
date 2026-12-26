@@ -86,6 +86,10 @@ JsonMap describeBook(StoryBook book, {StoryStore? store}) {
     if (store != null) ...{
       'store': store.root.path,
       'series': state?.seed != null,
+      if (state?.seed?.data['selection_id'] case final String selectionId) ...{
+        'selection_id': selectionId,
+        'selected_count': state!.seed!.selectedRecordIds!.length,
+      },
       'revision': model?.revision ?? 0,
       'processed_count': state?.inputs.length ?? 0,
       'story_count': story.length,

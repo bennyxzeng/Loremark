@@ -187,6 +187,7 @@ class PreparedStoryUpdate {
     required this.hashes,
     required this.runId,
     this.offline = false,
+    this.visibleTargets,
     this.run,
   });
 
@@ -200,6 +201,7 @@ class PreparedStoryUpdate {
   final JsonMap hashes;
   final String runId;
   final bool offline;
+  final Set<String>? visibleTargets;
   final StoryRunFolder? run;
 }
 
@@ -517,6 +519,12 @@ SERIES CONTINUITY
   outstanding uncertainties it answers. Never fill gaps from outside knowledge.
 ''';
 
+const _selectedInstructions = '''
+- This is a selection of earlier volumes. Names, aliases and identity links are
+  retained, but other facts may be omitted. Absence is not evidence. Never
+  guess missing IDs or target anything outside current.active_record_ids.
+''';
+
 /// Everything that can fail without the model: finds the next section and builds
 /// its request, so nothing is paid for if the book or the store is at fault.
 ///
@@ -581,9 +589,12 @@ PreparedStoryUpdate? prepareStoryUpdate(
 
   final schema = jsonDecode(request.schemaText) as JsonMap;
   final seed = state.seed;
+  final selected = seed?.data['selected_record_ids'] != null;
   final prompt = seed == null
       ? request.prompt
-      : request.prompt + _seriesInstructions;
+      : request.prompt +
+            _seriesInstructions +
+            (selected ? _selectedInstructions : '');
   final context = buildUpdateContext(
     seed?.forPrompt(state.model) ?? state.model,
     chapter,
@@ -613,6 +624,11 @@ PreparedStoryUpdate? prepareStoryUpdate(
     sectionOrder: sectionOrder,
     body: jsonEncode(body),
     offline: offline,
+    visibleTargets: selected
+        ? (context['PRIOR_STORY_MODEL']['current']['active_record_ids'] as List)
+              .cast<String>()
+              .toSet()
+        : null,
     hashes: hashes,
     runId: runId,
     run: runsPath == null
@@ -709,6 +725,7 @@ StoryUpdateOutcome finishStoryUpdate(
       schema: StoryDeltaSchema.parse(request.schemaText),
       chapter: chapter,
       baseInputs: state.inputs,
+      visibleTargets: prepared.visibleTargets,
       inheritedSections: state.seed?.length ?? 0,
       section: section,
       revision: revision,

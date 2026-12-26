@@ -6,6 +6,8 @@ import 'package:loremark/story_model/story_snapshot.dart';
 import 'package:loremark/story_update/story_api_client.dart';
 import 'package:loremark/story_update/story_book.dart';
 import 'package:loremark/story_update/story_model_choice.dart';
+import 'package:loremark/story_update/story_seed.dart';
+import 'package:loremark/story_update/story_selection.dart';
 import 'package:loremark/story_update/story_store.dart';
 import 'package:loremark/story_update/story_updater.dart';
 
@@ -16,8 +18,9 @@ dart run tool/story_update/offline.dart <command> [--json] --key=value ...
   list    --epub=...
   status  --epub=... --store=...
   pack    --epub=... --store=... --output=...zip
+  select  --epub=... --store=... --previous=... --previous-epub=... --bundle=...
   export  --epub=... --store=... --section=... --bundle=...
-          [--previous=... --previous-epub=...]
+          [--previous=... --previous-epub=... [--selection=...]]
   apply   (same arguments as export) --answer=...
   inspect --store=... [--at=v1.section-002] [--entity=c001] [--previous=...]
 Only specify the previous store and EPUB for the first section of a sequel.
@@ -98,10 +101,10 @@ void _execute(List<String> args, JsonMap result) {
     'list' => {'epub'},
     'status' => {'epub', 'store'},
     'pack' => {'epub', 'store', 'output'},
-    'export' || 'apply' => {
+    'select' || 'export' || 'apply' => {
       'epub',
       'store',
-      'section',
+      if (command != 'select') ...{'section', 'selection'},
       'bundle',
       'previous',
       'previous-epub',
@@ -156,29 +159,60 @@ void _execute(List<String> args, JsonMap result) {
   if ((previous == null) != (options['previous-epub'] == null)) {
     throw const FormatException('Supply both --previous and --previous-epub.');
   }
-  final seed = previous == null
+  final selectionPath = options['selection'];
+  final selecting = command == 'select' || selectionPath != null;
+  if (selecting && previous == null) {
+    throw const FormatException(
+      'Selection requires --previous and --previous-epub.',
+    );
+  }
+  final bundle = Directory(need('bundle'));
+  final stores = [store.root, if (previous != null) Directory(previous)];
+  var seed = previous == null
       ? null
       : freezePreviousVolume(
           StoryStore(Directory(previous)),
           openBook(need('previous-epub')),
         );
+  if (selecting) {
+    store.ensureNew();
+    final book = openBook(need('epub'));
+    seed!.checkBook(book.sha256Hash, book.language);
+    final selection = StorySelection(
+      seed,
+      book.sha256Hash,
+      File('assets/story_update/$selectionPromptName').readAsStringSync(),
+    );
+    final selectionBundle = _Bundle(
+      selectionPath == null ? bundle : Directory(selectionPath),
+      selection.text,
+      {
+        'version': 1,
+        'selection_id': selection.id,
+        'request_sha256': sha256OfBytes(utf8.encode(selection.text)),
+        'epub_sha256': book.sha256Hash,
+        'source_sha256': seed.volumes.last['source_sha256'],
+      },
+    );
+    result['selection_id'] = selection.id;
+    result['candidate_count'] = selection.activeCount;
+    if (command == 'select') {
+      _warnMissing(seed, warnings);
+      selectionBundle.export(stores, result);
+      return;
+    }
+    seed = selection.apply(
+      selectionBundle.readAnswer(File('$selectionPath/answer.json')),
+    );
+    result['selected_count'] = seed.selectedRecordIds!.length;
+  }
   final prepared = prepareStoryUpdate(
     offlineRequest(need('epub'), store.root.path, need('section')),
     offline: true,
     previous: seed,
   );
   if (prepared == null) throw const FormatException('Nothing to update.');
-  for (final volume in prepared.state.seed?.volumes ?? const <JsonMap>[]) {
-    final missing = volume['missing_story_sections'] as List;
-    if (missing.isNotEmpty) {
-      warnings.add(
-        '${volume['key']} omits possible story sections: ${missing.join(', ')}',
-      );
-    }
-  }
-  final bundle = Directory(need('bundle'));
-  final request = File('${bundle.path}/request.txt');
-  final manifest = File('${bundle.path}/manifest.json');
+  _warnMissing(prepared.state.seed, warnings);
   final body = jsonDecode(prepared.body) as JsonMap;
   final messages = (body['input'] as List).cast<JsonMap>();
   final text = [
@@ -189,7 +223,7 @@ void _execute(List<String> args, JsonMap result) {
     prepared.request.schemaText,
     messages.last['content'],
   ].join('\n\n');
-  final metadata = storyJsonBytes({
+  final chapterBundle = _Bundle(bundle, text, {
     'version': 1,
     'epub_sha256': prepared.chapter['book_sha256'],
     'section_id': prepared.chapter['section_id'],
@@ -200,35 +234,10 @@ void _execute(List<String> args, JsonMap result) {
   result['section_id'] = prepared.chapter['section_id'];
   result['title'] = prepared.chapter['title'];
   if (command == 'export') {
-    for (final directory in [
-      store.root,
-      if (previous != null) Directory(previous),
-    ]) {
-      if (bundle.absolute.uri.normalizePath().toString().startsWith(
-        directory.absolute.uri.normalizePath().toString(),
-      )) {
-        throw const FormatException('Keep the bundle outside both stores.');
-      }
-    }
-    if (bundle.existsSync() && bundle.listSync().isNotEmpty) {
-      throw const FormatException('Choose a new or empty bundle directory.');
-    }
-    bundle.createSync(recursive: true);
-    request.writeAsStringSync(text);
-    manifest.writeAsBytesSync(metadata);
-    result['request'] = request.path;
-    result['manifest'] = manifest.path;
-    result['characters'] = text.runes.length;
+    chapterBundle.export(stores, result);
     return;
   }
-
-  // Rebuild from trusted inputs. Never take target paths, prompt, schema or
-  // the base model from a response or an exported file.
-  if (sha256OfBytes(manifest.readAsBytesSync()) != sha256OfBytes(metadata) ||
-      request.readAsStringSync() != text) {
-    throw const FormatException('Stale or modified bundle. Export again.');
-  }
-  final candidate = jsonDecode(File(need('answer')).readAsStringSync());
+  final candidate = chapterBundle.readAnswer(File(need('answer')));
   final outcome = finishStoryUpdate(
     prepared,
     StoryCallResult('completed')..candidate = candidate,
@@ -250,6 +259,60 @@ void _execute(List<String> args, JsonMap result) {
     );
   }
   result['revision'] = outcome.revision;
+}
+
+void _warnMissing(StorySeed? seed, List<String> warnings) {
+  for (final volume in seed?.volumes ?? const <JsonMap>[]) {
+    final missing = volume['missing_story_sections'] as List;
+    if (missing.isNotEmpty) {
+      warnings.add(
+        '${volume['key']} omits possible story sections: ${missing.join(', ')}',
+      );
+    }
+  }
+}
+
+/// Both kinds of request are rebuilt from trusted inputs before accepting an
+/// answer. Neither paths nor the model come from the external reader.
+class _Bundle {
+  _Bundle(this.directory, this.text, this.metadata);
+
+  final Directory directory;
+  final String text;
+  final JsonMap metadata;
+
+  File get request => File('${directory.path}/request.txt');
+  File get manifest => File('${directory.path}/manifest.json');
+  List<int> get bytes => storyJsonBytes(metadata);
+
+  void export(List<Directory> stores, JsonMap result) {
+    for (final store in stores) {
+      if (directory.absolute.uri.normalizePath().toString().startsWith(
+        store.absolute.uri.normalizePath().toString(),
+      )) {
+        throw const FormatException('Keep the bundle outside both stores.');
+      }
+    }
+    if (directory.existsSync() && directory.listSync().isNotEmpty) {
+      throw const FormatException('Choose a new or empty bundle directory.');
+    }
+    directory.createSync(recursive: true);
+    request.writeAsStringSync(text);
+    manifest.writeAsBytesSync(bytes);
+    result['request'] = request.path;
+    result['manifest'] = manifest.path;
+    result['characters'] = text.runes.length;
+  }
+
+  Object? readAnswer(File answer) {
+    if (sha256OfBytes(manifest.readAsBytesSync()) != sha256OfBytes(bytes) ||
+        request.readAsStringSync() != text) {
+      throw FormatException(
+        'Stale or modified bundle: ${directory.path}. Export again.',
+      );
+    }
+    return jsonDecode(answer.readAsStringSync());
+  }
 }
 
 JsonMap _inspect(StoryStoreState state, String? at, String? entity) {
@@ -316,6 +379,11 @@ void _printResult(JsonMap r) {
         stdout.writeln(
           "Entities: ${r['entity_counts']}, records: ${r['record_count']}",
         );
+        if (r.containsKey('selection_id')) {
+          stdout.writeln(
+            "Opening selection: ${r['selected_count']} records (${r['selection_id']})",
+          );
+        }
       }
       for (final s in r['sections']) {
         final progress = status ? "${s['status']} " : '';
@@ -329,7 +397,16 @@ void _printResult(JsonMap r) {
       stdout.writeln(
         "Verified ${r['output']} (${r['section_count']} sections, revision ${r['revision']}).",
       );
+    case 'select':
+      stdout.writeln(
+        "${r['candidate_count']} active records, ${r['characters']} characters. Send only ${r['request']}",
+      );
     case 'export':
+      if (r.containsKey('selected_count')) {
+        stdout.writeln(
+          "Carrying ${r['selected_count']} of ${r['candidate_count']} active records in prompts.",
+        );
+      }
       stdout.writeln(
         "${r['title']}  ${r['characters']} characters including schema. Send only ${r['request']}",
       );

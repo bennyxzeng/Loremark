@@ -64,6 +64,38 @@ dart run tool/story_update/offline.dart list --epub=终将成为你/epubs/1523_v
 
 确认书和卷序后，在第二卷**第一章**同时指定上一卷的 store 和 EPUB。两本书的 EPUB 语言标签须存在且一致。上一卷正文可能不全时会提示，仍可继续。
 
+### 技能默认在开卷时让 AI 精选一次前情
+
+使用 `loremark-analyze` 跨卷更新时，直接说「接着第一卷分析第二卷」即可。技能默认在导出新卷首章前做一次 AI 精选，后续章节复用结果。续跑已建图的卷时沿用开卷时的选择。
+
+助手只看前卷已建图的有效记录、实体和来源章节。请求里没有新卷的书名或正文，也没有旧卷引文。使用云端助手时，前卷的已知剧情会进入云端会话。
+
+```sh
+cli=tool/story_update/offline.dart
+selection=.scratch/series/my-selection-v2
+chapter=.scratch/series/selected-chapter-002
+books=(--previous=.scratch/series/v1 --previous-epub=终将成为你/epubs/1523_volume_01.epub
+       --epub=终将成为你/epubs/1523_volume_02.epub --store=.scratch/series/v2-selected)
+dart run "$cli" select --json "${books[@]}" --bundle="$selection"
+```
+
+把精选目录的 `request.txt` 单独交给新会话，让它按文件中的格式将结果写到同目录的 `answer.json`。AI 只返回请求标识和 ID 列表，选出核心实体、关键属性、关系、事件和未解疑点。程序自动保留所有有效名称、别名和身份关联，以及核心实体的有效属性。相同 ID 去重，类别错误、记录失效、来源或目标变更都会阻止导出。
+
+```sh
+opening=("${books[@]}" --selection="$selection" --section=section-002 --bundle="$chapter")
+dart run "$cli" export --json "${opening[@]}"
+# 再把首章目录的 request.txt 交给另一个新会话，生成首章的 answer.json
+dart run "$cli" apply --json "${opening[@]}" --answer="$chapter/answer.json"
+```
+
+首章导出结果中的 `candidate_count` 和 `selected_count` 分别是有效候选数和最终携带数。首章失败可复用精选目录重试，修改精选范围后须重新导出首章。首章提交成功才固定到 `seed.json`，之后 `status` 可查精选标识和开卷时的记录数。后续章节省略 `--selection` 和两个 `--previous` 参数。已被本卷替换、撤回或解答的旧记录会从请求中移除。
+
+精选可能漏掉返场线索。未选中的记录仍可通过 `inspect` 和离线 Ask 查询，下一卷也可以重新选中。需要比较两种方式时，请为下方流程另用一个新 store。
+
+### 可选的全量继承
+
+对技能说「接着第一卷分析第二卷，这次全量继承」，即可跳过 AI 精选，每章携带前卷全部有效记录。直接运行 CLI 时，省略 `select` 步骤和 `--selection` 参数即可全量继承。
+
 ```sh
 dart run tool/story_update/offline.dart export \
   --previous=.scratch/series/v1 --previous-epub=终将成为你/epubs/1523_volume_01.epub \
@@ -102,4 +134,4 @@ dart run tool/ask/run.dart --epub=终将成为你/epubs/1523_volume_02.epub \
 
 - 单本仍是 2.0。系列卷使用 2.1，当前应用界面不支持。移动模型时复制整个 store，包括 `seed.json`。不要只复制 `story_model.json`。
 - 每卷的 `seed.json` 存放之前各卷的完整事实、变化、引文和来源，无需原 EPUB，未复制旧卷整章原文。旧章节用 `v1.`、`v2.` 等前缀区分，原始 href 仅用作来源信息。修订号跨卷连续，本卷的快照链在本卷开始。读取时校验前情哈希并拼合，写入时只保存本卷新增部分和全局当前状态。
-- 更新请求保留本卷历史。旧卷只保留有效记录、来源章节和实体，省略旧引文、已失效记录和变化过程。输入仍随有效事实数量增长。`freezePreviousVolume(select: ...)` 预留在开卷时选取记录的接口，默认不筛选重点，也不调用 AI。
+- 更新请求保留本卷历史。旧卷只保留有效记录、来源章节和实体，省略旧引文、已失效记录和变化过程。启用精选后，开卷时仍需让助手看一次前卷全部有效记录，每章只附带精选范围内仍有效的前情。CLI 本身不调用 AI。

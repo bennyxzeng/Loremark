@@ -1,7 +1,7 @@
 import 'story_book.dart';
 import 'story_merge.dart';
 
-/// A future volume-opening pass can select a subset of the active facts.
+/// A volume-opening pass can select a subset of the active facts.
 /// Selection affects only the prompt. The complete history stays in the seed.
 typedef SelectStoryFacts = Set<String> Function(JsonMap previous);
 
@@ -69,8 +69,7 @@ class StorySeed {
 
     final records = previous['records'] as JsonMap;
     final revision = previous['revision'] as JsonMap;
-    final selected = select?.call(previous);
-    return StorySeed.fromJson({
+    final seed = StorySeed.fromJson({
       'seed_version': 1,
       'volumes': [
         ...volumes,
@@ -86,7 +85,6 @@ class StorySeed {
           'provenance': previous['provenance'],
         },
       ],
-      if (selected != null) 'selected_record_ids': selected.toList()..sort(),
       'processed_sections': [
         for (final (i, s) in sections.indexed)
           {
@@ -111,7 +109,18 @@ class StorySeed {
           .map(qualify)
           .toList(),
     });
+    return select == null ? seed : seed.withSelectedRecords(select(previous));
   }
+
+  StorySeed withSelectedRecords(Set<String> selected, {String? selectionId}) =>
+      StorySeed.fromJson({
+        ...data,
+        'selection_id': ?selectionId,
+        'selected_record_ids': selected.toList()..sort(),
+      });
+
+  Set<String>? get selectedRecordIds =>
+      (data['selected_record_ids'] as List?)?.cast<String>().toSet();
 
   void checkBook(String hash, String? language) {
     if (volumes.any((v) => v['epub_sha256'] == hash)) {
@@ -167,7 +176,7 @@ class StorySeed {
   JsonMap forPrompt(JsonMap joined) {
     final current = joined['current'] as JsonMap;
     final active = (current['active_record_ids'] as List).toSet();
-    final selected = (data['selected_record_ids'] as List?)?.toSet();
+    final selected = selectedRecordIds;
     final records = joined['records'] as JsonMap;
     bool local(JsonMap item) => (item['introduced_revision'] as int) > length;
     final visible = <String>{};

@@ -256,6 +256,232 @@ void main() {
     expect(iterRecords(load(two).model), hasLength(22));
   });
 
+  group('opening selection', () {
+    late String selection;
+    late List<String> books, chapter;
+    late JsonMap answer;
+    late File file;
+
+    setUp(() {
+      selection = '${root.path}/selection';
+      books = [
+        '--previous=${one.root.path}',
+        '--previous-epub=$_first',
+        '--epub=$v2',
+        '--store=${two.root.path}',
+      ];
+      chapter = [
+        ...books,
+        '--section=section-003',
+        '--selection=$selection',
+        '--bundle=${root.path}/chapter',
+      ];
+      final exported = offline.runOffline([
+        'select',
+        ...books,
+        '--bundle=$selection',
+        '--json',
+      ]);
+      expect(exported['candidate_count'], 22);
+      expect(exported['warnings'], isNotEmpty);
+      answer = {
+        'selection_id': exported['selection_id'],
+        'core_entity_ids': ['c001'],
+        'key_attribute_ids': ['f000010'],
+        'key_relationship_ids': ['f000013', 'f000015'],
+        'key_event_ids': ['f000017', 'f000017'],
+        'key_uncertainty_ids': ['f000021'],
+      };
+      file = File('$selection/answer.json')
+        ..writeAsStringSync(jsonEncode(answer));
+    });
+
+    test('select once, reuse after retry and continue without the source', () {
+      final request = File('$selection/request.txt').readAsStringSync();
+      expect(request, contains('v1.section-002'));
+      expect(request, contains('f000022'));
+      for (final hidden in [
+        'Book II',
+        'Captain Ilse Varga',
+        '"evidence"',
+        'paragraph_id',
+        'missing_story_sections',
+      ]) {
+        expect(request, isNot(contains(hidden)));
+      }
+
+      final exported = offline.runOffline(['export', ...chapter]);
+      expect(exported['selected_count'], 14);
+      final text = File(exported['request']).readAsStringSync();
+      expect(text, contains('f000009')); // Automatically included for c001.
+      expect(text, contains('f000017'));
+      expect(text, isNot(contains('f000018')));
+      expect(text, isNot(contains('f000022')));
+      final delta = File('${root.path}/chapter/answer.json')
+        ..writeAsStringSync('{}');
+      JsonMap run() =>
+          offline.runOffline(['apply', ...chapter, '--answer=${delta.path}']);
+      expect(run, throwsFormatException);
+      expect(two.root.existsSync(), isFalse);
+      delta.writeAsStringSync(jsonEncode(second));
+      file.writeAsStringSync(jsonEncode({...answer, 'key_event_ids': []}));
+      expect(run, throwsFormatException);
+      expect(two.root.existsSync(), isFalse);
+      file.writeAsStringSync(jsonEncode(answer));
+      expect(run()['status'], 'committed');
+      Directory(selection).deleteSync(recursive: true);
+      one.root.deleteSync(recursive: true);
+      final status = offline.runOffline([
+        'status',
+        '--store=${two.root.path}',
+        '--epub=$v2',
+      ]);
+      expect(status['selection_id'], answer['selection_id']);
+      expect(status['selected_count'], 14);
+      final next = prepare(two, v2, 'section-004');
+      final seed = next.state.seed!;
+      expect(seed.selectedRecordIds, hasLength(14));
+      expect(iterRecords(seed.data), hasLength(22));
+      final prior = seed.forPrompt(next.state.model);
+      final ids = iterRecords(prior).map((r) => r.$3['id']);
+      expect(ids, containsAll(['f000007', 'f000017', 'f000023']));
+      for (final hidden in ['f000008', 'f000018', 'f000021', 'f000022']) {
+        expect(ids, isNot(contains(hidden)));
+      }
+      final before = offline.runOffline([
+        'inspect',
+        '--store=${two.root.path}',
+        '--at=v1.section-002',
+        '--entity=c003',
+      ]);
+      expect(
+        (before['records'] as List).map((r) => r['id']),
+        contains('f000011'),
+      );
+
+      // The third selection can recover a previously omitted event, but no
+      // longer sees the superseded rank or the answered question.
+      final third = offline.runOffline([
+        'select',
+        '--previous=${two.root.path}',
+        '--previous-epub=$v2',
+        '--epub=$v3',
+        '--store=${three.root.path}',
+        '--bundle=${root.path}/third',
+      ]);
+      final candidates = File(third['request']).readAsStringSync();
+      expect(candidates, contains('f000018'));
+      expect(candidates, contains('v2.section-003'));
+      expect(candidates, isNot(contains('f000008')));
+      expect(candidates, isNot(contains('f000021')));
+      File('${root.path}/third/answer.json').writeAsStringSync(
+        jsonEncode({
+          ...answer,
+          'selection_id': third['selection_id'],
+          'key_relationship_ids': [],
+          'key_event_ids': ['f000018'],
+        }),
+      );
+      expect(
+        () => offline.runOffline([
+          'export',
+          '--previous=${two.root.path}',
+          '--previous-epub=$v2',
+          '--epub=$v3',
+          '--store=${three.root.path}',
+          '--section=section-002',
+          '--selection=${root.path}/third',
+          '--bundle=${root.path}/third-chapter',
+        ]),
+        throwsFormatException,
+      );
+    });
+
+    test('reject malformed, invented, mistyped or foreign selections', () {
+      for (final invalid in [
+        null,
+        {},
+        {...answer, 'notes': 'made up'},
+        {...answer, 'selection_id': 'foreign'},
+        {
+          ...answer,
+          'core_entity_ids': ['c999'],
+        },
+        {
+          ...answer,
+          'key_attribute_ids': ['f000001'],
+        },
+        {
+          ...answer,
+          'key_event_ids': ['f000021'],
+        },
+        {
+          ...answer,
+          'key_relationship_ids': ['f999999'],
+        },
+        {
+          ...answer,
+          'key_uncertainty_ids': [1],
+        },
+      ]) {
+        file.writeAsStringSync(jsonEncode(invalid));
+        expect(
+          () => offline.runOffline(['export', ...chapter]),
+          throwsFormatException,
+        );
+        expect(two.root.existsSync(), isFalse);
+      }
+    });
+
+    test('selection is bound to its exact history, target and request', () {
+      expect(
+        () => offline.runOffline([
+          'export',
+          ...chapter.map((arg) => arg == '--epub=$v2' ? '--epub=$v3' : arg),
+        ]),
+        throwsFormatException,
+      );
+      final request = File('$selection/request.txt');
+      final text = request.readAsStringSync();
+      request.writeAsStringSync('$text ');
+      expect(
+        () => offline.runOffline(['export', ...chapter]),
+        throwsFormatException,
+      );
+      request.writeAsStringSync(text);
+      commit(prepare(one, _first, 'section-003'), second);
+      expect(
+        () => offline.runOffline(['export', ...chapter]),
+        throwsFormatException,
+      );
+      expect(two.root.existsSync(), isFalse);
+    });
+
+    test('hidden active records cannot be changed by guessing their IDs', () {
+      file.writeAsStringSync(
+        jsonEncode({
+          for (final key in answer.keys)
+            key: key == 'selection_id' ? answer[key] : [],
+        }),
+      );
+      final result = offline.runOffline(['export', ...chapter]);
+      expect(result['selected_count'], 7); // All names and aliases.
+      final delta = File('${root.path}/chapter/answer.json')
+        ..writeAsStringSync(jsonEncode(second));
+      final failed = offline.runOffline([
+        'apply',
+        ...chapter,
+        '--answer=${delta.path}',
+      ], captureErrors: true);
+      expect(failed['ok'], isFalse);
+      expect(
+        (failed['issues'] as List).map((i) => i['code']),
+        contains('target_not_in_prompt'),
+      );
+      expect(two.root.existsSync(), isFalse);
+    });
+  });
+
   test('reject cycles, mismatched books, languages, and retroactive links', () {
     expect(
       () => freezePreviousVolume(one, offline.openBook(v2)),

@@ -33,6 +33,7 @@ Future<void> main(List<String> args) async {
 
   if (args.any(
     (arg) => const {
+      '--selection',
       '--previous',
       '--previous-epub',
       '--list',
