@@ -10,6 +10,7 @@ import 'package:loremark/story_update/story_book.dart';
 import 'package:loremark/story_update/story_merge.dart';
 import 'package:loremark/story_update/story_seed.dart';
 import 'package:loremark/story_update/story_paragraphs.dart';
+import 'package:loremark/story_update/story_selection.dart';
 import 'package:loremark/story_update/story_store.dart';
 import 'package:loremark/story_update/story_updater.dart';
 
@@ -254,6 +255,58 @@ void main() {
     expect((prior['current'] as JsonMap)['active_record_ids'], ['f000001']);
     commit(start, empty);
     expect(iterRecords(load(two).model), hasLength(22));
+  });
+
+  group('core entity attributes', () {
+    Set<String> openingAttributes(String coreId) {
+      final selection = StorySelection(seed(), 'target', 'select');
+      final selected = selection.apply({
+        'selection_id': selection.id,
+        'core_entity_ids': [coreId],
+        'key_attribute_ids': [],
+        'key_relationship_ids': [],
+        'key_event_ids': [],
+        'key_uncertainty_ids': [],
+      });
+      final start = prepare(two, v2, 'section-002', selected);
+      final prior = selected.forPrompt(start.state.model);
+      return {
+        for (final (collection, _, record) in iterRecords(prior))
+          if (collection == 'attributes') record['id'] as String,
+      };
+    }
+
+    test('either member of an explicit identity carries both attributes', () {
+      commit(prepare(one, _first, 'section-003'), second);
+      // The Grey Fox (c002) and Petr Lask (c004) keep separate records.
+      expect(openingAttributes('c002'), {'f000010', 'f000012'});
+      expect(openingAttributes('c004'), {'f000010', 'f000012'});
+    });
+
+    for (final assertion in ['inferred', 'reported']) {
+      test('$assertion identity links keep the attributes separate', () {
+        final delta = jsonDecode(jsonEncode(second)) as JsonMap;
+        delta['new_records']['identity_links'].single['payload']['assertion'] =
+            assertion;
+        commit(prepare(one, _first, 'section-003'), delta);
+        expect(openingAttributes('c002'), {'f000010'});
+        expect(openingAttributes('c004'), {'f000012'});
+      });
+    }
+
+    test('expanding a group does not restore a retracted attribute', () {
+      final delta = jsonDecode(jsonEncode(second)) as JsonMap;
+      delta['transitions'].add({
+        'target_record_id': 'f000012',
+        'action': 'retract',
+        'replacement_local_id': null,
+        'resolution': null,
+        'reason': 'The old occupation was a cover.',
+        'evidence': delta['new_records']['identity_links'].single['evidence'],
+      });
+      commit(prepare(one, _first, 'section-003'), delta);
+      expect(openingAttributes('c004'), {'f000010'});
+    });
   });
 
   group('opening selection', () {

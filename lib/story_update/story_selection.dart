@@ -99,7 +99,15 @@ class StorySelection {
         (collection == 'entities' ? core : selected).add(id);
       }
     }
-    // Keep identity groups coherent and returning minor characters identifiable.
+    // Attributes stay on their original IDs. The current projection already
+    // groups all members connected by active, explicit identity links.
+    final groups = _prior['current']['identity_groups'] as List;
+    for (final group in groups.cast<JsonMap>()) {
+      final members = (group['member_ids'] as List).cast<String>();
+      if (members.any(core.contains)) core.addAll(members);
+    }
+
+    // Keep returning minor characters identifiable.
     const identity = {'names', 'aliases', 'identity_links'};
     for (final (collection, _, record) in iterRecords(_prior)) {
       if (identity.contains(collection) ||
