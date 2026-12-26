@@ -110,10 +110,11 @@ StoryReport validateCumulative(
   Map<String, JsonMap> inputs, {
   Map<String, String> paths = const {},
   int? focusRevision,
-}) => _Checker(model, inputs, paths, focusRevision).run();
+  int inheritedSections = 0,
+}) => _Checker(model, inputs, paths, focusRevision, inheritedSections).run();
 
 class _Checker {
-  _Checker(this.model, this.inputs, this.paths, this.focus)
+  _Checker(this.model, this.inputs, this.paths, this.focus, this.inherited)
     : revision = (model['revision'] as JsonMap)['number'] as int,
       sections = (model['processed_sections'] as List).cast<JsonMap>(),
       transitions = (model['transitions'] as List).cast<JsonMap>() {
@@ -127,6 +128,9 @@ class _Checker {
   final Map<String, JsonMap> inputs;
   final Map<String, String> paths;
   final int? focus;
+  // Only a verified seed can supply this prefix. Its source text stays in
+  // the original book. All ID, subject and chronology checks still apply.
+  final int inherited;
   final int revision;
   final List<JsonMap> sections;
   final List<JsonMap> transitions;
@@ -294,6 +298,9 @@ class _Checker {
               'section this item was learned in',
           recordId,
         );
+      } else if ((sectionRevisions[itemSection] ?? revision + 1) <= inherited) {
+        // Quotes were checked under the original section's quote policy.
+        continue;
       } else if (sectionParagraphs == null) {
         _error(
           'unknown_section',
@@ -340,8 +347,12 @@ class _Checker {
 
   void _checkRevision() {
     final info = model['revision'] as JsonMap;
-    if (revision < 1) {
-      _error('revision_range', 'revision.number', '$revision is not positive');
+    if (revision <= inherited) {
+      _error(
+        'revision_range',
+        'revision.number',
+        '$revision must exceed $inherited',
+      );
     }
     if (pyStrip(info['id'] as String).isEmpty) {
       _error('empty_id', 'revision.id', 'Revision ID is empty');
@@ -349,14 +360,14 @@ class _Checker {
     bool has(Object? value) => value != null && value != '';
     final parentPath = info['parent_snapshot_path'];
     final parentHash = info['parent_sha256'];
-    if (revision == 1 && (has(parentPath) || has(parentHash))) {
+    if (revision == inherited + 1 && (has(parentPath) || has(parentHash))) {
       _error(
         'revision_parent',
         'revision',
-        'Revision 1 must not have a parent',
+        'First local revision must not have a parent',
       );
     }
-    if (revision > 1 && !(has(parentPath) && has(parentHash))) {
+    if (revision > inherited + 1 && !(has(parentPath) && has(parentHash))) {
       _error(
         'revision_parent',
         'revision',
@@ -390,6 +401,7 @@ class _Checker {
           'Section ${i + 1} must be introduced in revision ${i + 1}',
         );
       }
+      if (i < inherited) continue;
       if ((section['section_order'] as int) <= previousOrder) {
         _error(
           'section_order',
@@ -402,8 +414,8 @@ class _Checker {
     }
 
     final coverage = model['coverage'] as JsonMap;
-    if (sections.isNotEmpty &&
-        coverage['start_section_id'] != sections.first['section_id']) {
+    if (sections.length > inherited &&
+        coverage['start_section_id'] != sections[inherited]['section_id']) {
       _error(
         'coverage',
         'coverage.start_section_id',
@@ -1236,6 +1248,7 @@ StoryUpdateValidation validateUpdate(
   required Map<String, JsonMap> baseInputs,
   required JsonMap section,
   required JsonMap revision,
+  int inheritedSections = 0,
 }) {
   final (normalized, schemaIssues) = schema.check(candidate);
   if (schemaIssues.isNotEmpty) {
@@ -1262,6 +1275,7 @@ StoryUpdateValidation validateUpdate(
     {...baseInputs, section['section_id'] as String: chapter},
     paths: _deltaPaths(delta, idMap),
     focusRevision: revision['number'] as int,
+    inheritedSections: inheritedSections,
   );
   issues
     ..addAll(report.issues)

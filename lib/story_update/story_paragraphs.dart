@@ -103,10 +103,15 @@ class StoryParagraphs {
 StoryParagraphs readStoryParagraphs(
   String storePath,
   String epubPath,
-  StoryReadingProgress progress,
-) {
-  final sections = _readSections(storePath, epubPath, progress.shown);
-  if (progress.hiddenInNext != null && sections.length == progress.shown) {
+  StoryReadingProgress progress, {
+  int inheritedSections = 0,
+}) {
+  // Progress spans the joined history, but the store's inputs and EPUB only
+  // cover this volume. Never open a matching href from another volume.
+  final local = progress.shown - inheritedSections;
+  if (local <= 0) return StoryParagraphs(const {});
+  final sections = _readSections(storePath, epubPath, local);
+  if (progress.hiddenInNext != null && sections.length == local) {
     final partway = sections.keys.last;
     sections[partway] = sections[partway]!
         .take(progress.paragraphsReadInNext)

@@ -46,17 +46,43 @@ Future<void> main(List<String> args) async {
   final epubPath = required('epub');
   final json = readStoryModel(storePath);
   if (json == null) _fail('No Story Map at $storePath');
-  final model = StoryModel.fromJson(json);
-
+  final tool = option('tool');
   final StoryReadingProgress progress;
+  final StoryModel model;
+  final int inherited;
   try {
-    progress = _progress(model, storePath, epubPath, required('through'));
+    StoryStoreState? series;
+    if (json['schema_version'] == '2.1') {
+      if (tool == null) {
+        _fail('Series stores support offline --tool lookups only.');
+      }
+      series = StoryStore(Directory(storePath)).load(allowSeries: true);
+      checkStoryContinues(
+        series.model,
+        StoryBook.open(File(epubPath).readAsBytesSync()),
+        inheritedSections: series.seed!.length,
+      );
+    }
+    inherited = series?.seed?.length ?? 0;
+    model = StoryModel.fromJson(series?.model ?? json);
+    progress = _progress(
+      model,
+      storePath,
+      epubPath,
+      required('through'),
+      inherited,
+    );
   } on StoryStoreError catch (error) {
     _fail(error.message);
   } on StoryEpubError catch (error) {
     _fail(error.message);
   }
-  final paragraphs = readStoryParagraphs(storePath, epubPath, progress);
+  final paragraphs = readStoryParagraphs(
+    storePath,
+    epubPath,
+    progress,
+    inheritedSections: inherited,
+  );
   final read = [
     for (final section in model.sections.take(progress.shown))
       ...paragraphs.ofSection(section.id),
@@ -78,7 +104,6 @@ Future<void> main(List<String> args) async {
   );
 
   final lookup = StoryLookup(boundary);
-  final tool = option('tool');
   if (tool != null) {
     stdout.writeln(lookup.run(tool, option('args') ?? '{}'));
     return;
@@ -147,17 +172,22 @@ StoryReadingProgress _progress(
   String storePath,
   String epubPath,
   String through,
+  int inherited,
 ) {
   final [id, ...rest] = through.split(':');
   final index = model.sections.indexWhere((section) => section.id == id);
   if (index == -1) _fail('$id is not in the Story Map');
   if (rest.isEmpty) return StoryReadingProgress(index + 1);
+  if (index < inherited) {
+    _fail('Only end-of-section progress is available for earlier volumes.');
+  }
   final read = int.parse(rest.single);
   if (read <= 0) return StoryReadingProgress(index);
   final all = readStoryParagraphs(
     storePath,
     epubPath,
     StoryReadingProgress(index + 1),
+    inheritedSections: inherited,
   ).ofSection(id);
   if (read >= all.length) return StoryReadingProgress(index + 1);
   return StoryReadingProgress(

@@ -214,6 +214,17 @@ class StoryBook {
 
   /// SHA-256 of the EPUB file: `Book.id`, and the store's `epub_sha256`.
   final String sha256Hash;
+
+  /// BCP 47 language tag declared by the EPUB, used only when linking books.
+  String? get language {
+    for (final element in _package.opf.descendantElements) {
+      if (element.name.local != 'language') continue;
+      final tag = element.innerText.trim().toLowerCase().replaceAll('_', '-');
+      if (tag.isNotEmpty && tag != 'und') return tag;
+    }
+    return null;
+  }
+
   final String title;
 
   /// `nav`, `ncx` or `spine`.

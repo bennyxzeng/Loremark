@@ -31,6 +31,20 @@ Future<void> main(List<String> args) async {
   String required(String name) =>
       option(name) ?? (throw ArgumentError('--$name=... is required'));
 
+  if (args.any(
+    (arg) => const {
+      '--previous',
+      '--previous-epub',
+      '--list',
+      '--bundle',
+      '--answer',
+    }.contains(arg.split('=').first),
+  )) {
+    _fail(
+      'Use tool/story_update/offline.dart for offline or series work. Nothing sent.',
+    );
+  }
+
   final model = StoryModelChoice.values.firstWhere(
     (model) => model.id == required('model'),
   );

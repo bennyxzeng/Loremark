@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import 'story_book.dart';
+import 'story_seed.dart';
 import 'story_validation.dart';
 
 const _latestFile = 'story_model.json';
@@ -105,13 +106,16 @@ class StoryStoreState {
   const StoryStoreState({
     required this.model,
     required this.inputs,
+    this.seed,
     this.latestBytes,
     this.inputFiles = const {},
     this.latestSha256,
     this.snapshotPath,
   });
 
+  /// The joined model in memory. On disk only the local suffix is repeated.
   final JsonMap model;
+  final StorySeed? seed;
 
   /// Every processed section's saved text, by section ID.
   final Map<String, JsonMap> inputs;
@@ -210,13 +214,37 @@ class StoryStore {
   /// Reads and verifies the latest revision, never trusting a saved result: the
   /// snapshot copy, every saved input and its hash, the provenance manifests,
   /// the parent chain, and the full model.
-  StoryStoreState load() {
+  StoryStoreState load({bool allowSeries = false}) {
     if (!exists) {
       throw StoryStoreError('${root.path} is not a story store');
     }
     final latest = _latest.readAsBytesSync();
     try {
-      final model = jsonDecode(utf8.decode(latest)) as JsonMap;
+      final local = jsonDecode(utf8.decode(latest)) as JsonMap;
+      StorySeed? seed;
+      String? seedHash;
+      if (local['schema_version'] == '2.1') {
+        if (!allowSeries) {
+          throw const StoryStoreError(
+            'Series stores require the offline tool.',
+          );
+        }
+        seedHash = (local['seed'] as JsonMap)['sha256'] as String;
+        final bytes = _read('seed.json', 'series history');
+        if (sha256OfBytes(bytes) != seedHash) {
+          throw const StoryStoreError('seed.json does not match its SHA-256');
+        }
+        seed = StorySeed.fromJson(jsonDecode(utf8.decode(bytes)) as JsonMap);
+        final book = local['book'] as JsonMap;
+        seed.checkBook(
+          book['epub_sha256'] as String,
+          book['language'] as String?,
+        );
+      } else if (local['schema_version'] != '2.0' ||
+          local.containsKey('seed')) {
+        throw const StoryStoreError('Unknown story store format.');
+      }
+      final model = seed?.join(local) ?? local;
       final revision = model['revision'] as JsonMap;
       final snapshot = snapshotRelpath(revision);
       if (sha256OfBytes(_read(snapshot, 'snapshot')) != sha256OfBytes(latest)) {
@@ -227,7 +255,7 @@ class StoryStore {
 
       final inputs = <String, JsonMap>{};
       final inputFiles = <String, Uint8List>{};
-      for (final raw in model['processed_sections'] as List) {
+      for (final raw in local['processed_sections'] as List) {
         final section = raw as JsonMap;
         final data = _readInputBytes(section);
         inputs[section['section_id'] as String] =
@@ -236,17 +264,22 @@ class StoryStore {
       }
 
       _verifyManifests();
-      final errors = validateCumulative(model, inputs).errors.take(5).toList();
+      final errors = validateCumulative(
+        model,
+        inputs,
+        inheritedSections: seed?.length ?? 0,
+      ).errors.take(5).toList();
       if (errors.isNotEmpty) {
         throw StoryStoreError(
           'Revision ${revision['number']} fails validation: '
           '${errors.map((e) => '${e.code} at ${e.path}').join('; ')}',
         );
       }
-      _verifyParentChain(revision);
+      _verifyParentChain(revision, seedHash, (seed?.length ?? 0) + 1);
       return StoryStoreState(
         model: model,
         inputs: inputs,
+        seed: seed,
         latestBytes: latest,
         inputFiles: inputFiles,
         latestSha256: sha256OfBytes(latest),
@@ -259,7 +292,11 @@ class StoryStore {
     }
   }
 
-  void _verifyParentChain(JsonMap latestRevision) {
+  void _verifyParentChain(
+    JsonMap latestRevision,
+    String? seedHash,
+    int firstRevision,
+  ) {
     var revision = latestRevision;
     _requireProvenance(revision);
     while (revision['parent_snapshot_path'] != null) {
@@ -270,8 +307,13 @@ class StoryStore {
           'Parent snapshot $relpath does not match the recorded SHA-256',
         );
       }
-      final parent =
-          (jsonDecode(utf8.decode(data)) as JsonMap)['revision'] as JsonMap;
+      final snapshot = jsonDecode(utf8.decode(data)) as JsonMap;
+      if ((snapshot['seed'] as JsonMap?)?['sha256'] != seedHash) {
+        throw const StoryStoreError(
+          'Series history changed between revisions.',
+        );
+      }
+      final parent = snapshot['revision'] as JsonMap;
       if (parent['number'] != (revision['number'] as int) - 1 ||
           snapshotRelpath(parent) != relpath) {
         throw StoryStoreError(
@@ -282,7 +324,7 @@ class StoryStore {
       _requireProvenance(parent);
       revision = parent;
     }
-    if (revision['number'] != 1) {
+    if (revision['number'] != firstRevision) {
       throw StoryStoreError(
         'The parent chain stops at revision ${revision['number']}',
       );
@@ -338,7 +380,37 @@ class StoryStore {
     JsonMap model,
     Map<String, List<int>> files, {
     required String? expectedBaseSha256,
+    StorySeed? seed,
   }) {
+    if (seed != null) {
+      final bytes = storyJsonBytes(seed.data);
+      final suffix = seed.split(model, sha256OfBytes(bytes));
+      if (expectedBaseSha256 != null) {
+        if (sha256OfBytes(_read('seed.json', 'series history')) !=
+            sha256OfBytes(bytes)) {
+          throw const StaleBaseError('Series history changed during update.');
+        }
+        return commit(suffix, files, expectedBaseSha256: expectedBaseSha256);
+      }
+      // Publish seed and first revision together. A crash can only leave a
+      // sibling staging directory, never a half-created destination.
+      if (exists) throw const StaleBaseError('Store already created.');
+      ensureNew();
+      root.parent.createSync(recursive: true);
+      final staging = root.parent.createTempSync('.series-');
+      try {
+        final path = StoryStore(staging).commit(suffix, {
+          ...files,
+          'seed.json': bytes,
+        }, expectedBaseSha256: null);
+        StoryStore(staging).load(allowSeries: true);
+        ensureNew();
+        staging.renameSync(root.path);
+        return path;
+      } finally {
+        if (staging.existsSync()) staging.deleteSync(recursive: true);
+      }
+    }
     final data = storyJsonBytes(model);
     final snapshot = snapshotRelpath(model['revision'] as JsonMap);
     root.createSync(recursive: true);

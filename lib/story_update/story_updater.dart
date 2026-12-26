@@ -9,6 +9,7 @@ import 'story_api_client.dart';
 import 'story_book.dart';
 import 'story_merge.dart';
 import 'story_model_choice.dart';
+import 'story_seed.dart';
 import 'story_quotes.dart';
 import 'story_run_folder.dart';
 import 'story_section_kind.dart';
@@ -185,6 +186,7 @@ class PreparedStoryUpdate {
     required this.body,
     required this.hashes,
     required this.runId,
+    this.offline = false,
     this.run,
   });
 
@@ -197,6 +199,7 @@ class PreparedStoryUpdate {
   final String body;
   final JsonMap hashes;
   final String runId;
+  final bool offline;
   final StoryRunFolder? run;
 }
 
@@ -335,7 +338,11 @@ List<StorySectionChoice> _choices(
 
 /// Checks that [model] was built from [book], so sections still mean the same.
 /// Throws a [StoryEpubError] if not.
-void checkStoryContinues(JsonMap model, StoryBook book) {
+void checkStoryContinues(
+  JsonMap model,
+  StoryBook book, {
+  int inheritedSections = 0,
+}) {
   final bookRef = model['book'] as JsonMap;
   if (book.sha256Hash != bookRef['epub_sha256']) {
     throw const StoryEpubError(
@@ -344,7 +351,7 @@ void checkStoryContinues(JsonMap model, StoryBook book) {
   }
   final byId = {for (final s in book.sections) s.sectionId: s};
   final processed = (model['processed_sections'] as List).cast<JsonMap>();
-  for (final source in processed) {
+  for (final source in processed.skip(inheritedSections)) {
     final current = byId[source['section_id']];
     if (current == null ||
         current.order != source['section_order'] ||
@@ -459,20 +466,87 @@ String _newRunId() {
   return '$stamp-${_randomHex(3)}';
 }
 
+/// Explicitly pair a verified previous store with the EPUB it was built from.
+/// No filename or title matching, and no dependency on that path after commit.
+StorySeed freezePreviousVolume(
+  StoryStore previous,
+  StoryBook book, {
+  SelectStoryFacts? select,
+}) {
+  final state = previous.load(allowSeries: true);
+  checkStoryContinues(
+    state.model,
+    book,
+    inheritedSections: state.seed?.length ?? 0,
+  );
+  final language = book.language;
+  if (language == null) {
+    throw const StoryStoreError('Previous EPUB has no declared language.');
+  }
+  final missing = _choices(book, book.sections).where(
+    (s) =>
+        s.kind == StorySectionKind.story &&
+        !state.inputs.containsKey(s.sectionId),
+  );
+  return StorySeed.freeze(
+    previous: state.model,
+    prefix: state.seed,
+    sourceHash: state.latestSha256!,
+    language: language,
+    missingSections: [for (final s in missing) '${s.sectionId} ${s.title}'],
+    select: select,
+  );
+}
+
+const _seriesInstructions = '''
+
+SERIES CONTINUITY
+- Earlier volumes are part of PRIOR_STORY_MODEL. Their section IDs are prefixed
+  v1., v2., etc. Unprefixed sections belong to the current volume. Revision
+  numbers count across volumes. The first section here can have a nonempty prior.
+- Prior-volume records show active facts only. Their evidence and historical
+  transitions are omitted. They may be superseded, retracted or resolved just
+  like local records. A local transition may refer to an omitted older record.
+- Check returning people, places and groups against earlier descriptions,
+  relationships and events, including unnamed figures. Reuse the same ID when
+  the combined context clearly identifies them, even without an explicit
+  reintroduction. A similar name alone is insufficient. Keep doubtful matches
+  separate and record an uncertainty.
+- Old states describe what was known then. Time may have passed. Never infer
+  intervening changes. Update only on evidence in NEW_SECTION, and revisit
+  outstanding uncertainties it answers. Never fill gaps from outside knowledge.
+''';
+
 /// Everything that can fail without the model: finds the next section and builds
 /// its request, so nothing is paid for if the book or the store is at fault.
 ///
 /// Throws a [StoryEpubError] or a [StoryStoreError] if it can't. Returns null
 /// when there is nothing left to process.
-PreparedStoryUpdate? prepareStoryUpdate(StoryUpdateRequest request) {
+PreparedStoryUpdate? prepareStoryUpdate(
+  StoryUpdateRequest request, {
+  bool offline = false,
+  StorySeed? previous,
+}) {
+  if ((!offline && previous != null) || (offline && request.runsPath != null)) {
+    throw const StoryStoreError('Use the offline bundle for series updates.');
+  }
   final book = StoryBook.open(File(request.epubPath).readAsBytesSync());
   final store = StoryStore(Directory(request.storePath));
   final StoryStoreState state;
   final JsonMap chapter;
   final int sectionOrder;
   if (store.exists) {
-    state = store.load();
-    checkStoryContinues(state.model, book);
+    if (previous != null) {
+      throw const StoryStoreError(
+        'Cannot change the previous volume of an existing store. Use a new store.',
+      );
+    }
+    state = store.load(allowSeries: offline);
+    checkStoryContinues(
+      state.model,
+      book,
+      inheritedSections: state.seed?.length ?? 0,
+    );
     final next = request.sectionId == null
         ? _nextSection(state.model, book)
         : _chosenSection(state.model, book, request.sectionId!);
@@ -491,25 +565,41 @@ PreparedStoryUpdate? prepareStoryUpdate(StoryUpdateRequest request) {
     }
     chapter = book.extract(start);
     sectionOrder = start.order;
-    state = StoryStoreState(model: _emptyModel(book, start), inputs: const {});
+    final empty = _emptyModel(book, start);
+    if (previous != null) {
+      previous.checkBook(book.sha256Hash, book.language);
+      (empty['book'] as JsonMap)['language'] = book.language;
+      (empty['revision'] as JsonMap)['number'] = previous.length;
+      empty['current'] = projectCurrent(previous.data);
+    }
+    state = StoryStoreState(
+      model: previous?.join(empty) ?? empty,
+      inputs: const {},
+      seed: previous,
+    );
   }
 
   final schema = jsonDecode(request.schemaText) as JsonMap;
+  final seed = state.seed;
+  final prompt = seed == null
+      ? request.prompt
+      : request.prompt + _seriesInstructions;
   final context = buildUpdateContext(
-    state.model,
+    seed?.forPrompt(state.model) ?? state.model,
     chapter,
     sectionOrder: sectionOrder,
   );
   final body = buildUpdateRequest(
     context: context,
-    prompt: request.prompt,
+    prompt: prompt,
     schema: schema,
     model: request.model,
     effort: request.effort,
   );
   final hashes = {
     'text_sha256': chapter['text_sha256'],
-    'prompt_sha256': sha256OfBytes(utf8.encode(request.prompt)),
+    'prompt_sha256': sha256OfBytes(utf8.encode(prompt)),
+    if (seed != null) 'seed_sha256': sha256OfBytes(storyJsonBytes(seed.data)),
     'schema_sha256': sha256OfJson(schema),
     'context_sha256': sha256OfJson(context),
     'base_sha256': state.latestSha256,
@@ -522,6 +612,7 @@ PreparedStoryUpdate? prepareStoryUpdate(StoryUpdateRequest request) {
     chapter: chapter,
     sectionOrder: sectionOrder,
     body: jsonEncode(body),
+    offline: offline,
     hashes: hashes,
     runId: runId,
     run: runsPath == null
@@ -618,6 +709,7 @@ StoryUpdateOutcome finishStoryUpdate(
       schema: StoryDeltaSchema.parse(request.schemaText),
       chapter: chapter,
       baseInputs: state.inputs,
+      inheritedSections: state.seed?.length ?? 0,
       section: section,
       revision: revision,
     ).withQuoteRepairs(repairs);
@@ -644,8 +736,12 @@ StoryUpdateOutcome finishStoryUpdate(
     ..._provenanceFiles(prepared, call, validation, section, revision),
   };
   try {
-    StoryStore(Directory(request.storePath))
-        .commit(after, files, expectedBaseSha256: state.latestSha256);
+    StoryStore(Directory(request.storePath)).commit(
+      after,
+      files,
+      expectedBaseSha256: state.latestSha256,
+      seed: state.seed,
+    );
   } on StaleBaseError catch (error) {
     run?.finish(
       'stale_base',
@@ -728,12 +824,16 @@ Map<String, List<int>> _provenanceFiles(
       'revision': {'number': revision['number'], 'id': revision['id']},
       'section_id': section['section_id'],
       'input_relative_path': section['input_relative_path'],
-      'provider': prepared.request.model.providerName,
-      'model': prepared.request.model.id,
+      'provider': prepared.offline
+          ? 'offline'
+          : prepared.request.model.providerName,
+      'model': prepared.offline ? null : prepared.request.model.id,
       'response_model': call.responseModel,
       'response_id': call.responseId,
       'usage': call.usage,
-      'prompt_source': _promptSource,
+      'prompt_source': state.seed == null
+          ? _promptSource
+          : '$_promptSource+series-v1',
       'hashes': prepared.hashes,
       'manual_corrections': const <dynamic>[],
       'quote_repair_version': storyQuoteRepairVersion,
