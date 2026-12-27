@@ -85,7 +85,7 @@ StoryUpdateRequest offlineRequest(
   model: StoryModelChoice.gpt61Sol,
   effort: null,
   checkQuotes: checkQuotes,
-  prompt: File('assets/story_update/$updatePromptName').readAsStringSync(),
+  prompt: File('tool/story_update/$offlineUpdatePromptName').readAsStringSync(),
   schemaText: File('assets/story_update/story_delta.schema.json')
       .readAsStringSync(),
 );
@@ -224,7 +224,7 @@ void _execute(List<String> args, JsonMap result) {
     messages.last['content'],
   ].join('\n\n');
   final chapterBundle = _Bundle(bundle, text, {
-    'version': 1,
+    'version': 2,
     'epub_sha256': prepared.chapter['book_sha256'],
     'section_id': prepared.chapter['section_id'],
     'request_sha256': sha256OfBytes(utf8.encode(text)),

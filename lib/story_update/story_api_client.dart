@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'story_book.dart';
 import 'story_model_choice.dart';
+import 'story_record_tables.dart';
 
 /// How long one request may take. A long chapter can take minutes.
 const storyRequestTimeout = Duration(minutes: 15);
@@ -123,6 +124,7 @@ JsonMap buildUpdateContext(
   JsonMap base,
   JsonMap chapter, {
   required int sectionOrder,
+  bool offline = false,
 }) => {
   'PRIOR_STORY_MODEL': {
     'revision': (base['revision'] as JsonMap)['number'],
@@ -138,7 +140,9 @@ JsonMap buildUpdateContext(
     ],
     'coverage': base['coverage'],
     'entities': base['entities'],
-    'records': base['records'],
+    'records': offline
+        ? storyRecordTables(base['records'] as JsonMap)
+        : base['records'],
     'transitions': base['transitions'],
     'current': base['current'],
   },

@@ -1,0 +1,162 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:loremark/story_update/story_api_client.dart';
+import 'package:loremark/story_update/story_book.dart';
+import 'package:loremark/story_update/story_merge.dart';
+import 'package:loremark/story_update/story_seed.dart';
+import 'package:loremark/story_update/story_store.dart';
+import 'package:loremark/story_update/story_updater.dart';
+
+import '../../tool/story_update/offline.dart';
+import 'golden.dart';
+
+const _book = '$goldenDir/story.epub';
+
+String _message(PreparedStoryUpdate update, int index) =>
+    jsonDecode(update.body)['input'][index]['content'] as String;
+
+/// Check the actual serialized data against the uncompressed, visible history.
+void _checkHistory(PreparedStoryUpdate update) {
+  final state = update.state;
+  final visible = state.seed?.forPrompt(state.model) ?? state.model;
+  final original = buildUpdateContext(
+    visible,
+    update.chapter,
+    sectionOrder: update.sectionOrder,
+  );
+  final text = _message(update, 1);
+  final prior = jsonDecode(text.split('\n')[1]) as JsonMap;
+  final tables = prior.remove('records') as JsonMap;
+  final expected = original['PRIOR_STORY_MODEL'] as JsonMap;
+  final records = expected.remove('records') as JsonMap;
+  expect(prior, expected);
+  expect(tables.keys, unorderedEquals(storyCollections));
+  for (final name in storyCollections) {
+    final table = tables[name] as JsonMap;
+    final columns = (table['columns'] as List).cast<String>();
+    final rows = table['rows'] as List;
+    final items = (records[name] as List).cast<JsonMap>();
+    expect(rows, hasLength(items.length));
+    for (final (i, item) in items.indexed) {
+      final cells = Map<String, dynamic>.fromIterables(
+        columns,
+        rows[i] as List,
+      );
+      expect(cells, {
+        'id': item['id'],
+        'learned_in_section_id': item['learned_in_section_id'],
+        ...item['payload'] as JsonMap,
+        for (final key in ['introduced_revision', 'evidence'])
+          if (item.containsKey(key) || columns.contains(key)) key: item[key],
+      });
+    }
+  }
+  expect(
+    text.split('\n').skip(2),
+    serializeUpdateContext(original).split('\n').skip(2),
+  );
+  if (state.seed?.selectedRecordIds != null) {
+    expect(
+      update.visibleTargets,
+      unorderedEquals(prior['current']['active_record_ids']),
+    );
+  }
+}
+
+void main() {
+  final golden = readValidationGolden();
+  final first = golden['first']['candidate'] as JsonMap;
+  final second =
+      (golden['cases'] as List).firstWhere(
+            (item) => item['name'] == 'clean',
+          )['candidate']
+          as JsonMap;
+  late Directory temp;
+  late StoryStore store;
+
+  setUp(() {
+    temp = Directory.systemTemp.createTempSync('offline-chapter-');
+    store = StoryStore(Directory('${temp.path}/one'));
+  });
+  tearDown(() => temp.deleteSync(recursive: true));
+
+  PreparedStoryUpdate prepare(
+    String section, {
+    String epub = _book,
+    StorySeed? seed,
+  }) => prepareStoryUpdate(
+    offlineRequest(epub, store.root.path, section),
+    offline: true,
+    previous: seed,
+  )!;
+
+  void commit(PreparedStoryUpdate update, JsonMap delta) {
+    final outcome = finishStoryUpdate(
+      update,
+      StoryCallResult('completed')..candidate = delta,
+    );
+    expect(outcome.committed, isTrue, reason: '${outcome.issues}');
+    final file = File(
+      '${update.request.storePath}/provenance/${update.runId}/commit.json',
+    );
+    final data = jsonDecode(file.readAsStringSync()) as JsonMap;
+    final suffix = update.state.seed == null ? '' : '+series-v1';
+    expect(data['prompt_source'], 'builtin:$offlineUpdatePromptName$suffix');
+    expect(
+      data['hashes']['prompt_sha256'],
+      sha256OfBytes(utf8.encode(_message(update, 0))),
+    );
+  }
+
+  test(
+    'standalone history includes inactive rows and all local transitions',
+    () {
+      final start = prepare('section-002');
+      _checkHistory(start);
+      expect(_message(start, 0), contains('columns and rows'));
+      commit(start, first);
+      commit(prepare('section-003'), second);
+      final end = prepare('section-005');
+      _checkHistory(end);
+      expect(end.state.model['transitions'], hasLength(4));
+      expect(end.state.model['current']['resolved_uncertainty_ids'], [
+        'f000021',
+      ]);
+      final online = prepareStoryUpdate(end.request)!;
+      final prior = jsonDecode(_message(online, 1).split('\n')[1]) as JsonMap;
+      expect(prior['records'], end.state.model['records']);
+      expect(prior['transitions'], end.state.model['transitions']);
+    },
+  );
+
+  test(
+    'selected history and new rows share tables without exposing hidden IDs',
+    () {
+      commit(prepare('section-002'), first);
+      final seed = freezePreviousVolume(
+        store,
+        openBook(_book),
+        select: (model) => {
+          for (final (_, _, item) in iterRecords(model))
+            if (item['id'] != 'f000022') item['id'] as String,
+        },
+      );
+      final archive = ZipDecoder().decodeBytes(File(_book).readAsBytesSync())
+        ..addFile(ArchiveFile.string('volume.txt', 'II'));
+      final sequel = File('${temp.path}/two.epub')
+        ..writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+      store = StoryStore(Directory('${temp.path}/two'));
+      final opening = prepare('section-003', epub: sequel.path, seed: seed);
+      _checkHistory(opening);
+      expect(_message(opening, 1), isNot(contains('f000022')));
+      commit(opening, second);
+      final end = prepare('section-005', epub: sequel.path);
+      _checkHistory(end);
+      expect(end.visibleTargets, isNot(contains('f000008')));
+      expect(end.visibleTargets, contains('f000023'));
+    },
+  );
+}

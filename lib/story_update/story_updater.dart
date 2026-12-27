@@ -19,6 +19,9 @@ import 'story_validation.dart';
 /// The bundled prompt's name, recorded with every revision.
 const updatePromptName = 'update_story_v2.txt';
 
+/// Offline bundles use their own prompt because history is encoded as tables.
+const offlineUpdatePromptName = 'update_story_offline_v1.txt';
+
 /// Sections at least this long are taken for the story when suggesting where to
 /// start. Shorter ones are usually a title page or an epigraph.
 const _storySectionParagraphs = 20;
@@ -599,6 +602,7 @@ PreparedStoryUpdate? prepareStoryUpdate(
     seed?.forPrompt(state.model) ?? state.model,
     chapter,
     sectionOrder: sectionOrder,
+    offline: offline,
   );
   final body = buildUpdateRequest(
     context: context,
@@ -824,6 +828,9 @@ Map<String, List<int>> _provenanceFiles(
 ) {
   final state = prepared.state;
   final baseRevision = state.model['revision'] as JsonMap;
+  final source = prepared.offline
+      ? 'builtin:$offlineUpdatePromptName'
+      : _promptSource;
   final files = <String, List<int>>{
     'delta.candidate.json': storyJsonBytes(call.candidate),
     'delta.json': storyJsonBytes(validation.delta),
@@ -848,9 +855,7 @@ Map<String, List<int>> _provenanceFiles(
       'response_model': call.responseModel,
       'response_id': call.responseId,
       'usage': call.usage,
-      'prompt_source': state.seed == null
-          ? _promptSource
-          : '$_promptSource+series-v1',
+      'prompt_source': state.seed == null ? source : '$source+series-v1',
       'hashes': prepared.hashes,
       'manual_corrections': const <dynamic>[],
       'quote_repair_version': storyQuoteRepairVersion,
