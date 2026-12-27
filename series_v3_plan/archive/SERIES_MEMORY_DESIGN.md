@@ -80,12 +80,12 @@ flowchart TD
 
 | 现有入口 | 当前行为 | 设计选择 |
 | --- | --- | --- |
-| [Book](lib/library/book.dart) 与 [BookRepository](lib/library/book_repository.dart) | 一本书以 EPUB 的 SHA-256 标识，书架按导入时间维护 | 新增显式系列顺序，保持书籍 ID 和书架排序独立 |
-| [StoryUpdater](lib/story_update/story_updater.dart) 与 [StoryStore](lib/story_update/story_store.dart) | 空模型的 revision 0 只在内存中存在。第一份持久化修订为 1，替换 `story_model.json` 是提交点 | 「卷首已知」是逻辑起点，Seed 单独保存，不插入假章节或父修订 |
-| [校验器](lib/story_update/story_validation.dart) 与 [StorySnapshot](lib/story_model/story_snapshot.dart) | 实体和记录从修订 1 开始，来源节必须属于本书。可见性依据来源节和隐藏集合计算 | 保持本卷规则，单独校验跨卷引用与证据，单独组合系列视图 |
-| [applyDelta](lib/story_update/story_merge.dart) | 按本卷已用编号继续分配实体、记录和变化 ID | 保留本卷编号，跨卷使用带来源的引用和系列实体 ID |
-| [buildUpdateContext](lib/story_update/story_api_client.dart) 与 [更新提示词](assets/story_update/update_story_v2.txt) | 当前只提供本卷已有知识和新节，首次更新认为所有实体都新出现 | 系列更新使用独立请求契约，显式提供允许使用的前卷资料 |
-| [AskBoundary](lib/ask/ask_boundary.dart) 与 [StoryLookup](lib/ask/story_lookup.dart) | 本卷没有可见快照时，工具列表为空 | 只要有允许访问的前卷资料，卷首也能提问 |
+| [Book](../../lib/library/book.dart) 与 [BookRepository](../../lib/library/book_repository.dart) | 一本书以 EPUB 的 SHA-256 标识，书架按导入时间维护 | 新增显式系列顺序，保持书籍 ID 和书架排序独立 |
+| [StoryUpdater](../../lib/story_update/story_updater.dart) 与 [StoryStore](../../lib/story_update/story_store.dart) | 空模型的 revision 0 只在内存中存在。第一份持久化修订为 1，替换 `story_model.json` 是提交点 | 「卷首已知」是逻辑起点，Seed 单独保存，不插入假章节或父修订 |
+| [校验器](../../lib/story_update/story_validation.dart) 与 [StorySnapshot](../../lib/story_model/story_snapshot.dart) | 实体和记录从修订 1 开始，来源节必须属于本书。可见性依据来源节和隐藏集合计算 | 保持本卷规则，单独校验跨卷引用与证据，单独组合系列视图 |
+| [applyDelta](../../lib/story_update/story_merge.dart) | 按本卷已用编号继续分配实体、记录和变化 ID | 保留本卷编号，跨卷使用带来源的引用和系列实体 ID |
+| [buildUpdateContext](../../lib/story_update/story_api_client.dart) 与 [更新提示词](../../assets/story_update/update_story_v2.txt) | 当前只提供本卷已有知识和新节，首次更新认为所有实体都新出现 | 系列更新使用独立请求契约，显式提供允许使用的前卷资料 |
+| [AskBoundary](../../lib/ask/ask_boundary.dart) 与 [StoryLookup](../../lib/ask/story_lookup.dart) | 本卷没有可见快照时，工具列表为空 | 只要有允许访问的前卷资料，卷首也能提问 |
 
 <a id="boundary"></a>
 
@@ -105,7 +105,7 @@ flowchart TD
 
 **第一版的跨卷交接只取已确认读完、且确实建图的整节。** 当前读到半节时，界面写明继承截止的上一完整节。本卷内部仍保留现有段落级能力。最后一页、只剩插图等场景沿用已完成章节的判断，无法确定时保守退回。读者可以明确确认读完整卷。确认已读不会自动补齐缺失的模型。
 
-1. 复用 [阅读进度跟踪](lib/reading/reading_progress_tracker.dart) 和 [地图后端](lib/story_map/story_map_backend.dart) 的已保存 `boundary`。兼容旧书的已保存位置，不把 `furthest`、进度百分比或打开后卷当成已读证明。
+1. 复用 [阅读进度跟踪](../../lib/reading/reading_progress_tracker.dart) 和 [地图后端](../../lib/story_map/story_map_backend.dart) 的已保存 `boundary`。兼容旧书的已保存位置，不把 `furthest`、进度百分比或打开后卷当成已读证明。
 2. 对照 EPUB 阅读顺序与 `processed_sections`，记录实际覆盖的节。第 1、3 节建过图不代表覆盖第 2 节。序章、间章、外传均按阅读顺序处理。
 3. 按截止节重新计算当时有效的记录、身份组、未解疑点及变化。禁止先取最新 `current` 再过滤记录，否则后文撤回的旧说法会提前消失，后文才识别的人物也可能提前合并。
 4. 将允许的来源集合及顺序固定到 Seed。第三卷继承第二卷时展开其前置来源、去重并检查依赖。若第二卷使用过第一卷全卷知识，当前却只允许第一卷前半卷，第二卷可能间接透露后半卷。此时暂停使用这份依赖，提示读者确认范围或选用不带该依赖的模型。
@@ -163,7 +163,7 @@ flowchart TD
 ```
 
 - 以 `members` 数组为唯一顺序依据。`label` 仅用于显示，支持「外传」「上」「下」等。改名不能改变引用，增删或排序后递增 `order_revision`。
-- 首版每本书归入一个主系列，同一序列不允许重复成员。旧书架缺少 `series` 时按空列表处理。加载、保存、删除和重启都通过 [BookRepository](lib/library/book_repository.dart) 的同一写队列，避免普通书架保存丢失系列信息。
+- 首版每本书归入一个主系列，同一序列不允许重复成员。旧书架缺少 `series` 时按空列表处理。加载、保存、删除和重启都通过 [BookRepository](../../lib/library/book_repository.dart) 的同一写队列，避免普通书架保存丢失系列信息。
 - 先提供手动创建和排序。后续可解析 EPUB 的系列元数据用于建议，经确认后写入，避免书名前缀相似就开始共享内容。
 
 ### 4.3 ID、版本与定位
@@ -253,7 +253,7 @@ flowchart TD
 | 事件 | 精选事件、紧接本卷的前卷末尾事件及必要依赖 | 其他历史事件及详细参与过程 |
 | 证据 | 来源卷、节、段落定位、文本哈希和校验状态 | 完整输入段落、原始引文和相邻上下文 |
 
-生成时复用 [七类记录的语义](docs/story-model-format.zh-CN.md)。将 payload 中的实体引用转换为系列 ID，包含关系两端、参与者、地点、陈述来源及疑点关联人。保留 `assertion`、`temporal_context`、`attributed_to_id` 和原始获知位置。传闻仍是传闻，回忆仍是过去事件。原卷仍可用时，每条投影后的事实都能通过 `ref` 找回原记录。
+生成时复用 [七类记录的语义](../../docs/story-model-format.zh-CN.md)。将 payload 中的实体引用转换为系列 ID，包含关系两端、参与者、地点、陈述来源及疑点关联人。保留 `assertion`、`temporal_context`、`attributed_to_id` 和原始获知位置。传闻仍是传闻，回忆仍是过去事件。原卷仍可用时，每条投影后的事实都能通过 `ref` 找回原记录。
 
 **向第三卷传递**时，从第二卷 Seed 起步，按获知顺序应用第二卷可见的新记录和变化，再合并其他获准来源。已撤回的事实和已解答的疑点不能因为重新扫描第一卷而复活。来源清单只展开一次，重写短名时同步重写全部引用。相同原始记录只保留一份。若两个来源对同一卷固定了互不兼容的建图历史，暂停交接并列出冲突，不能按卷号直接拼接。
 
@@ -261,7 +261,7 @@ flowchart TD
 
 ### 4.5 本卷累计模型与跨卷变化
 
-建议保留普通单书的 `schema_version: "2.0"`。真正采用 Seed 的本卷使用拟议的 `2.1`，新增顶层 `series`。当前 [StoryModel.fromJson](lib/story_model/story_model.dart) 只识别 2.0，上线 2.1 前需补充解析、验证、归档和拒绝不兼容写入的能力。两个版本的本卷七类记录、`processed_sections`、`current` 和父修订链保持单书语义。
+建议保留普通单书的 `schema_version: "2.0"`。真正采用 Seed 的本卷使用拟议的 `2.1`，新增顶层 `series`。当前 [StoryModel.fromJson](../../lib/story_model/story_model.dart) 只识别 2.0，上线 2.1 前需补充解析、验证、归档和拒绝不兼容写入的能力。两个版本的本卷七类记录、`processed_sections`、`current` 和父修订链保持单书语义。
 
 第二卷第一个已处理节中，第三位被记录的人物「沈遥」获得本卷 ID `c003` 和姓名记录。读到第 18 段才明确她就是以前那位救援者。下例为**保存后的数据**，所有临时 ID 均已转换。第一卷与第二卷都可以存在 `section-004`。
 
@@ -372,7 +372,7 @@ flowchart TD
 
 ### 5.3 固定时机与原子性
 
-[StoryStore.ensureNew](lib/story_update/story_store.dart) 要求新 Store 目录为空。因此首节成功之前，不能先在正式 Store 放入 `seed.json`。将已确认结果写入 `series_staging/<book_id>/`，在临时 Store 中完成首节模型、Seed、证据输入、来源清单、快照和校验，再按 [导入替换流程](lib/story_update/story_import.dart) 将完整目录装入正式位置。
+[StoryStore.ensureNew](../../lib/story_update/story_store.dart) 要求新 Store 目录为空。因此首节成功之前，不能先在正式 Store 放入 `seed.json`。将已确认结果写入 `series_staging/<book_id>/`，在临时 Store 中完成首节模型、Seed、证据输入、来源清单、快照和校验，再按 [导入替换流程](../../lib/story_update/story_import.dart) 将完整目录装入正式位置。
 
 Seed 使用实际落盘字节计算 SHA-256。候选、请求及可见来源集合使用现有 `sha256OfJson` 规范化计算指纹。后续修订固定相同的 Seed 文件哈希。首节失败不得留下一个貌似已建图的正式目录。崩溃恢复区分「交接完成，首节待处理」与「第一份修订已提交」，只清理不再被使用的临时文件。删除目标书时一并清理其交接暂存，避免遗留运行资料。
 
@@ -398,7 +398,7 @@ Seed 使用实际落盘字节计算 SHA-256。候选、请求及可见来源集�
 
 ### 6.2 请求与返回契约
 
-系列更新使用版本化的提示词和结构，复用现有提供商、模型设置、取消机制及逐节提交。对照 [现有请求](lib/story_update/story_api_client.dart) 和 [现有 Delta 结构](assets/story_update/story_delta.schema.json)，新增以下协议。
+系列更新使用版本化的提示词和结构，复用现有提供商、模型设置、取消机制及逐节提交。对照 [现有请求](../../lib/story_update/story_api_client.dart) 和 [现有 Delta 结构](../../assets/story_update/story_delta.schema.json)，新增以下协议。
 
 | 请求块 | 提供的内容 |
 | --- | --- |
@@ -444,12 +444,12 @@ Seed 使用实际落盘字节计算 SHA-256。候选、请求及可见来源集�
 ### 6.3 同一次提交中的校验顺序
 
 1. **准备。** 固定本卷基础修订哈希、Seed 哈希、可见来源清单、所发上下文与候选 ID。核对 EPUB、章节顺序、运行目录和来源状态。准备失败时不发请求。
-2. **校验本卷。** 拆出普通 Delta，沿用本卷 Schema、引用检查、引文处理和 [applyDelta](lib/story_update/story_merge.dart) 的稳定 ID 分配。得到候选模型与 `id_map`，尚未落为最新修订。
+2. **校验本卷。** 拆出普通 Delta，沿用本卷 Schema、引用检查、引文处理和 [applyDelta](../../lib/story_update/story_merge.dart) 的稳定 ID 分配。得到候选模型与 `id_map`，尚未落为最新修订。
 3. **校验系列。** 把临时 ID 转成本卷 ID。逐条验证目标确实出现在本次请求内，且来源获准、类别匹配、变化前仍有效。先解析本节明确的身份链接，再检查属性或关系是否为同一主体。不能利用未确认的链接改变前卷事实。
 4. **复核证据。** 跨卷链接和变化的证据必须在当前节，沿用本卷的段落校验及引用检查设置。记录 `quotes_checked`。引文能在段落找到只证明文字存在，语义仍需抽查。证据位置不可靠时，段落级显示延后至节末。
 5. **构造候选。** 合并累计的 `series.changes`、必要依赖与本卷结果。记录可重放的输入、系列增量、匹配原因、ID 映射、请求及 Seed 指纹。在 `provenance/<run_id>/` 的提交清单中覆盖新增文件。保持本卷 `current` 独立计算。
 6. **原子提交。** 重新核对本卷基础、Seed 和来源许可。若期间发生替换、改序或授权收窄，拒绝过期结果并保留诊断。联合校验全部通过后才提交快照和最新模型。下一节必须基于这次已提交结果。任一部分失败不推进本卷，也不更新系列状态。
-7. **刷新。** 提交成功后更新派生索引。索引写入失败只标为待重建，不回滚已提交的付费结果。批量取消和失败停止规则沿用 [StoryUpdater](lib/story_update/story_updater.dart)。
+7. **刷新。** 提交成功后更新派生索引。索引写入失败只标为待重建，不回滚已提交的付费结果。批量取消和失败停止规则沿用 [StoryUpdater](../../lib/story_update/story_updater.dart)。
 
 <details>
 <summary>示例从返回结果到第三卷的完整变化</summary>
@@ -472,12 +472,12 @@ Seed 使用实际落盘字节计算 SHA-256。候选、请求及可见来源集�
 
 - 「卷首已知」是独立视图状态，不生成假 `StorySection`，也不调用需要非空本卷章节的 `StorySnapshot` 构造器。尚未固定 Seed 时显示「预览」，固定后标注来源卷及覆盖情况。
 - 「本卷」显示本卷出现和变化的内容。「整个系列」合并允许的历史。人物卡分别标明「系列首次出现」「本卷首次出现」「本节确认身份」。已知人物回归不计作系列新人物。
-- 滑动时先按本卷原有进度得到可见记录和变化，再将可见的系列操作应用于 Seed。参照 [hiddenWithinSection](lib/story_update/story_paragraphs.dart) 取变化证据、替代记录和必要身份链接中最晚的可见时点。姓名、身份合并、属性替代、疑点解答和计数同步变化。
+- 滑动时先按本卷原有进度得到可见记录和变化，再将可见的系列操作应用于 Seed。参照 [hiddenWithinSection](../../lib/story_update/story_paragraphs.dart) 取变化证据、替代记录和必要身份链接中最晚的可见时点。姓名、身份合并、属性替代、疑点解答和计数同步变化。
 - 新卷可提前建图。建图产生的未来链接、重点标记、新称谓、摘要和统计一律遵守同一可见性规则。后卷永远不能反向更新前卷人物卡。
 
 ### 7.2 Ask、引用与对话历史
 
-[AskBackend](lib/ask/ask_backend.dart) 在提问开始时创建一份不可变的系列读取范围。包含本卷 `AskReach`、本卷模型版本、Seed 或预览指纹，以及每个允许来源的固定版本与截止位置。整轮工具调用使用同一范围。扩展 `AskBoundary.isEmpty`、`StoryLookup.tools`、概览和空状态判断，使本卷无地图、无近期页但有可用前卷时仍能提问。
+[AskBackend](../../lib/ask/ask_backend.dart) 在提问开始时创建一份不可变的系列读取范围。包含本卷 `AskReach`、本卷模型版本、Seed 或预览指纹，以及每个允许来源的固定版本与截止位置。整轮工具调用使用同一范围。扩展 `AskBoundary.isEmpty`、`StoryLookup.tools`、概览和空状态判断，使本卷无地图、无近期页但有可用前卷时仍能提问。
 
 | 现有工具 | 扩展后的行为 |
 | --- | --- |
@@ -488,17 +488,17 @@ Seed 使用实际落盘字节计算 SHA-256。候选、请求及可见来源集�
 
 **引用协议。** 本卷继续使用 `[section-004/p0012]` 和 `[page/12]`。前卷使用 `[s1:section-005/p0012]`。仅有结构化事实、无可核验原文时使用单独的事实引用 `[fact:s1:f000081]`，界面标注「继承记录，原文不可用」。不把事实转述伪装成原文。只允许引用本次实际提供且仍可见的记录或段落。
 
-- 扩展 [AskRef 和引用解析](lib/ask/ask_citations.dart) 的流式半截引用识别、最终清洗、相等判断、邻段合并及点击处理。同节同段但不同来源必须保持两条引用。页面行号只能对应本卷本次发送的最近几页。
-- 每个 [AskExchange](lib/ask/ask_history.dart) 随回答保存来源短名至书籍、模型、修订、节文本哈希的映射，以及当时的范围和 Seed 指纹。打开引用时再次校验映射和权限。重排书架后绝不能用现在的「第一卷」替代原书。
+- 扩展 [AskRef 和引用解析](../../lib/ask/ask_citations.dart) 的流式半截引用识别、最终清洗、相等判断、邻段合并及点击处理。同节同段但不同来源必须保持两条引用。页面行号只能对应本卷本次发送的最近几页。
+- 每个 [AskExchange](../../lib/ask/ask_history.dart) 随回答保存来源短名至书籍、模型、修订、节文本哈希的映射，以及当时的范围和 Seed 指纹。打开引用时再次校验映射和权限。重排书架后绝不能用现在的「第一卷」替代原书。
 - 点击前卷引用先预览原文，明确选择「在原书打开」后定位对应 EPUB，保留返回本卷和原页的入口。查阅本身不自动确认跳读或扩大边界。
 - 继续旧对话前，验证先前轮次的知识范围仍被当前范围覆盖。无法证明时从新对话开始，旧记录保留但不自动发送，也不通过预览标题暴露受限内容。旧格式会话只按原书解释。未读、越界和不存在的 ID 向模型返回相同的查无结果。
-- 把 [Ask 提示词](assets/chat/answer_v3.txt) 的资料范围扩展至本次显式提供的系列记录和工具结果。仍禁止依靠模型对原作、改编或其他卷的固有知识回答。缺卷、漏建图和原文缺失时说明资料范围。
+- 把 [Ask 提示词](../../assets/chat/answer_v3.txt) 的资料范围扩展至本次显式提供的系列记录和工具结果。仍禁止依靠模型对原作、改编或其他卷的固有知识回答。缺卷、漏建图和原文缺失时说明资料范围。
 
 ### 7.3 前情回顾与继续阅读
 
 新增「回顾前情」入口，专门说明前卷末尾的局势、重要关系和仍未解决的疑点。它以卷首范围开一段新的 Ask 对话，不带入本卷已生成的后续章节。没有本卷地图也可以从此处开始。读者主动点击才请求 AI。
 
-保留 [现有 Recap](docs/opening-recap.md) 的「上次读到哪里」体验，优先叙述本卷上次阅读附近的内容，必要时补前卷背景。两种回顾的引用与后续追问共用 Ask 的核验逻辑，生成文本只留在对话历史中。
+保留 [现有 Recap](../../docs/opening-recap.md) 的「上次读到哪里」体验，优先叙述本卷上次阅读附近的内容，必要时补前卷背景。两种回顾的引用与后续追问共用 Ask 的核验逻辑，生成文本只留在对话历史中。
 
 <a id="lifecycle"></a>
 
@@ -529,10 +529,10 @@ Seed 使用实际落盘字节计算 SHA-256。候选、请求及可见来源集�
 | 2.1 完整 ZIP | 包含本卷模型、固定 Seed、变化及必要依赖、快照、输入、来源清单。通过验证且确认继承范围后可独立续写。其他卷原书缺失时仅能使用已保存资料 |
 | 缺少 Seed 的 2.1 文件 | 视为依赖不完整，不隐式当作 2.0 或从当前系列重建。提示导入包含 Seed 的归档 |
 
-1. 修改 [归档构建](lib/story_update/story_archive.dart) 和 [导入允许列表](lib/story_update/story_import.dart)，显式识别 `store/series/seed.json`，沿用路径、体积、链接和完整性检查。导入不信任文件声明的已读进度。先显示将暴露的来源范围，读者确认后才展示继承内容。导入不能替用户修改其他卷的已读状态。
+1. 修改 [归档构建](../../lib/story_update/story_archive.dart) 和 [导入允许列表](../../lib/story_update/story_import.dart)，显式识别 `store/series/seed.json`，沿用路径、体积、链接和完整性检查。导入不信任文件声明的已读进度。先显示将暴露的来源范围，读者确认后才展示继承内容。导入不能替用户修改其他卷的已读状态。
 2. 只归档本卷和必要依赖，不递归打包前卷 EPUB、完整 Store 或系列索引。当前导出也包含运行目录，其中可能出现检索结果和旧请求。界面需说明跨卷内容，区分可续写模型与可选诊断记录，禁止导出 API Key。
 3. 校验 Seed 哈希、目标书籍、版本、成员引用、证据定位、系列变化及各修订的依赖一致性。哈希可核对文件是否匹配。没有原书时不能证明引文或语义真实。读者导入的系列不能仅凭同名或相同短 ID 覆盖本地系列。
-4. 现有 [Python 对照样例生成器](tool/story_update/gen_goldens.py) 和 2.0 测试保持原状。为新协议单独建立样例。若要让 Python lab 读取、校验和续写 2.1，需在对应仓库同步规范并验证双向导入。验证前明确标为未支持，不承诺旧版工具可以无损写回。
+4. 现有 [Python 对照样例生成器](../../tool/story_update/gen_goldens.py) 和 2.0 测试保持原状。为新协议单独建立样例。若要让 Python lab 读取、校验和续写 2.1，需在对应仓库同步规范并验证双向导入。验证前明确标为未支持，不承诺旧版工具可以无损写回。
 
 <a id="plan"></a>
 
@@ -543,37 +543,37 @@ Seed 使用实际落盘字节计算 SHA-256。候选、请求及可见来源集�
 ### 阶段 1 · 系列管理与可见范围
 
 - **交付**　在书架支持创建、改名、加入、移出、拖动排序和查看各卷覆盖情况。新增纯 Dart 的 `Series`、`SeriesSource` 和 `SeriesBoundary`，生成可检查的前卷来源清单。
-- **主要入口**　[书架仓库](lib/library/book_repository.dart)、[书架页面](lib/library/library_screen.dart)、[阅读进度](lib/reading/reading_progress_tracker.dart)、[地图后端](lib/story_map/story_map_backend.dart)。新逻辑集中在拟新增的 `lib/story_series/`。
+- **主要入口**　[书架仓库](../../lib/library/book_repository.dart)、[书架页面](../../lib/library/library_screen.dart)、[阅读进度](../../lib/reading/reading_progress_tracker.dart)、[地图后端](../../lib/story_map/story_map_backend.dart)。新逻辑集中在拟新增的 `lib/story_series/`。
 - **验收**　重启后顺序不变。旧书架可读写。跳读、快翻、缺卷、半节和未建图的节均不会被错误纳入。现有模型文件字节不变，联网请求为零。
 
 ### 阶段 2 · 本地 Seed 预览、实体索引和卷首地图
 
 - **交付**　实现 `SeriesSeedBuilder`、`SeriesIndex`、`SeriesSnapshot`。从已有 2.0 模型提取有效状态，提供「卷首已知」预览、本卷与系列切换、来源说明和可重建索引。先按来源区分实体，不确定身份分开展示。
-- **主要入口**　[StorySnapshot](lib/story_model/story_snapshot.dart)、[Story Map 页面](lib/story_map/story_map_screen.dart)、[段落可见性](lib/story_update/story_paragraphs.dart)。
+- **主要入口**　[StorySnapshot](../../lib/story_model/story_snapshot.dart)、[Story Map 页面](../../lib/story_map/story_map_screen.dart)、[段落可见性](../../lib/story_update/story_paragraphs.dart)。
 - **验收**　无 API Key、第二卷无地图时也能查看第一卷允许的知识。清掉索引重建后引用稳定。相同编号的不同人物不合并，后文身份和解答不会出现在卷首。仅生成预览，不改写原模型。
 
 ### 阶段 3 · 本卷续写、跨卷变化与恢复
 
 - **交付**　实现 2.1 读写、独立 Seed、`series_delta`、来源校验、本地章节检索、提交恢复和 ZIP 往返。先用程序提取的基线、模拟响应和固定样例跑通「继承第一卷 → 第二卷揭晓 → 第三卷继承新状态」。随后验证实际章节更新。
-- **主要入口**　[更新准备与提交](lib/story_update/story_updater.dart)、[请求构建](lib/story_update/story_api_client.dart)、[增量合并](lib/story_update/story_merge.dart)、[校验](lib/story_update/story_validation.dart)、[存储](lib/story_update/story_store.dart)、[归档](lib/story_update/story_archive.dart)、[导入](lib/story_update/story_import.dart) 及拟新增的系列提示词和 Schema。
+- **主要入口**　[更新准备与提交](../../lib/story_update/story_updater.dart)、[请求构建](../../lib/story_update/story_api_client.dart)、[增量合并](../../lib/story_update/story_merge.dart)、[校验](../../lib/story_update/story_validation.dart)、[存储](../../lib/story_update/story_store.dart)、[归档](../../lib/story_update/story_archive.dart)、[导入](../../lib/story_update/story_import.dart) 及拟新增的系列提示词和 Schema。
 - **验收**　第一卷文件哈希不变。第二卷可关联人物、替代旧属性、撤回传闻和解答前卷问题。无效跨卷目标必定被拒绝，开启引文检查时未能修复的错误引文也会阻止整个提交。中断后可恢复。原卷不可用时可从合格 ZIP 读取基线并继续本卷。2.0 原有对照测试仍通过。
 
 ### 阶段 4 · 接入可选精选与章节检索对照
 
 - **交付**　接入一次性 AI 精选、严格 ID 校验、交接预览、用户主动重试及结果复用。记录每次检索选入的来源与理由。对照「仅本地」「本地加精选」及旧证据投影的实际效果。
-- **主要入口**　拟新增的 `SeriesSelection` 和 `SeriesContextBuilder`、[运行记录](lib/story_update/story_run_folder.dart)、[更新操作栏](lib/story_map/story_update_bar.dart)、[命令行更新入口](tool/story_update/run.dart)。
+- **主要入口**　拟新增的 `SeriesSelection` 和 `SeriesContextBuilder`、[运行记录](../../lib/story_update/story_run_folder.dart)、[更新操作栏](../../lib/story_map/story_update_bar.dart)、[命令行更新入口](../../tool/story_update/run.dart)。
 - **验收**　同一次成功交接只精选一次。关闭精选时没有额外请求。前卷未入选的旧事件仍能因当前节出现线索而被找到。首节失败、批量更新、取消和重启不会重复触发精选。
 
 ### 阶段 5 · Ask、前情回顾与跨卷原文
 
 - **交付**　扩展 Ask 的范围、概览、四个工具、引用格式、历史会话与跨卷跳转。提供独立的「回顾前情」入口，保留现有继续阅读回顾。
-- **主要入口**　[AskController](lib/ask/ask_controller.dart)、[Ask 引擎](lib/ask/ask_engine.dart)、[StoryLookup](lib/ask/story_lookup.dart)、[引用解析](lib/ask/ask_citations.dart)、[历史会话](lib/ask/ask_history.dart)、[Recap](lib/recap/recap_backend.dart)。
+- **主要入口**　[AskController](../../lib/ask/ask_controller.dart)、[Ask 引擎](../../lib/ask/ask_engine.dart)、[StoryLookup](../../lib/ask/story_lookup.dart)、[引用解析](../../lib/ask/ask_citations.dart)、[历史会话](../../lib/ask/ask_history.dart)、[Recap](../../lib/recap/recap_backend.dart)。
 - **验收**　第二卷首章未建图也能问第一卷。相同段落号可准确区分来源。打开前卷引文能返回本卷。原书移除后明确降级到继承资料。改序后旧会话不能将越界答案再次发给模型。
 
 ### 阶段 6 · 已有系列迁移与发布验证
 
 - **交付**　提供已独立建图书籍的候选对齐、人工核对、来源变化比较、重建与撤销入口。补充 EPUB 系列建议、使用说明、兼容性清单和多卷实测记录。
-- **主要入口**　[EPUB 元数据](lib/library/epub_metadata.dart)、[书架页面](lib/library/library_screen.dart)、[现有模型格式说明](docs/story-model-format.zh-CN.md)、[用户手册](USER_MANUAL.md)。人工确认的映射单独持久化并记录适用模型版本和最早可见位置，修改后只影响预览及后续明确重建的基线。
+- **主要入口**　[EPUB 元数据](../../lib/library/epub_metadata.dart)、[书架页面](../../lib/library/library_screen.dart)、[现有模型格式说明](../../docs/story-model-format.zh-CN.md)、[用户手册](../../USER_MANUAL.md)。人工确认的映射单独持久化并记录适用模型版本和最早可见位置，修改后只影响预览及后续明确重建的基线。
 - **验收**　独立建图的两卷无需强制重新付费即可并列查询。替换 EPUB、删除来源、插入外传和跨设备导入都有可理解的提示与恢复路径。完成 iOS 和 Android 阅读、问答、归档往返验证后再开放默认入口。
 
 <a id="tests"></a>
@@ -602,10 +602,10 @@ Seed 使用实际落盘字节计算 SHA-256。候选、请求及可见来源集�
 
 ### 10.2 怎样评价精选和检索是否有用
 
-1. **离线回放。** 使用仓库内的 [《86》模型样例](test/fixtures/86v1_story_model.json) 检查同卷早晚快照和名称变化。另用可重复生成的虚构多卷样例测试跨卷行为，避免把单卷实验当成十卷实测。
+1. **离线回放。** 使用仓库内的 [《86》模型样例](../../test/fixtures/86v1_story_model.json) 检查同卷早晚快照和名称变化。另用可重复生成的虚构多卷样例测试跨卷行为，避免把单卷实验当成十卷实测。
 2. **人工列出预期。** 每个待处理节先标注理解它所必需的旧记录、允许但非必要的记录和绝不能出现的未来信息。分别检查未解疑点、人物回归、旧事件、改名和假情报。区分「原卷没有提取」「检索没有找到」与「已提供但模型用错」。
 3. **受控对照。** 固定原卷版本、阅读边界、章节、模型和推理设置。比较仅本地与开启精选两种模式。再单独比较是否携带旧引文，避免同时更改多个因素。记录必要记录命中情况、误合并或重复建人、错误替代、疑点解答、原文定位、失败重试和请求实际用量。
 4. **验证长篇。** 用相同的方式覆盖新卷开头、卷中、接近结尾和跨多卷回忆场景。检查来源随卷数增加时的启动耗时、索引重建、手机内存、查询延迟和实际调用记录。保留足以复查的匿名化结果。
-5. **回归入口。** 扩展 [Story Update 测试](test/story_update/)、[Story Map 测试](test/story_map/)、[Ask 测试](test/ask/) 和 [防剧透验收](test/acceptance/story_model_spoiler_test.dart)。新增 `test/story_series/` 覆盖纯 Dart 的来源、合并、动态检索和重放。常规自动化使用固定响应，不调用真实付费接口。
+5. **回归入口。** 扩展 [Story Update 测试](../../test/story_update/)、[Story Map 测试](../../test/story_map/)、[Ask 测试](../../test/ask/) 和 [防剧透验收](../../test/acceptance/story_model_spoiler_test.dart)。新增 `test/story_series/` 覆盖纯 Dart 的来源、合并、动态检索和重放。常规自动化使用固定响应，不调用真实付费接口。
 
 **首个可演示结果**　导入两本书，只给第一卷建立地图。把两本书放入同一系列后，第二卷能离线显示「卷首已知」。第一卷的未读身份不会提前出现。完成后续阶段后，同一条疑点可以在第二卷被解答、在第三卷被继承，并通过引用回到最早提出它的原文。

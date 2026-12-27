@@ -27,7 +27,7 @@
 | 命令行可以指定上一卷 | 跨卷打开原文 |
 | 用现有的 Ask 命令行查询结果 | 导入导出、重新建图的入口 |
 
-在 [`tool/story_update/run.dart`](tool/story_update/run.dart) 上加两个选项，其余用法不变：
+在 [`tool/story_update/run.dart`](../../tool/story_update/run.dart) 上加两个选项，其余用法不变：
 
 - `--list`：列出一本书的章节编号、标题、类型和段落数。不花钱，用来决定更新哪些章节。
 - `--previous=<上一卷的 store>`：第一次更新新一卷时，指定接着哪一卷。
@@ -47,7 +47,7 @@ dart run tool/story_update/run.dart \
 
 之后更新第二卷的其他章节时，不用再写 `--previous`，因为前情已经存在第二卷的 store 里。store 已经存在时再传 `--previous` 会报错，避免让人以为可以中途更换上一卷。
 
-检查结果用现有的 [`tool/ask/run.dart`](tool/ask/run.dart)，它的 `--tool` 选项直接查询模型，不调用 AI。例如，查第二卷第一节之后对 `c018` 知道多少：
+检查结果用现有的 [`tool/ask/run.dart`](../../tool/ask/run.dart)，它的 `--tool` 选项直接查询模型，不调用 AI。例如，查第二卷第一节之后对 `c018` 知道多少：
 
 ```bash
 dart run tool/ask/run.dart \
@@ -71,14 +71,14 @@ flowchart LR
 
 ### 3.1 编号一路往后排
 
-[`applyDelta`](lib/story_update/story_merge.dart) 分配编号时，取现有最大编号加一。拼好的模型里已经有前情，所以新编号会自动接在后面，不会和旧编号相撞。
+[`applyDelta`](../../lib/story_update/story_merge.dart) 分配编号时，取现有最大编号加一。拼好的模型里已经有前情，所以新编号会自动接在后面，不会和旧编号相撞。
 
 | | 人物 | 记录 |
 | --- | --- | --- |
 | 第一卷结束时 | `c001` 到 `c024` | `f000001` 到 `f000248` |
 | 第二卷新增 | 从 `c025` 开始 | 从 `f000249` 开始 |
 
-因此，跨卷的变化和书内的变化写法相同，都用现有的 `transitions`。[AI 返回的数据结构](assets/story_update/story_delta.schema.json)不用改。
+因此，跨卷的变化和书内的变化写法相同，都用现有的 `transitions`。[AI 返回的数据结构](../../assets/story_update/story_delta.schema.json)不用改。
 
 以《终将成为你》为例。第一卷里有一个没有名字的女孩，记录是 `c018`「身穿制服的女孩子」。第二卷揭晓她是小糸侑，模型里只多了两条：一条新的姓名记录，和一条用它替换旧称呼 `f000116` 的 `supersede`。
 
@@ -88,7 +88,7 @@ flowchart LR
 
 - `v1` 表示这条链上的第一本书，以后不再变化。
 - 本卷章节仍叫 `section-003`。
-- 用点号是因为 [Ask 的引用格式](lib/ask/ask_citations.dart)已经接受它。`[v1.section-003/p0817]` 不用改解析代码就能识别。
+- 用点号是因为 [Ask 的引用格式](../../lib/ask/ask_citations.dart)已经接受它。`[v1.section-003/p0817]` 不用改解析代码就能识别。
 
 ### 3.3 拼合规则
 
@@ -103,7 +103,7 @@ flowchart LR
 
 `href` 必须留空。新加入的 9 个分卷 EPUB，每一卷的章节文件都叫 `EPUB/section-002.xhtml` 这样的名字。如果保留旧卷的 `href`，程序会把旧章节当成本卷的同名文件。
 
-这样拼出来的模型，[`StorySnapshot`](lib/story_model/story_snapshot.dart) 可以直接使用。前情最后一章的快照，就是新一卷开头时已知的一切。
+这样拼出来的模型，[`StorySnapshot`](../../lib/story_model/story_snapshot.dart) 可以直接使用。前情最后一章的快照，就是新一卷开头时已知的一切。
 
 ### 3.4 前情为什么存全部
 
@@ -178,7 +178,7 @@ flowchart LR
 
 - `current` 按拼好的完整模型计算，所以里面会有前情的编号。
 - 没有前情的书继续使用 2.0，文件内容不变。
-- 应用这一期不支持 2.1。[`StoryModel.fromJson`](lib/story_model/story_model.dart) 只接受 2.0，所以应用导入这样的文件时会拒绝，不会在界面没准备好时显示错误的进度。命令行读取时先拼合，拼好的模型在内存里仍是 2.0 的结构，`fromJson` 不用改。
+- 应用这一期不支持 2.1。[`StoryModel.fromJson`](../../lib/story_model/story_model.dart) 只接受 2.0，所以应用导入这样的文件时会拒绝，不会在界面没准备好时显示错误的进度。命令行读取时先拼合，拼好的模型在内存里仍是 2.0 的结构，`fromJson` 不用改。
 
 <a id="update"></a>
 
@@ -190,13 +190,13 @@ flowchart LR
 2. 在内存里生成前情，拼上空的本卷模型，按现有流程组成请求。
 3. 返回结果通过校验后，把 `seed.json` 和本卷第一份模型一起提交。
 
-[`StoryStore.commit`](lib/story_update/story_store.dart) 本来就先写附带文件，最后才写 `story_model.json`，所以不需要额外的暂存目录。请求失败或校验不通过时，store 里什么都不会写入，重试时重新生成前情即可，这一步不花钱。
+[`StoryStore.commit`](../../lib/story_update/story_store.dart) 本来就先写附带文件，最后才写 `story_model.json`，所以不需要额外的暂存目录。请求失败或校验不通过时，store 里什么都不会写入，重试时重新生成前情即可，这一步不花钱。
 
 有一个现在就存在的问题要顺手处理：如果程序恰好在第一次提交的中途崩溃，会留下没有 `story_model.json` 的半个目录，之后 `ensureNew` 会拒绝在这里建图。首次更新前应先清理这种残留。
 
 ### 5.2 发给 AI 的内容
 
-本卷的部分和现在完全一样。前情部分在 [`buildUpdateContext`](lib/story_update/story_api_client.dart) 里精简：
+本卷的部分和现在完全一样。前情部分在 [`buildUpdateContext`](../../lib/story_update/story_api_client.dart) 里精简：
 
 - 只发仍然有效的记录，每条只留编号和内容，去掉引文。
 - 不发前情里的 `transitions`。
@@ -213,7 +213,7 @@ flowchart LR
 
 ### 5.3 提示词
 
-新建 `update_story_series_v1.txt`，只在有前情时使用。单本书继续使用 [`update_story_v2.txt`](assets/story_update/update_story_v2.txt)，因为那份文件由 lab 生成，要和 lab 保持一致。需要改的有四处：
+新建 `update_story_series_v1.txt`，只在有前情时使用。单本书继续使用 [`update_story_v2.txt`](../../assets/story_update/update_story_v2.txt)，因为那份文件由 lab 生成，要和 lab 保持一致。需要改的有四处：
 
 | 现在的规则 | 改成 |
 | --- | --- |
@@ -224,7 +224,7 @@ flowchart LR
 
 ### 5.4 校验
 
-用拼好的模型校验，但前情部分只检查 `seed.json` 的哈希，因为它的内容在上一卷已经校验过。[校验器](lib/story_update/story_validation.dart)需要调整的是这几类规则：
+用拼好的模型校验，但前情部分只检查 `seed.json` 的哈希，因为它的内容在上一卷已经校验过。[校验器](../../lib/story_update/story_validation.dart)需要调整的是这几类规则：
 
 - 「每次修订对应一章」「章节顺序递增」「起始章节」「章节原文必须存在」只检查本卷。
 - 前情记录的修订号允许为 0，不再检查它们的来源和证据。
@@ -316,12 +316,12 @@ AI 每次的输出会有差异。如果只差在细节上，再跑一次确认�
 | 文件 | 改动 |
 | --- | --- |
 | `lib/story_update/story_seed.dart`（新） | 生成前情、拼合、拆分 |
-| [`story_store.dart`](lib/story_update/story_store.dart) | 读取时核对并拼合，提交时拆开 |
-| [`story_updater.dart`](lib/story_update/story_updater.dart) | 接收上一卷。检查 EPUB 是否对应时只看本卷章节。有前情时换用新提示词 |
-| [`story_validation.dart`](lib/story_update/story_validation.dart) | 第 5.4 节的调整 |
-| [`story_api_client.dart`](lib/story_update/story_api_client.dart) | 精简前情 |
-| [`story_paragraphs.dart`](lib/story_update/story_paragraphs.dart) | 跳过前情的章节，因为本卷的 store 里没有它们的原文 |
-| [`tool/story_update/run.dart`](tool/story_update/run.dart) | `--list` 和 `--previous` |
+| [`story_store.dart`](../../lib/story_update/story_store.dart) | 读取时核对并拼合，提交时拆开 |
+| [`story_updater.dart`](../../lib/story_update/story_updater.dart) | 接收上一卷。检查 EPUB 是否对应时只看本卷章节。有前情时换用新提示词 |
+| [`story_validation.dart`](../../lib/story_update/story_validation.dart) | 第 5.4 节的调整 |
+| [`story_api_client.dart`](../../lib/story_update/story_api_client.dart) | 精简前情 |
+| [`story_paragraphs.dart`](../../lib/story_update/story_paragraphs.dart) | 跳过前情的章节，因为本卷的 store 里没有它们的原文 |
+| [`tool/story_update/run.dart`](../../tool/story_update/run.dart) | `--list` 和 `--previous` |
 | `tool/story_update/` 下的转换脚本（新） | 把合订本第一卷换成分卷版 |
 
 **完成标准**：
@@ -329,7 +329,7 @@ AI 每次的输出会有差异。如果只差在细节上，再跑一次确认�
 - 分卷版第二卷的 `--dry-run` 请求里有第一卷的 44 个实体，没有第一卷的引文。
 - 单本书的现有测试全部通过，请求和文件内容不变。
 
-**测试**：最重要的一条是**拆开再拼回去，结果不变**。把一份连续的模型从中间拆成前情和本卷，拼合后，每一章的快照都应与原模型相同。仓库里的[《86》样例](test/fixtures/86v1_story_model.json)有三章，可以直接用。另外要覆盖第三卷继承前两卷、前情文件损坏、上一卷被删除、首次更新中途失败，以及第 5.5 节的报错情况。原书不在仓库里，所以自动测试只用仓库里的样例。
+**测试**：最重要的一条是**拆开再拼回去，结果不变**。把一份连续的模型从中间拆成前情和本卷，拼合后，每一章的快照都应与原模型相同。仓库里的[《86》样例](../../test/fixtures/86v1_story_model.json)有三章，可以直接用。另外要覆盖第三卷继承前两卷、前情文件损坏、上一卷被删除、首次更新中途失败，以及第 5.5 节的报错情况。原书不在仓库里，所以自动测试只用仓库里的样例。
 
 ### 第 2 步：用《终将成为你》分卷版验证（7 次付费请求）
 
@@ -349,13 +349,13 @@ AI 每次的输出会有差异。如果只差在细节上，再跑一次确认�
 
 这一期不做，但后端设计已经考虑到。先记下几个容易出错的地方：
 
-- **选择上一卷**：每本书记一个可选的 `previous_book_id`。首版不需要「系列」这个概念，外传之类的顺序用「接着哪一本」就能表达。[`BookRepository._locatedHere`](lib/library/book_repository.dart) 会逐个字段重建 `Book`，要把新字段带上，否则重启后会丢失。EPUB 里没有系列信息，只能按书名猜一个默认值，由读者确认。
-- **阅读进度**：前情的章节算作已读。先只用本卷章节计算读到哪里，再加上前情的章节数。[`finishedStorySections`](lib/story_map/story_map_backend.dart) 遇到第一个找不到位置的章节就停止，不处理的话，第二卷会一直显示什么都没读过。
+- **选择上一卷**：每本书记一个可选的 `previous_book_id`。首版不需要「系列」这个概念，外传之类的顺序用「接着哪一本」就能表达。[`BookRepository._locatedHere`](../../lib/library/book_repository.dart) 会逐个字段重建 `Book`，要把新字段带上，否则重启后会丢失。EPUB 里没有系列信息，只能按书名猜一个默认值，由读者确认。
+- **阅读进度**：前情的章节算作已读。先只用本卷章节计算读到哪里，再加上前情的章节数。[`finishedStorySections`](../../lib/story_map/story_map_backend.dart) 遇到第一个找不到位置的章节就停止，不处理的话，第二卷会一直显示什么都没读过。
 - **剧透**：第一卷没读完就选它作为上一卷时，提醒一次，由读者决定。前情按整卷继承，不做「只继承读过的部分」，否则读完第一卷之后还得付费重建第二卷。
 - **Story Map**：滑块最左边加一格「卷首」。人物列表和关系图默认只显示本卷出现过的人物，来自前几卷的信息标明是哪一卷。
-- **Ask**：点开前几卷的引用时，从那本书的 `inputs/` 读取原文，并核对 `text_sha256`。本卷还没有图时，要告诉 AI 本卷尚未建图，因为现有的 `pastStoryMapEnd` 这时不会给出提示。[提示词](assets/chat/answer_v3.txt)也要说明，工具返回的旧卷内容可以用。
-- **继续阅读回顾**：[`recapStopAt`](lib/recap/recap_stop.dart) 要只看本卷的章节，否则刚打开第二卷时，它会以为读者停在第一卷末尾。
-- **导入导出**：导出会打包整个 store，`seed.json` 自动包含在内。[导入](lib/story_update/story_import.dart)要允许这个文件，并接受 2.1。
+- **Ask**：点开前几卷的引用时，从那本书的 `inputs/` 读取原文，并核对 `text_sha256`。本卷还没有图时，要告诉 AI 本卷尚未建图，因为现有的 `pastStoryMapEnd` 这时不会给出提示。[提示词](../../assets/chat/answer_v3.txt)也要说明，工具返回的旧卷内容可以用。
+- **继续阅读回顾**：[`recapStopAt`](../../lib/recap/recap_stop.dart) 要只看本卷的章节，否则刚打开第二卷时，它会以为读者停在第一卷末尾。
+- **导入导出**：导出会打包整个 store，`seed.json` 自动包含在内。[导入](../../lib/story_update/story_import.dart)要允许这个文件，并接受 2.1。
 - **重新建图**：现在的应用没有这个入口，需要新增，并说明要重新付费。
 
 <a id="differences"></a>
