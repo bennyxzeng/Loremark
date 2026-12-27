@@ -395,6 +395,68 @@ void main() {
       expect(jsonEncode(frozen.data), before);
     });
 
+    test(
+      'all attributes reuses selection, expands validation and binds apply',
+      () {
+        answer['core_entity_ids'] = [];
+        file.writeAsStringSync(jsonEncode(answer));
+        final expanded = [...chapter, '--attributes=all'];
+        final exported = offline.runOffline(['export', ...expanded]);
+        expect(exported['selection_id'], answer['selection_id']);
+        expect(exported['selected_count'], 17);
+        final text = File(exported['request']).readAsStringSync();
+        for (final id in [
+          'f000008',
+          'f000009',
+          'f000010',
+          'f000011',
+          'f000012',
+        ]) {
+          expect(text, contains(id));
+        }
+        expect(text, isNot(contains('f000018')));
+        expect(text, isNot(contains('f000014')));
+        final delta = File('${root.path}/chapter/answer.json')
+          ..writeAsStringSync(jsonEncode(second));
+        JsonMap run(List<String> options) =>
+            offline.runOffline(['apply', ...options, '--answer=${delta.path}']);
+        expect(() => run(chapter), throwsFormatException);
+        expect(two.exists, isFalse);
+        expect(run(expanded)['status'], 'committed');
+        // The formerly hidden rank was eligible for supersede. It stays
+        // superseded after continuing the experiment within the same volume.
+        final next = prepare(two, v2, 'section-004');
+        expect(next.visibleTargets, contains('f000011'));
+        expect(next.visibleTargets, isNot(contains('f000008')));
+        expect(next.visibleTargets, isNot(contains('f000014')));
+      },
+    );
+
+    test('attributes requires a valid selection on a new volume', () {
+      for (final args in [
+        ['select', ...books, '--bundle=${root.path}/new', '--attributes=all'],
+        ['export', ...chapter, '--attributes=other'],
+        [
+          'export',
+          ...chapter.where((a) => !a.startsWith('--selection=')),
+          '--attributes=all',
+        ],
+      ]) {
+        expect(() => offline.runOffline(args), throwsFormatException);
+      }
+      file.writeAsStringSync(
+        jsonEncode({
+          ...answer,
+          'key_attribute_ids': ['f000013'],
+        }),
+      );
+      expect(
+        () => offline.runOffline(['export', ...chapter, '--attributes=all']),
+        throwsFormatException,
+      );
+      expect(two.exists, isFalse);
+    });
+
     test('select once, reuse after retry and continue without the source', () {
       final request = File('$selection/request.txt').readAsStringSync();
       expect(request, contains('v1.section-002'));

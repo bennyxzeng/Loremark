@@ -20,7 +20,7 @@ dart run tool/story_update/offline.dart <command> [--json] --key=value ...
   pack    --epub=... --store=... --output=...zip
   select  --epub=... --store=... --previous=... --previous-epub=... --bundle=...
   export  --epub=... --store=... --section=... --bundle=...
-          [--previous=... --previous-epub=... [--selection=...]]
+          [--previous=... --previous-epub=... [--selection=... [--attributes=all]]]
   apply   (same arguments as export) --answer=...
   inspect --store=... [--at=v1.section-002] [--entity=c001] [--previous=...]
 Only specify the previous store and EPUB for the first section of a sequel.
@@ -90,6 +90,27 @@ StoryUpdateRequest offlineRequest(
       .readAsStringSync(),
 );
 
+Map<String, String> offlineOptions(
+  Iterable<String> args,
+  Set<String> allowed,
+  String usage,
+) {
+  final options = <String, String>{};
+  for (final arg in args) {
+    final match = RegExp(r'^--([a-z-]+)=(.+)$').firstMatch(arg);
+    if (match == null ||
+        !allowed.contains(match[1]) ||
+        options.containsKey(match[1])) {
+      throw FormatException('Unexpected option $arg\n$usage');
+    }
+    options[match[1]!] = match[2]!;
+  }
+  if (options.containsKey('attributes') && options['attributes'] != 'all') {
+    throw const FormatException('Only --attributes=all is supported.');
+  }
+  return options;
+}
+
 void _execute(List<String> args, JsonMap result) {
   if (args.isEmpty || args.first == '--help') {
     result['usage'] = _usage;
@@ -104,7 +125,7 @@ void _execute(List<String> args, JsonMap result) {
     'select' || 'export' || 'apply' => {
       'epub',
       'store',
-      if (command != 'select') ...{'section', 'selection'},
+      if (command != 'select') ...{'section', 'selection', 'attributes'},
       'bundle',
       'previous',
       'previous-epub',
@@ -113,16 +134,7 @@ void _execute(List<String> args, JsonMap result) {
     'inspect' => {'store', 'at', 'entity', 'previous'},
     _ => throw const FormatException(_usage),
   };
-  final options = <String, String>{};
-  for (final arg in args.skip(1)) {
-    final match = RegExp(r'^--([a-z-]+)=(.+)$').firstMatch(arg);
-    if (match == null ||
-        !allowed.contains(match[1]) ||
-        options.containsKey(match[1])) {
-      throw FormatException('Unexpected option $arg\n$_usage');
-    }
-    options[match[1]!] = match[2]!;
-  }
+  final options = offlineOptions(args.skip(1), allowed, _usage);
   String need(String name) =>
       options[name] ?? (throw FormatException('Missing --$name\n$_usage'));
 
@@ -160,6 +172,10 @@ void _execute(List<String> args, JsonMap result) {
     throw const FormatException('Supply both --previous and --previous-epub.');
   }
   final selectionPath = options['selection'];
+  final allAttributes = options['attributes'] == 'all';
+  if (allAttributes && selectionPath == null) {
+    throw const FormatException('--attributes=all requires --selection.');
+  }
   final selecting = command == 'select' || selectionPath != null;
   if (selecting && previous == null) {
     throw const FormatException(
@@ -177,33 +193,20 @@ void _execute(List<String> args, JsonMap result) {
   if (selecting) {
     store.ensureNew();
     final book = openBook(need('epub'));
-    seed!.checkBook(book.sha256Hash, book.language);
-    final selection = StorySelection(
-      seed,
-      book.sha256Hash,
-      File('assets/story_update/$selectionPromptName').readAsStringSync(),
-    );
-    final selectionBundle = _Bundle(
+    final opening = OfflineSelection(
+      seed!,
+      book,
       selectionPath == null ? bundle : Directory(selectionPath),
-      selection.text,
-      {
-        'version': selectionRequestVersion,
-        'selection_id': selection.id,
-        'request_sha256': sha256OfBytes(utf8.encode(selection.text)),
-        'epub_sha256': book.sha256Hash,
-        'source_sha256': seed.volumes.last['source_sha256'],
-      },
     );
+    final selection = opening.selection;
     result['selection_id'] = selection.id;
     result['candidate_count'] = selection.activeCount;
     if (command == 'select') {
       _warnMissing(seed, warnings);
-      selectionBundle.export(stores, result);
+      opening._bundle.export(stores, result);
       return;
     }
-    seed = selection.apply(
-      selectionBundle.readAnswer(File('$selectionPath/answer.json')),
-    );
+    seed = opening.apply(allAttributes: allAttributes);
     result['selected_count'] = seed.selectedRecordIds!.length;
   }
   final prepared = prepareStoryUpdate(
@@ -212,7 +215,57 @@ void _execute(List<String> args, JsonMap result) {
     previous: seed,
   );
   if (prepared == null) throw const FormatException('Nothing to update.');
-  _warnMissing(prepared.state.seed, warnings);
+  runOfflineChapter(
+    prepared,
+    bundle,
+    result,
+    previous: previous,
+    answer: command == 'apply' ? File(need('answer')) : null,
+    allAttributes: allAttributes,
+  );
+}
+
+/// Reconstruct the exact opening request before reusing an answer, including
+/// when a local experiment starts from a store's frozen history.
+class OfflineSelection {
+  OfflineSelection(StorySeed seed, StoryBook book, Directory directory) {
+    seed.checkBook(book.sha256Hash, book.language);
+    selection = StorySelection(
+      seed,
+      book.sha256Hash,
+      File('assets/story_update/$selectionPromptName').readAsStringSync(),
+    );
+    _bundle = _Bundle(directory, selection.text, {
+      'version': selectionRequestVersion,
+      'selection_id': selection.id,
+      'request_sha256': sha256OfBytes(utf8.encode(selection.text)),
+      'epub_sha256': book.sha256Hash,
+      'source_sha256': seed.volumes.last['source_sha256'],
+    });
+  }
+
+  late final StorySelection selection;
+  late final _Bundle _bundle;
+
+  late final Object? _answer = _bundle.readAnswer(
+    File('${_bundle.directory.path}/answer.json'),
+  );
+
+  StorySeed apply({bool allAttributes = false}) =>
+      selection.apply(_answer, allAttributes: allAttributes);
+}
+
+/// Export a prepared chapter or, if [answer] is supplied, verify and commit it.
+void runOfflineChapter(
+  PreparedStoryUpdate prepared,
+  Directory bundle,
+  JsonMap result, {
+  String? previous,
+  File? answer,
+  bool allAttributes = false,
+  String? experimentSourceHash,
+}) {
+  _warnMissing(prepared.state.seed, result['warnings'] as List<String>);
   final body = jsonDecode(prepared.body) as JsonMap;
   final messages = (body['input'] as List).cast<JsonMap>();
   final text = [
@@ -229,15 +282,20 @@ void _execute(List<String> args, JsonMap result) {
     'section_id': prepared.chapter['section_id'],
     'request_sha256': sha256OfBytes(utf8.encode(text)),
     'check_quotes': prepared.request.checkQuotes,
+    if (allAttributes) 'attributes': 'all',
+    'experiment_source_sha256': ?experimentSourceHash,
     ...prepared.hashes,
   });
   result['section_id'] = prepared.chapter['section_id'];
   result['title'] = prepared.chapter['title'];
-  if (command == 'export') {
-    chapterBundle.export(stores, result);
+  if (answer == null) {
+    chapterBundle.export([
+      Directory(prepared.request.storePath),
+      if (previous != null) Directory(previous),
+    ], result);
     return;
   }
-  final candidate = chapterBundle.readAnswer(File(need('answer')));
+  final candidate = chapterBundle.readAnswer(answer);
   final outcome = finishStoryUpdate(
     prepared,
     StoryCallResult('completed')..candidate = candidate,

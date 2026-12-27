@@ -79,7 +79,8 @@ class StorySelection {
   int get activeCount =>
       (_prior['current']['active_record_ids'] as List).length;
 
-  StorySeed apply(Object? answer) {
+  /// Both policies use the same selection request and validate every choice.
+  StorySeed apply(Object? answer, {bool allAttributes = false}) {
     final (normalized, issues) = _schema.check(answer);
     if (issues.isNotEmpty) throw FormatException(issues.first.toString());
     final data = normalized as JsonMap;
@@ -115,7 +116,8 @@ class StorySelection {
     for (final (collection, _, record) in iterRecords(_prior)) {
       if (alwaysKeep.contains(collection) ||
           collection == 'attributes' &&
-              core.contains(record['payload']['entity_id'])) {
+              (allAttributes ||
+                  core.contains(record['payload']['entity_id']))) {
         selected.add(record['id'] as String);
       }
     }
