@@ -7,6 +7,10 @@ description: Build, resume, inspect or package a Loremark Story Map from local E
 
 Work from the Loremark checkout containing `tool/story_update/` and `assets/story_update/`. Run `flutter pub get` if dependencies are missing. Use the user's AI client for analysis. The offline CLI only prepares and validates files. Avoid paid provider calls, `run.dart`, and API keys. A hosted assistant still receives the text it reads.
 
+## Optional Claude Code batch
+
+Only when the user authorizes using their Claude subscription and sending the text to Claude Code, follow [the batch instructions](../../tool/story_update/README.md#用-claude-code-批处理) instead of dispatching readers. Verify available plan usage before passing `--subscription-checked`. It cannot prevent automatic paid overages. Use `--max-calls` to bound each run, check `Paused` versus `Complete`, and resume in the same work directory. Do not change account settings or switch providers. Verify coverage as below.
+
 ## Coordinate one volume
 
 Use the main conversation to clarify scope, run the coordinator and verify the result. Keep chapter text, prior history and full requests out of this conversation. Each new volume gets a separate work directory. The user can start a clean session per volume using just the paths and scope. Preserve the previous store and EPUB for continuity. No client log access or automatic context compaction is needed.

@@ -26,6 +26,43 @@ python3 "$coord" resume "$work"
 
 `task` 提供请求路径、答案路径、页数和展示模式。一个任务只能交给一个独立阅读者，可以同时读取该任务的多页。默认用紧凑视图，想看完整格式可在 `start` 传 `--original`。两者不改变磁盘请求。用 `step` 验收当前答案并准备下一份任务，收到 `complete` 后核对覆盖。若已经返回 `committed` 而下一步失败，先用 `resume` 恢复。工作目录里的 `CHECKPOINT.md` 记录进度，`run.jsonl` 保留历次警告和错误。记录内容可能包含原文，请留在本机。
 
+## 用 Claude Code 批处理
+
+需要 macOS 或 Linux、Python 3.10+、可运行上述离线工具的仓库，以及已用个人订阅登录的官方 Claude Code。本机验证版本为 2.1.358。批处理会把前情和章节原文经标准输入发给官方 `claude -p`，每次独立调用 Opus 5.6（high、普通速度），关闭工具、插件配置、会话持久化和项目指令。常规章节只调用一次。跨卷精选另用一次，之后逐章在本地校验、提交，再导出下一章。
+
+先到 [Claude 用量页面](https://claude.ai/settings/usage) 核对登录账号、五小时和周额度，再传 `--subscription-checked`。每次调用前会检查会员登录和服务来源，拒绝 API Key 或自定义服务配置，不改账号设置。**这个参数只表示你已检查余量。** 如果账号开启了 [Usage credits](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)，用尽订阅仍可能自动扣费。脚本无法在单次请求内阻止扣费。余量不足或不确定时请停止。可用 `--max-calls N` 限制本次启动的调用次数，精选和修复也计数。
+
+在仓库根目录运行。每次新建任务请指定尚不存在的目录。下面先跑一次，再从同一目录继续。看到 `Paused` 表示调用次数已到，看到 `Complete` 才表示完成所选范围。
+
+```sh
+batch=skills/loremark-analyze/scripts/claude_batch.py
+work=.scratch/loremark-analyze/my-series/v1
+python3 "$batch" run "$work" --epub=my-volume-1.epub --subscription-checked --max-calls 1
+python3 "$batch" resume "$work" --subscription-checked --max-calls 2
+```
+
+一次跑完整卷可省略 `--max-calls`。在 `run` 时可选用调度器的 `--from`、`--through`、`--sections`、`--skip` 或 `--original`。续卷可沿用精选并加上所有有效属性，省略 `--attributes=all` 则使用默认精选。首次提交后继承模式固定。
+
+```sh
+python3 "$batch" run .scratch/loremark-analyze/my-series/v2 --epub=my-volume-2.epub \
+  --previous="$work/store" --previous-epub=my-volume-1.epub --attributes=all \
+  --subscription-checked --max-calls 2
+```
+
+只复测一章时，`trial` 自动执行[单章对照](#单章对照)中的重放、导出、模型调用和提交。原卷只读，结果分别保存在新目录。两组之间请先核对余量。
+
+```sh
+src=.scratch/loremark-analyze/my-series/v3
+python3 "$batch" trial "$src-A" --source="$src" --epub=my-volume-3.epub \
+  --section=section-004 --subscription-checked --max-calls 1
+python3 "$batch" trial "$src-B" --source="$src" --epub=my-volume-3.epub \
+  --section=section-004 --attributes=all --subscription-checked --max-calls 1
+```
+
+- `claude.jsonl` 记录每次用量、耗时、校验和进度。统计总 token 时加上缓存读写。`total_cost_usd` 是按标价估算的数值，实际用量和扣费请查看账号页面。请求、回答、日志和草稿可能含原文，请留在本地。
+- 默认不重试。校验失败后用 `resume 工作目录 --subscription-checked --repairs 1 --max-calls 1` 可让模型根据错误修一次。非 JSON 回复需先检查对应的 `claude-draft-*.txt`，把修正后的单个 JSON 对象保存为同目录的 `answer.json`。续跑会优先检查已有答案，其次是最新草稿。
+- 超时（默认 1800 秒，可用 `--timeout` 调整）、身份变化、CLI 报错或可见额度警告都会停止。确认原因和余量后再续跑。若未收到完整回复，续跑可能需要重新发送该章。不要同时用其他工具写同一目录。
+
 ## 查看进度和打包
 
 把 `epub`、`work` 和 `store` 换成实际路径。以下示例假定模型放在工作目录里的 `store/`。
