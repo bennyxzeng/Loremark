@@ -128,6 +128,12 @@ void main() {
       final update = prepare('section-003');
       final prompt = _message(update, 0);
       expect(prompt, contains('durable trait or consequential ongoing state'));
+      expect(prompt, contains('lasting features of appearance'));
+      expect(prompt, contains('injuries that limit later action'));
+      expect(prompt, contains('one-off battle damage'));
+      expect(prompt, contains('posts, length of service, ranks and goals'));
+      expect(prompt, contains('Concurrent roles'));
+      expect(prompt, contains('corrects the account of the same occurrence'));
       expect(prompt, contains('reuse the exact entity_id and label'));
       expect(prompt, contains('all members of current.identity_groups'));
       expect(prompt, contains('retract believes_alive and add believes_dead'));
@@ -204,7 +210,13 @@ void main() {
 
   test('answered and open questions about the same person stay distinct', () {
     commit(prepare('section-002'), first);
-    commit(prepare('section-003'), second);
+    final update = prepare('section-003');
+    final prompt = _message(update, 0);
+    expect(prompt, contains('Split independently answerable questions'));
+    expect(prompt, contains('direct narration, reports and inference'));
+    expect(prompt, contains('keep the original open until every part'));
+    expect(prompt, contains('Match the certainty of the answer'));
+    commit(update, second);
     final end = prepare('section-005');
     final prior = jsonDecode(_message(end, 1).split('\n')[1]) as JsonMap;
     final active = prior['current']['active_record_ids'] as List;
