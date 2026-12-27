@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPT_DIR = Path(__file__).resolve().parents[2] / "skills/loremark-analyze/scripts"
+SCRIPT_DIR = Path(__file__).resolve().parents[2] / "skills/loremark-batch/scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import claude_print as cli  # noqa: E402

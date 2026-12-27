@@ -12,9 +12,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/loremark-analyze/scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/loremark-batch/scripts"))
 
-import claude_batch as batch  # noqa: E402
+import batch  # noqa: E402
+import claude_batch  # noqa: E402
 from bundle_helper_test import make_chapter_request, make_selection_request  # noqa: E402
 
 SECTION = "section-003"
@@ -29,7 +30,7 @@ USAGE = {"usage": {"input_tokens": 456, "output_tokens": 123}}
 REPLY = (DELTA, USAGE)
 
 
-class ClaudeBatchTest(unittest.TestCase):
+class BatchTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -103,6 +104,8 @@ class ClaudeBatchTest(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(out):
             args = [command, str(self.work), "--subscription-checked", *extra]
+            if not any(arg == "--provider" or arg.startswith("--provider=") for arg in extra):
+                args.append("--provider=claude")
             if command == "run":
                 args += ["--epub", "book.epub"]
             if command == "trial":
@@ -115,13 +118,36 @@ class ClaudeBatchTest(unittest.TestCase):
 
     def test_requires_explicit_confirmation_and_preflight_before_writing(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            batch.main(["run", str(self.work), "--epub=book.epub"])
+            batch.main(["run", str(self.work), "--epub=book.epub", "--provider=claude"])
         self.preflight.assert_not_called()
         self.preflight.side_effect = RuntimeError("not logged in")
         self.cli("run", expected=1)
         self.preflight.assert_called_once_with(subscription_checked=True)
         self.assertFalse(self.work.exists())
         self.ask.assert_not_called()
+
+    def test_new_entry_requires_explicit_provider_for_each_command(self):
+        for command, flags in (("run", ["--epub=book.epub"]), ("resume", []), ("trial", self.trial)):
+            with self.subTest(command=command), redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit):
+                    batch.main([command, str(self.work), "--subscription-checked", *flags])
+                self.assertIn("--provider", err.getvalue())
+        self.preflight.assert_not_called()
+        self.assertFalse(self.work.exists())
+
+    def test_desktop_progress_cannot_be_resumed_as_a_batch(self):
+        self.work.mkdir()
+        progress = self.work / "progress.json"
+        progress.write_text('{"epub":"book.epub"}')
+        client = self.mock(batch.subscription_cli, "SubscriptionCLI")
+        for provider in ("claude", "codex", "antigravity"):
+            self.assertIn("loremark-analyze", self.cli("resume", "--provider", provider, expected=1))
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(claude_batch.main(["resume", str(self.work), "--subscription-checked"]), 1)
+        self.preflight.assert_not_called()
+        client.assert_not_called()
+        self.assertEqual(list(self.work.iterdir()), [progress])
+        self.assertEqual(progress.read_text(), '{"epub":"book.epub"}')
 
     def test_preparation_failure_distinguishes_missing_and_saved_progress(self):
         out = self.cli("run", "--through=section-999", expected=1)
@@ -218,7 +244,8 @@ class ClaudeBatchTest(unittest.TestCase):
 
     def test_run_accepts_flags_before_work_and_preserves_full_mode(self):
         args = batch.parse_args(["run", "--epub", "book.epub", str(self.work), "--previous=first",
-                                 "--previous-epub=first.epub", "--full", "--subscription-checked"])
+                                 "--previous-epub=first.epub", "--full", "--subscription-checked",
+                                 "--provider=claude"])
         self.assertEqual(args.work, self.work)
         self.assertTrue(args.start.full)
         self.assertEqual(args.start.epub, Path("book.epub"))
@@ -353,7 +380,10 @@ class ClaudeBatchTest(unittest.TestCase):
             self.assertIn("--model", self.cli("run", f"--provider={provider}", expected=1))
         self.assertFalse(self.work.exists())
         self.ask.side_effect = [RuntimeError("timeout"), REPLY]
-        self.cli("run", expected=1)
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(claude_batch.main(["run", str(self.work), "--epub=book.epub",
+                                               "--subscription-checked"]), 1)
+        self.preflight.assert_called_once_with(subscription_checked=True)
         (self.work / "batch.json").unlink()
         self.cli("resume", "--provider=codex", "--model=gpt-6.2-sol", expected=1)
         self.assertIn("Complete", self.cli("resume"))

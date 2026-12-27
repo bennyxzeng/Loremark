@@ -1,4 +1,4 @@
 interface:
   display_name: "Loremark Analyze"
-  short_description: "Build and verify EPUB Story Maps in chat or CLI batches"
-  default_prompt: "Use $loremark-analyze to analyze the main text of this EPUB and create a verified Loremark Story Map ZIP."
+  short_description: "Analyze EPUBs with the current assistant and its readers"
+  default_prompt: "Use $loremark-analyze in this chat to analyze the main text of this EPUB and create a verified Loremark Story Map ZIP."

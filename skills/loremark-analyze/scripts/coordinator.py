@@ -14,6 +14,13 @@ from pathlib import Path
 HELPER = Path(__file__).with_name("bundle_helper.py")
 
 
+def is_batch_work(work):
+    # Both modes use progress.json. Legacy Claude batches predate batch.json.
+    return any((work / name).exists() for name in (
+        "batch.json", "trial.json", "claude.jsonl", "codex.jsonl", "antigravity.jsonl"
+    ))
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -262,6 +269,9 @@ def main(argv=None):
     args = parse_args(argv)
     output = {"ok": True, "stage": "status"}
     try:
+        # The batch runner calls advance() directly under its journal lock.
+        if is_batch_work(args.work):
+            raise ValueError("This is a CLI batch. Use loremark-batch to resume it.")
         advance(args, output)
         output.pop("stage")
     except (OSError, ValueError, KeyError) as error:

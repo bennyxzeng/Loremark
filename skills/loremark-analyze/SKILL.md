@@ -1,19 +1,17 @@
 ---
 name: loremark-analyze
-description: Build, resume, inspect or package a Loremark Story Map from local EPUBs. Use the current assistant or run a requested Claude Code, Codex or Antigravity CLI batch. Use for 逐章分析、批处理、单章对照、续跑、跨卷继承、生成或打包故事地图. For ordinary summaries or reading questions, use the requested format instead.
+description: Build a Loremark Story Map from local EPUBs with the current assistant and its readers. Default for 逐章分析、桌面端续跑、跨卷继承、查进度、打包故事地图. Use loremark-batch for explicit CLI batches and their continuation. Skip ordinary summaries and reading questions.
 ---
 
 # Loremark Analyze
 
-Work from the Loremark checkout containing `tool/story_update/` and `assets/story_update/`. Run `flutter pub get` if dependencies are missing. The Dart CLI prepares and validates files locally. Use the current assistant by default. A hosted assistant receives the text it reads. Avoid `run.dart` and API keys.
+Work from the Loremark checkout containing `tool/story_update/` and `assets/story_update/`. Run `flutter pub get` if dependencies are missing. Use the current assistant for reading. A hosted assistant receives the text it reads. Use the local coordinator and offline Dart tools for files and validation. Do not launch model CLIs, use API keys or call `run.dart`.
 
-## Optional subscription batch
+## Choose the workflow
 
-For an authorized subscription batch, follow [the batch instructions](../../tool/story_update/README.md#cli-批处理). Use the scope and delivery checks below. Let `scripts/claude_batch.py` handle coordination, reading and validation. Do not also dispatch desktop readers or run `step` against that directory.
-
-- Confirm the intended service is authorized to receive the book text and history. Verify login and remaining allowance before passing `--subscription-checked`. This flag cannot prevent overages. Leave account settings unchanged.
-- Use `run` for a new volume or `trial` for an isolated comparison. Pass `--provider codex` or `--provider antigravity` with the requested `--model` and `--effort`. Check model availability in Codex or `agy models`. Claude Code remains the default with Opus 5.6 at high effort. Use separate work directories for different models or settings.
-- Bound each invocation with `--max-calls`. Selection and repairs count too. On `Paused`, check usage before continuing. On error, inspect diagnostics and retain drafts. To resume, check `batch.json` and supply the same provider and work directory. Never silently switch services. On `Complete`, verify coverage and deliver as below. Report the provider, model, effort and observed usage.
+- For a progress check, inspection or packaging request, use only the requested offline operations, even for a batch store. Never resume analysis just to check status.
+- For new analysis, stay in this session by default. A product or model name alone does not authorize sending the book to another service. Clarify if the requested reader is ambiguous.
+- Before continuing an existing run, check the work directory. `batch.json`, `trial.json` or a provider journal (`claude.jsonl`, `codex.jsonl`, `antigravity.jsonl`) identifies a CLI batch even if `progress.json` also exists. For those continuations or explicit CLI batch requests, use [loremark-batch](../loremark-batch/SKILL.md) and skip the desktop steps below. A progress file alone belongs to this workflow.
 
 ## Coordinate one volume
 
@@ -28,7 +26,7 @@ store="$work/store"
 dart run "$cli" status --json --epub="$epub" --store="$store"
 ```
 
-- For a progress check or packaging request, do only that operation. Verify the exact EPUB and every requested section's status. A null next ID alone does not prove coverage.
+- Verify the exact EPUB and every requested section's status. A null next ID alone does not prove coverage.
 - Review title, classifier hints and exclusions. Default to `main_text` in reading order, including story prologues, interludes and endings. Override with `--sections=section-002,section-004` for an exact set including any requested bonus material. Apply inclusive limits with `--from=section-002 --through=section-008` and omit IDs with `--skip=section-005,section-006`. Never exceed a user cutoff.
 - Reuse processed sections. Resolve a blocked section before proceeding. A skipped section behind a committed one requires a separate rebuild from an earlier point. Report gaps.
 

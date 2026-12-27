@@ -192,6 +192,23 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(file.read_text(), "earlier run")
         self.assertEqual(self.actions, [])
 
+    def test_desktop_entry_does_not_take_over_batch_directories(self):
+        pending = self.start()
+        self.answer(pending)
+        progress = self.work / "progress.json"
+        before = progress.read_bytes()
+        for name in ("batch.json", "trial.json", "claude.jsonl", "codex.jsonl", "antigravity.jsonl"):
+            with self.subTest(marker=name):
+                marker = self.work / name
+                marker.touch()
+                for command, flags in (("start", ["--epub=book.epub"]), ("resume", ["--fresh"]),
+                                       ("step", [])):
+                    result = self.cli(command, *flags, ok=False)
+                    self.assertIn("loremark-batch", result["error"])
+                self.assertEqual(progress.read_bytes(), before)
+                self.assertEqual(self.status["a"], "pending")
+                marker.unlink()
+
     def test_existing_store_with_gaps_needs_a_valid_scope(self):
         self.status.update(a="skipped", b="processed")
         self.start("--sections=", ok=False)

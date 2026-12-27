@@ -2,7 +2,17 @@
 
 在项目根目录使用 `offline.dart`。它不读取 API 密钥，也不发送请求。原有的 `run.dart` 仍用于单本书的联网更新。请把原书、模型和测试包留在 Git 忽略的本地目录，测试包里有整章原文。
 
-## 用 AI 助手分析单本书
+## 选择分析方式
+
+| 需要做的事 | 使用的技能 | 谁阅读章节 |
+| --- | --- | --- |
+| 在当前会话逐章分析、续卷或续跑 | [`$loremark-analyze`](../../skills/loremark-analyze/SKILL.md) | 当前助手及其子代理 |
+| 用指定 CLI 批处理、续跑或做单章对照 | [`$loremark-batch`](../../skills/loremark-batch/SKILL.md) | 指定的 Claude Code、Codex 或 Antigravity CLI |
+| 只查进度、检查存档或打包 | [本地命令](#查看进度和打包) | 无需调用模型 |
+
+一般的分析请求默认在当前会话处理。只提到产品名或模型名时，不自动启动外部 CLI。已有任务沿用原方式。两种任务都可能有 `progress.json`，另有 `batch.json`、`trial.json` 或服务日志（`claude.jsonl`、`codex.jsonl`、`antigravity.jsonl`）的目录属于批处理。两个入口会检查目录，防止用错方式续跑。
+
+## 用当前助手分析
 
 在仓库根目录运行过 `flutter pub get` 后，可以直接让有文件读写和终端权限的助手使用 [loremark-analyze](../../skills/loremark-analyze/SKILL.md)，试试下面的指令。
 
@@ -28,11 +38,15 @@ python3 "$coord" resume "$work"
 
 ## CLI 批处理
 
-这里沿用脚本名 `claude_batch.py`。在仓库根目录使用 macOS 或 Linux、Python 3.10+ 和相应的官方 CLI。每章把完整请求经标准输入发给指定服务，返回一个 JSON 对象，在本地校验、提交后才导出下一章。跨卷精选单独占一次调用。每次启动使用独立临时目录和新会话，不复用桌面会话。**章节原文和前情会发送给所选服务。** 请确认有权发送，并检查该服务的会话保留设置。
+请让助手读取 [loremark-batch](../../skills/loremark-batch/SKILL.md)，或直接从仓库根目录运行 `skills/loremark-batch/scripts/batch.py`。
+
+> 请按 `skills/loremark-batch/SKILL.md` 用 Codex CLI 分析这本 EPUB 的正篇，模型用 gpt-6.2-sol，思考强度 medium。核对套餐余量后最多调用一次，汇报进度。
+
+需要 macOS 或 Linux、Python 3.10+ 和相应的官方 CLI。每章把完整请求经标准输入发给指定服务，返回一个 JSON 对象，在本地校验、提交后才导出下一章。跨卷精选单独占一次调用。每次启动使用独立临时目录和新会话，不复用桌面会话。**章节原文和前情会发送给所选服务。** 请确认有权发送，并检查该服务的会话保留设置。
 
 | 服务 | 参数 | 登录和用量检查 |
 | --- | --- | --- |
-| Claude Code | 默认或 `--provider claude`，固定 `claude-opus-5-6` 和 `high` | `claude auth status`、[Claude 用量](https://claude.ai/settings/usage) |
+| Claude Code | `--provider claude`，固定 `claude-opus-5-6` 和 `high` | `claude auth status`、[Claude 用量](https://claude.ai/settings/usage) |
 | Codex | `--provider codex --model gpt-6.2-sol --effort medium` | `codex login status` 应显示 ChatGPT，在 Codex 中用 `/status` 查看余量 |
 | Antigravity | `--provider antigravity`（也可写 `agy`），例如 `--model gemini-4-neon --effort high` | `agy login --status` 应显示 Google OAuth，用 `agy usage` 和 `agy models` 检查额度与可用模型 |
 
@@ -45,10 +59,11 @@ python3 "$coord" resume "$work"
 以下命令分别演示不同服务，每组用独立的新目录。首次可限制为一次调用。看到 `Paused` 表示已到本次上限，`Complete` 表示完成所选范围。每次续跑前重新核对额度。
 
 ```sh
-batch=skills/loremark-analyze/scripts/claude_batch.py
+batch=skills/loremark-batch/scripts/batch.py
+# Claude Code
 work=.scratch/loremark-analyze/my-series/v1
-python3 "$batch" run "$work" --epub=my-volume-1.epub --subscription-checked --max-calls 1
-python3 "$batch" resume "$work" --subscription-checked --max-calls 2
+python3 "$batch" run "$work" --epub=my-volume-1.epub --provider claude --subscription-checked --max-calls 1
+python3 "$batch" resume "$work" --provider claude --subscription-checked --max-calls 2
 
 # Codex
 cx=.scratch/loremark-analyze/codex-v1
@@ -63,7 +78,9 @@ python3 "$batch" run "$ag" --epub=my-volume-1.epub --provider antigravity \
 python3 "$batch" resume "$ag" --provider antigravity --subscription-checked --max-calls 1
 ```
 
-`batch.json` 记录服务、模型和强度。续跑需写原服务名（Claude 可省略），自动沿用模型和强度。切换配置请用新的工作目录。旧 Claude 批次可按原命令续跑。同目录并发续跑会被拒绝。桌面端同时使用同一账号会共享额度。
+`batch.py` 的所有子命令都要传 `--provider`。续跑时指定原服务，脚本会沿用 `batch.json` 里的模型和强度。切换配置请用新的工作目录。同目录并发续跑会被拒绝。桌面端同时使用同一账号会共享额度。
+
+旧路径 `skills/loremark-analyze/scripts/claude_batch.py` 保留为兼容入口，原命令省略服务时仍默认 Claude。早期 Claude 批次可凭原来的 `claude.jsonl` 或 `trial.json` 识别。请用 `batch.py resume 工作目录 --provider claude` 加上额度参数续跑。
 
 ### 工具限制和统计
 
@@ -75,12 +92,12 @@ python3 "$batch" resume "$ag" --provider antigravity --subscription-checked --ma
 
 ### 跨卷和单章对照
 
-以下示例沿用默认的 Claude 参数。用其他服务做 `run` 或 `trial` 时加上表中的服务、模型和强度参数。
+以下示例使用 Claude。改用其他服务做 `run` 或 `trial` 时，把 `--provider claude` 换成上表对应的服务、模型和强度参数。
 
 一次跑完整卷可省略 `--max-calls`。在 `run` 时可选用调度器的 `--from`、`--through`、`--sections`、`--skip` 或 `--original`。续卷可沿用精选并加上所有有效属性，省略 `--attributes=all` 则使用默认精选。首次提交后继承模式固定。
 
 ```sh
-python3 "$batch" run .scratch/loremark-analyze/my-series/v2 --epub=my-volume-2.epub \
+python3 "$batch" run .scratch/loremark-analyze/my-series/v2 --provider claude --epub=my-volume-2.epub \
   --previous="$work/store" --previous-epub=my-volume-1.epub --attributes=all \
   --subscription-checked --max-calls 2
 ```
@@ -89,9 +106,9 @@ python3 "$batch" run .scratch/loremark-analyze/my-series/v2 --epub=my-volume-2.e
 
 ```sh
 src=.scratch/loremark-analyze/my-series/v3
-python3 "$batch" trial "$src-A" --source="$src" --epub=my-volume-3.epub \
+python3 "$batch" trial "$src-A" --provider claude --source="$src" --epub=my-volume-3.epub \
   --section=section-004 --subscription-checked --max-calls 1
-python3 "$batch" trial "$src-B" --source="$src" --epub=my-volume-3.epub \
+python3 "$batch" trial "$src-B" --provider claude --source="$src" --epub=my-volume-3.epub \
   --section=section-004 --attributes=all --subscription-checked --max-calls 1
 ```
 

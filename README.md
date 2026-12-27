@@ -230,15 +230,18 @@ A diagram of the story model at a glance, and every field and label explained, a
 
 ### Build a Story Map with an AI assistant
 
-The [loremark-analyze skill](skills/loremark-analyze/SKILL.md) guides an assistant through one EPUB section at a time using the [offline Dart CLI](tool/story_update/README.md). When subagents are available, the main conversation coordinates scope and CLI commands while delegating each section to a fresh, isolated subagent (falling back to the current session otherwise). Loremark makes no provider requests in this workflow. Your assistant may process the text remotely and use your plan allowance.
+Choose one of two skills in this checkout. Both use the [offline Dart CLI](tool/story_update/README.md) for export, validation and packaging. The assistant reading the book may process text remotely and use your plan allowance.
 
-For a [serial CLI batch](tool/story_update/README.md#cli-批处理), the same skill can use Claude Code, Codex or Antigravity. The batch sends chapter text and prior context to the selected service. Check your plan allowance and overage settings before starting. Each work directory keeps its own provider, model and reasoning effort for resumable runs.
+| Skill | When to use it |
+| --- | --- |
+| [`$loremark-analyze`](skills/loremark-analyze/SKILL.md) | Read chapters in the current chat, delegating each chapter to a fresh reader when supported. This is the default for ordinary analysis, progress checks and packaging. |
+| [`$loremark-batch`](skills/loremark-batch/SKILL.md) | Run a [serial CLI batch or single-chapter comparison](tool/story_update/README.md#cli-批处理) with Claude Code, Codex or Antigravity. Check the selected service and plan allowance before sending chapter text and history. |
 
-After setup, open this checkout in your assistant and try this prompt, replacing the EPUB path with your own.
+If your client has the skills installed, invoke them by name. Otherwise, open the checkout in your assistant and give it the path to the appropriate skill. For example, to use the current chat, try this prompt with your EPUB path.
 
 > Read `skills/loremark-analyze/SKILL.md` and follow it to analyze the main text of `my-book.epub`. Resume existing progress and create a verified Story Map ZIP.
 
-If you have installed the skill in your client, invoke `$loremark-analyze` directly. Load the ZIP from **Story Map → ⋯ → Load from file…** with the same EPUB. Series stores with inherited history are currently CLI-only.
+Resume with the original skill and work directory. Load the ZIP from **Story Map → ⋯ → Load from file…** with the same EPUB. Series stores with inherited history are currently CLI-only.
 
 ## Ask: the AI chat
 

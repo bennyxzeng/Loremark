@@ -1,0 +1,4 @@
+interface:
+  display_name: "Loremark Batch"
+  short_description: "Run EPUB batches with Claude Code, Codex or Antigravity CLI"
+  default_prompt: "Use $loremark-batch to check the selected CLI and plan allowance, then analyze this EPUB within my call limit."
