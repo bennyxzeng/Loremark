@@ -32,11 +32,16 @@ void _checkHistory(PreparedStoryUpdate update) {
   final tables = prior.remove('records') as JsonMap;
   final expected = original['PRIOR_STORY_MODEL'] as JsonMap;
   final records = expected.remove('records') as JsonMap;
+  expected['transitions'] = [
+    for (final t in (expected['transitions'] as List).cast<JsonMap>())
+      Map.of(t)..remove('evidence'),
+  ];
   expect(prior, expected);
   expect(tables.keys, unorderedEquals(storyCollections));
   for (final name in storyCollections) {
     final table = tables[name] as JsonMap;
     final columns = (table['columns'] as List).cast<String>();
+    expect(columns, isNot(contains('evidence')));
     final rows = table['rows'] as List;
     final items = (records[name] as List).cast<JsonMap>();
     expect(rows, hasLength(items.length));
@@ -49,8 +54,9 @@ void _checkHistory(PreparedStoryUpdate update) {
         'id': item['id'],
         'learned_in_section_id': item['learned_in_section_id'],
         ...item['payload'] as JsonMap,
-        for (final key in ['introduced_revision', 'evidence'])
-          if (item.containsKey(key) || columns.contains(key)) key: item[key],
+        if (item.containsKey('introduced_revision') ||
+            columns.contains('introduced_revision'))
+          'introduced_revision': item['introduced_revision'],
       });
     }
   }
@@ -117,11 +123,19 @@ void main() {
       final start = prepare('section-002');
       _checkHistory(start);
       expect(_message(start, 0), contains('columns and rows'));
+      expect(_message(start, 0), contains('omits evidence'));
+      expect(_message(start, 0), isNot(contains("prior record's quote")));
       commit(start, first);
       commit(prepare('section-003'), second);
       final end = prepare('section-005');
       _checkHistory(end);
       expect(end.state.model['transitions'], hasLength(4));
+      for (final (_, _, record) in iterRecords(end.state.model)) {
+        expect(record['evidence'], isNotEmpty);
+      }
+      for (final transition in end.state.model['transitions'] as List) {
+        expect(transition['evidence'], isNotEmpty);
+      }
       expect(end.state.model['current']['resolved_uncertainty_ids'], [
         'f000021',
       ]);
@@ -129,6 +143,32 @@ void main() {
       final prior = jsonDecode(_message(online, 1).split('\n')[1]) as JsonMap;
       expect(prior['records'], end.state.model['records']);
       expect(prior['transitions'], end.state.model['transitions']);
+    },
+  );
+
+  test(
+    'offline deltas still require current evidence for records and changes',
+    () {
+      commit(prepare('section-002'), first);
+      final update = prepare('section-003');
+      final bad = jsonDecode(jsonEncode(second)) as JsonMap;
+      final record = (bad['new_records']['attributes'] as List).first;
+      final change = (bad['transitions'] as List).first;
+      for (final item in [record, change]) {
+        item['evidence'][0]['section_id'] = 'section-002';
+      }
+      final outcome = finishStoryUpdate(
+        update,
+        StoryCallResult('completed')..candidate = bad,
+      );
+      expect(outcome.status, 'validation_failed');
+      expect(
+        outcome.issues.where(
+          (issue) => issue.code == 'evidence_outside_section',
+        ),
+        hasLength(2),
+      );
+      expect(store.load().latestSha256, update.state.latestSha256);
     },
   );
 

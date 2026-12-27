@@ -43,17 +43,22 @@ const _payloadColumns = {
 
 /// Prompt-only encoding of validated story records. Keep record order and
 /// nested values. In a mixed table, absent metadata occupies a null cell.
-JsonMap storyRecordTables(JsonMap records) => {
+JsonMap storyRecordTables(JsonMap records, {bool includeEvidence = true}) => {
   for (final name in storyCollections)
     name: _table(
       (records[name] as List).cast<JsonMap>(),
       _payloadColumns[name]!,
+      includeEvidence: includeEvidence,
     ),
 };
 
-JsonMap _table(List<JsonMap> records, List<String> payloadColumns) {
+JsonMap _table(
+  List<JsonMap> records,
+  List<String> payloadColumns, {
+  required bool includeEvidence,
+}) {
   final metadata = [
-    for (final key in ['introduced_revision', 'evidence'])
+    for (final key in ['introduced_revision', if (includeEvidence) 'evidence'])
       if (records.any((record) => record.containsKey(key))) key,
   ];
   return {

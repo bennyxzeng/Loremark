@@ -119,7 +119,8 @@ const _statusCategories = {
 
 /// Exactly what an update shows the model: all prior knowledge and the new
 /// section. Left out: run metadata and the book's title, which isn't needed to
-/// read the text, and earlier sections' full text.
+/// read the text, and earlier sections' full text. Offline bundles also omit
+/// prior evidence from both records and transitions, leaving the store intact.
 JsonMap buildUpdateContext(
   JsonMap base,
   JsonMap chapter, {
@@ -141,9 +142,14 @@ JsonMap buildUpdateContext(
     'coverage': base['coverage'],
     'entities': base['entities'],
     'records': offline
-        ? storyRecordTables(base['records'] as JsonMap)
+        ? storyRecordTables(base['records'] as JsonMap, includeEvidence: false)
         : base['records'],
-    'transitions': base['transitions'],
+    'transitions': offline
+        ? [
+            for (final t in (base['transitions'] as List).cast<JsonMap>())
+              {...t}..remove('evidence'),
+          ]
+        : base['transitions'],
     'current': base['current'],
   },
   'NEW_SECTION': {
