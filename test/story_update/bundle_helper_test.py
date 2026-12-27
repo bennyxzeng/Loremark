@@ -987,9 +987,8 @@ class BundleHelperTest(unittest.TestCase):
         self.assertIn("=== meta", out_multi)
         self.assertIn("NEXT: --block=", out_multi)
 
-    def test_chapter_check_valid_and_does_not_reject_fuzzy_quotes(self) -> None:
-        req = self.write("chap.txt", make_chapter_request())
-        answer = self.write(
+    def write_valid_chapter_answer(self) -> Path:
+        return self.write(
             "good_delta.json",
             json.dumps(
                 {
@@ -1129,6 +1128,10 @@ class BundleHelperTest(unittest.TestCase):
                 ensure_ascii=False,
             ),
         )
+
+    def test_chapter_check_valid_and_does_not_reject_fuzzy_quotes(self) -> None:
+        req = self.write("chap.txt", make_chapter_request())
+        answer = self.write_valid_chapter_answer()
         code, out, err = run_cli("check", str(req), str(answer))
         self.assertEqual(code, 0, err)
         report = json.loads(out)
@@ -1137,6 +1140,34 @@ class BundleHelperTest(unittest.TestCase):
         self.assertTrue(report["ok"], report)
         self.assertEqual(report["errors"], [])
         self.assertEqual(report["warnings"], [])
+
+    def test_narrative_order_accepts_only_finite_whole_numbers(self) -> None:
+        req = self.write("chap.txt", make_chapter_request())
+        path = self.write_valid_chapter_answer()
+        answer = json.loads(path.read_text(encoding="utf-8"))
+        payload = answer["new_records"]["events"][0]["payload"]
+        for value in (1, 1.0):
+            with self.subTest(value=value):
+                payload["narrative_order"] = value
+                report = bundle_helper.check_answer(req, answer)
+                self.assertTrue(report["ok"], report)
+                self.assertEqual(report["warnings"], [])
+
+        for value in (True, False, 1.5, "1", float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                payload["narrative_order"] = value
+                report = bundle_helper.check_answer(req, answer)
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["errors"][0]["code"], "schema_type")
+                self.assertEqual(
+                    report["errors"][0]["path"],
+                    "new_records.events[0].payload.narrative_order",
+                )
+
+        payload["narrative_order"] = 0.0
+        issue = bundle_helper.check_answer(req, answer)["errors"][0]
+        self.assertEqual(issue["code"], "narrative_order")
+        self.assertEqual(issue["message"], "0 is not positive")
 
     def test_chapter_check_catches_id_active_and_subject_errors(self) -> None:
         req = self.write("chap.txt", make_chapter_request())

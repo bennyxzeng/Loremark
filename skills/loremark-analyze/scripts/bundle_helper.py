@@ -1800,6 +1800,9 @@ def _check_chapter(
                 if payload["location_id"] is not None:
                     check_ref(f"{pp}.location_id", payload["location_id"], frozenset({"location"}))
                 order = payload["narrative_order"]
+                # StoryDeltaSchema normalizes whole doubles before checking order.
+                if isinstance(order, float) and order.is_integer():
+                    order = int(order)
                 if not _is_int(order):
                     errors.append(
                         _issue("schema_type", f"{pp}.narrative_order", "Must be an integer")
