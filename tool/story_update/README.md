@@ -10,6 +10,22 @@
 
 把 EPUB 的路径一并告诉助手。支持子代理的客户端里，主对话只负责对接范围、运行 CLI 和验收，每章派一个全新上下文的子代理单独阅读 `request.txt` 并写出 `answer.json`，与 App 逐章隔离更新一致（不支持子代理时则回退到当前会话逐章执行）。分析使用当前助手自身的额度和数据处理方式。使用云端助手时，它读取的章节会进入云端会话。默认工作目录 `.scratch/loremark-analyze/` 已加入 Git 忽略列表。
 
+### 连续分析与换会话
+
+在仓库根目录为每卷指定独立的 `work`。用 `start` 确定范围，默认取正篇。续卷在 `start` 后加上一卷的 `--previous=上一卷的store目录 --previous-epub=上一卷.epub`。只想测试已有章节可以直接用[单章对照](#单章对照)。
+
+```sh
+coord=skills/loremark-analyze/scripts/coordinator.py
+work=.scratch/loremark-analyze/new-book
+python3 "$coord" start "$work" --epub=my-book.epub --through=section-004
+# 每次仅在当前 task 已读完、答案写好且预检通过后推进一步
+python3 "$coord" step "$work"
+# 中断或换会话后，核对磁盘状态并取得待处理任务
+python3 "$coord" resume "$work"
+```
+
+`task` 提供请求路径、答案路径、页数和展示模式。一个任务只能交给一个独立阅读者，可以同时读取该任务的多页。默认用紧凑视图，想看完整格式可在 `start` 传 `--original`。两者不改变磁盘请求。用 `step` 验收当前答案并准备下一份任务，收到 `complete` 后核对覆盖。若已经返回 `committed` 而下一步失败，先用 `resume` 恢复。工作目录里的 `CHECKPOINT.md` 记录进度，`run.jsonl` 保留历次警告和错误。记录内容可能包含原文，请留在本机。
+
 ## 查看进度和打包
 
 把 `epub`、`work` 和 `store` 换成实际路径。以下示例假定模型放在工作目录里的 `store/`。
@@ -102,7 +118,11 @@ dart run "$cli" apply --json "${opening[@]}" --answer="$chapter/answer.json"
 
 首章导出结果中的 `candidate_count` 和 `selected_count` 分别是有效候选数和最终携带数。首章失败可复用精选目录重试，修改精选范围后须重新导出首章。首章提交成功才固定到 `seed.json`，之后 `status` 可查精选标识和开卷时的记录数。后续章节省略 `--selection` 和两个 `--previous` 参数。已被本卷替换、撤回或解答的旧记录会从请求中移除。
 
-非核心实体的属性仍由 AI 点选。[精选提示词](../../assets/story_update/select_story_facts_v1.txt)引导助手为可能返场的人物、组织和地点保留能区分身份的线索。未选中的记录仍可通过 `inspect` 和离线 Ask 查询，下一卷也可以重新选中。需要比较两种方式时，请为下方流程另用一个新 store。
+默认由 AI 点选非核心实体的属性。[精选提示词](../../assets/story_update/select_story_facts_v1.txt)引导助手为可能返场的人物、组织和地点保留能区分身份的线索。未选中的记录仍可通过 `inspect` 和离线 Ask 查询，下一卷也可以重新选中。
+
+### 实验选项 · 补回全部有效属性
+
+沿用同一份精选答案，在新卷首章的 `export` 和 `apply` 上都加 `--attributes=all`，同时保留 `--selection`。不要给 `select` 或后续章节加这个参数。这样人物、组织、地点都带入前卷全部仍有效的属性，事件和关系仍由 AI 精选。它不会复活已失效的记录，也不会改动已开卷的存档。比较同一章的两种输入可使用下文的[单章对照](#单章对照)。
 
 ### 可选的全量继承
 
@@ -128,6 +148,41 @@ dart run tool/story_update/offline.dart apply \
 回填会重新构造请求，核对原书、上下文、基线、提示词和格式，再执行应用的引文修复、严格引文检查、引用与历史校验。回答有错时，按终端报告修正回答文件，再次执行 `apply`。请求过期时应重新导出到新目录。校验通过只说明结构和引用满足规则，人物判断、事实含义和遗漏仍需对照原文检查。
 
 首章写入成功后，第二卷的后续章节只传本卷的 `--epub`、`--store`、`--section`、新的 `--bundle`，回填时再加 `--answer`。第三卷首次更新时将第二卷指定为上一卷。每卷都可以在上一卷被移走后继续使用。
+
+## 单章对照
+
+用 `experiment.dart` 从一次历史分析中取出目标章开始时的进度，在独立目录导出新请求。适合检验新的提示词、阅读方式或前卷属性范围。源目录保留原有 `store/`（含修订、原文输入、提交来源和系列的 `seed.json`），使用精选的卷还需保留原 `selection/` 或调度器 `progress.json` 所指的精选目录。提供与当时一致的本卷 EPUB。无需让模型重读前文或重新做开卷精选。
+
+工具只重放本卷目标章之前已提交的变更，校验结果与原章前快照一致后才导出。建议从使用默认精选的卷做对照。若原卷用的是全属性模式，历史变更可能依赖只在该模式可见的记录，普通精选组遇到这种情况会停止。源卷的精选请求、存档或试验参数发生变化时，请重新导出。
+
+下面比较旧精选和补回全部有效属性。把前三个变量换成实际路径及**已分析过**的目标章，在仓库根目录的 Bash 或 zsh 中执行。每轮都创建新目录。普通单本或首卷的阅读对照省略 `--attributes=all`。
+
+```sh
+source_work=.scratch/loremark-analyze/my-series/v3
+epub=my-volume-3.epub
+section=section-004
+run=$(mktemp -d .scratch/loremark-analyze/trial.XXXXXX)
+common=(--json --source="$source_work" --epub="$epub" --section="$section")
+experiment=tool/story_update/experiment.dart
+helper=skills/loremark-analyze/scripts/bundle_helper.py
+dart run "$experiment" export "${common[@]}" --output="$run/A"
+dart run "$experiment" export "${common[@]}" --output="$run/B" --attributes=all
+```
+
+每组给一个独立的新会话。两组使用相同的模型、推理强度、提示词和阅读模式。只给子代理本组的 `request.txt`、目标 `answer.json` 路径、只读助手、页数和阅读规则。不要传入组别含义、历史答案、检查案例或后文。以下以 A 组为例。
+
+```sh
+bundle="$run/A/bundles/$section"
+python3 "$helper" plan "$bundle/request.txt" --compact
+python3 "$helper" read "$bundle/request.txt" --page=1 --compact
+# 按相同设置读完 1 到 pages 的全部页面，核对页首和页尾，再生成 answer.json
+python3 "$helper" check "$bundle/request.txt" "$bundle/answer.json"
+dart run "$experiment" apply "${common[@]}" --output="$run/A"
+```
+
+B 组使用 `$run/B/bundles/$section`，通过预检后执行 `dart run "$experiment" apply "${common[@]}" --output="$run/B" --attributes=all`。导出和提交必须使用同一组参数。每组只在自己的实验目录提交一次。若要比较阅读方式，两组导出时都用相同的属性设置，只有一组在 `plan` 和所有 `read` 上省略 `--compact`。
+
+等各组都完成后再复核。区分逐字重复、合理补充、漏更新、错误覆盖与事实遗漏。分别记录请求字符、展示字节、工具轮数、模型实际用量和警告。客户端没有提供的指标注明缺失，字符数不能代替 token。单章对照只检验固定起点的效果。要测连续影响，请用同组上章提交后的实验 store 继续逐章导出。
 
 ## 核对结果
 
