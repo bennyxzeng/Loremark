@@ -122,6 +122,32 @@ void main() {
   }
 
   test(
+    'offline state changes follow the validator’s subject and time rules',
+    () {
+      commit(prepare('section-002'), first);
+      final update = prepare('section-003');
+      final prompt = _message(update, 0);
+      expect(prompt, contains('durable trait or consequential ongoing state'));
+      expect(prompt, contains('reuse the exact entity_id and label'));
+      expect(prompt, contains('all members of current.identity_groups'));
+      expect(prompt, contains('retract believes_alive and add believes_dead'));
+      expect(prompt, contains('Attributes have no temporal_context field'));
+      commit(update, second);
+      final model = store.load().model;
+      final active = model['current']['active_record_ids'] as List;
+      final relationships = (model['records']['relationships'] as List)
+          .where((item) => active.contains(item['id']))
+          .map((item) => item['payload']['label']);
+      expect(
+        relationships,
+        containsAll(['relationship_status', 'allied_with', 'rivals_with']),
+      );
+      expect(relationships, isNot(contains('opposes')));
+      expect(active, isNot(contains('f000008')));
+    },
+  );
+
+  test(
     'standalone history includes inactive rows and all local transitions',
     () {
       final start = prepare('section-002');
