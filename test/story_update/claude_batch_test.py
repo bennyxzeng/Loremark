@@ -294,6 +294,71 @@ class ClaudeBatchTest(unittest.TestCase):
         self.cli("resume", expected=1)
         self.assertEqual(self.ask.call_count, 1)
 
+    def test_codex_selection_pause_lock_resume_and_pinned_model(self):
+        create = self.mock(batch.subscription_cli, "SubscriptionCLI")
+        stats = {"usage": dict(input_tokens=456, cached_input_tokens=300, output_tokens=123,
+                               reasoning_output_tokens=80, total_tokens=579)}
+        send = create.return_value.ask
+        send.side_effect = [(SELECTION, stats), (DELTA, stats)]
+        out = self.cli("run", "--provider=codex", "--model=gpt-6.2-sol", "--effort=high",
+                       "--previous=old/store", "--previous-epub=old.epub", "--max-calls=1")
+        self.assertIn("Paused", out)
+        self.assertIn("total 579", out)
+        self.assertEqual(send.call_count, 1)
+        self.assertIn("ACTIVE_HISTORY", send.call_args.args[0])
+        pin = dict(provider="codex", model="gpt-6.2-sol", effort="high")
+        self.assertEqual(json.loads((self.work / "batch.json").read_text()), pin)
+        for flags in ([], ["--provider=agy"], ["--provider=codex", "--model=other"],
+                      ["--provider=codex", "--effort=low"]):
+            self.cli("resume", *flags, expected=1)
+        self.assertEqual(create.call_count, 1)
+        journal = self.work / "codex.jsonl"
+        with journal.open("a") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            self.assertIn("Another batch", self.cli("resume", "--provider=codex", expected=1))
+        self.assertEqual(send.call_count, 1)
+        self.assertIn("Complete", self.cli("resume", "--provider=codex"))
+        create.assert_called_with(**pin, subscription_checked=True)
+        self.assertIn("NEW_SECTION", send.call_args.args[0])
+        self.assertTrue(all(json.loads(row)["provider"] == "codex"
+                            for row in journal.read_text().splitlines()))
+        self.assertFalse((self.work / "claude.jsonl").exists())
+        (self.work / "batch.json").unlink()
+        self.assertIn("Missing batch.json", self.cli("resume", expected=1))
+        self.preflight.assert_not_called()
+        self.ask.assert_not_called()
+
+    def test_antigravity_trial_warning_and_repair_resume(self):
+        create = self.mock(batch.subscription_cli, "SubscriptionCLI")
+        usage = {"usage": dict(input_tokens=456, cache_read_tokens=400, output_tokens=123,
+                               thinking_tokens=12, total_tokens=579)}
+        send = create.return_value.ask
+        send.side_effect = [batch.subscription_cli.UsageWarning("{}", usage), (DELTA, usage)]
+        out = self.cli("trial", "--provider=agy", "--model=gemini-4-neon-low", expected=1)
+        self.assertIn("total 579", out)
+        create.assert_called_once_with(provider="antigravity", model="gemini-4-neon",
+                                       effort="low", subscription_checked=True)
+        self.assertEqual(next(self.work.rglob("antigravity-draft-*.txt")).read_text(), "{}")
+        self.assertFalse(list(self.work.rglob("answer.json")))
+        self.assertIn("Complete", self.cli("resume", "--provider=antigravity", "--repairs=1",
+                                            "--max-calls=1"))
+        self.assertEqual(send.call_count, 2)
+        self.assertIn("missing_field", send.call_args.args[0])
+        self.assertEqual(self.status[SECTION], "processed")
+        self.assertEqual(self.experiment.call_count, 2)
+        self.ask.assert_not_called()
+
+    def test_model_required_before_creation_and_old_claude_work_resumes(self):
+        for provider in ("codex", "antigravity"):
+            self.assertIn("--model", self.cli("run", f"--provider={provider}", expected=1))
+        self.assertFalse(self.work.exists())
+        self.ask.side_effect = [RuntimeError("timeout"), REPLY]
+        self.cli("run", expected=1)
+        (self.work / "batch.json").unlink()
+        self.cli("resume", "--provider=codex", "--model=gpt-6.2-sol", expected=1)
+        self.assertIn("Complete", self.cli("resume"))
+        self.assertEqual(self.ask.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

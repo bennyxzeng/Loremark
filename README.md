@@ -232,6 +232,8 @@ A diagram of the story model at a glance, and every field and label explained, a
 
 The [loremark-analyze skill](skills/loremark-analyze/SKILL.md) guides an assistant through one EPUB section at a time using the [offline Dart CLI](tool/story_update/README.md). When subagents are available, the main conversation coordinates scope and CLI commands while delegating each section to a fresh, isolated subagent (falling back to the current session otherwise). Loremark makes no provider requests in this workflow. Your assistant may process the text remotely and use your plan allowance.
 
+For a [serial CLI batch](tool/story_update/README.md#cli-批处理), the same skill can use Claude Code, Codex or Antigravity. The batch sends chapter text and prior context to the selected service. Check your plan allowance and overage settings before starting. Each work directory keeps its own provider, model and reasoning effort for resumable runs.
+
 After setup, open this checkout in your assistant and try this prompt, replacing the EPUB path with your own.
 
 > Read `skills/loremark-analyze/SKILL.md` and follow it to analyze the main text of `my-book.epub`. Resume existing progress and create a verified Story Map ZIP.

@@ -1,15 +1,19 @@
 ---
 name: loremark-analyze
-description: Build, resume, inspect or package a Loremark Story Map from local EPUBs using the current AI session and Loremark's offline Dart CLI. Use for 逐章分析、续跑、跨卷继承、生成或打包故事地图. For ordinary summaries or reading questions, use the requested format instead.
+description: Build, resume, inspect or package a Loremark Story Map from local EPUBs. Use the current assistant or run a requested Claude Code, Codex or Antigravity CLI batch. Use for 逐章分析、批处理、单章对照、续跑、跨卷继承、生成或打包故事地图. For ordinary summaries or reading questions, use the requested format instead.
 ---
 
 # Loremark Analyze
 
-Work from the Loremark checkout containing `tool/story_update/` and `assets/story_update/`. Run `flutter pub get` if dependencies are missing. Use the user's AI client for analysis. The offline CLI only prepares and validates files. Avoid paid provider calls, `run.dart`, and API keys. A hosted assistant still receives the text it reads.
+Work from the Loremark checkout containing `tool/story_update/` and `assets/story_update/`. Run `flutter pub get` if dependencies are missing. The Dart CLI prepares and validates files locally. Use the current assistant by default. A hosted assistant receives the text it reads. Avoid `run.dart` and API keys.
 
-## Optional Claude Code batch
+## Optional subscription batch
 
-Only when the user authorizes using their Claude subscription and sending the text to Claude Code, follow [the batch instructions](../../tool/story_update/README.md#用-claude-code-批处理) instead of dispatching readers. Verify available plan usage before passing `--subscription-checked`. It cannot prevent automatic paid overages. Use `--max-calls` to bound each run, check `Paused` versus `Complete`, and resume in the same work directory. Do not change account settings or switch providers. Verify coverage as below.
+For an authorized subscription batch, follow [the batch instructions](../../tool/story_update/README.md#cli-批处理). Use the scope and delivery checks below. Let `scripts/claude_batch.py` handle coordination, reading and validation. Do not also dispatch desktop readers or run `step` against that directory.
+
+- Confirm the intended service is authorized to receive the book text and history. Verify login and remaining allowance before passing `--subscription-checked`. This flag cannot prevent overages. Leave account settings unchanged.
+- Use `run` for a new volume or `trial` for an isolated comparison. Pass `--provider codex` or `--provider antigravity` with the requested `--model` and `--effort`. Check model availability in Codex or `agy models`. Claude Code remains the default with Opus 5.6 at high effort. Use separate work directories for different models or settings.
+- Bound each invocation with `--max-calls`. Selection and repairs count too. On `Paused`, check usage before continuing. On error, inspect diagnostics and retain drafts. To resume, check `batch.json` and supply the same provider and work directory. Never silently switch services. On `Complete`, verify coverage and deliver as below. Report the provider, model, effort and observed usage.
 
 ## Coordinate one volume
 

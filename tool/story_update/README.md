@@ -26,20 +26,56 @@ python3 "$coord" resume "$work"
 
 `task` 提供请求路径、答案路径、页数和展示模式。一个任务只能交给一个独立阅读者，可以同时读取该任务的多页。默认用紧凑视图，想看完整格式可在 `start` 传 `--original`。两者不改变磁盘请求。用 `step` 验收当前答案并准备下一份任务，收到 `complete` 后核对覆盖。若已经返回 `committed` 而下一步失败，先用 `resume` 恢复。工作目录里的 `CHECKPOINT.md` 记录进度，`run.jsonl` 保留历次警告和错误。记录内容可能包含原文，请留在本机。
 
-## 用 Claude Code 批处理
+## CLI 批处理
 
-需要 macOS 或 Linux、Python 3.10+、可运行上述离线工具的仓库，以及已用个人订阅登录的官方 Claude Code。本机验证版本为 2.1.358。批处理会把前情和章节原文经标准输入发给官方 `claude -p`，每次独立调用 Opus 5.6（high、普通速度），关闭工具、插件配置、会话持久化和项目指令。常规章节只调用一次。跨卷精选另用一次，之后逐章在本地校验、提交，再导出下一章。
+这里沿用脚本名 `claude_batch.py`。在仓库根目录使用 macOS 或 Linux、Python 3.10+ 和相应的官方 CLI。每章把完整请求经标准输入发给指定服务，返回一个 JSON 对象，在本地校验、提交后才导出下一章。跨卷精选单独占一次调用。每次启动使用独立临时目录和新会话，不复用桌面会话。**章节原文和前情会发送给所选服务。** 请确认有权发送，并检查该服务的会话保留设置。
 
-先到 [Claude 用量页面](https://claude.ai/settings/usage) 核对登录账号、五小时和周额度，再传 `--subscription-checked`。每次调用前会检查会员登录和服务来源，拒绝 API Key 或自定义服务配置，不改账号设置。**这个参数只表示你已检查余量。** 如果账号开启了 [Usage credits](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)，用尽订阅仍可能自动扣费。脚本无法在单次请求内阻止扣费。余量不足或不确定时请停止。可用 `--max-calls N` 限制本次启动的调用次数，精选和修复也计数。
+| 服务 | 参数 | 登录和用量检查 |
+| --- | --- | --- |
+| Claude Code | 默认或 `--provider claude`，固定 `claude-opus-5-6` 和 `high` | `claude auth status`、[Claude 用量](https://claude.ai/settings/usage) |
+| Codex | `--provider codex --model gpt-6.2-sol --effort medium` | `codex login status` 应显示 ChatGPT，在 Codex 中用 `/status` 查看余量 |
+| Antigravity | `--provider antigravity`（也可写 `agy`），例如 `--model gemini-4-neon --effort high` | `agy login --status` 应显示 Google OAuth，用 `agy usage` 和 `agy models` 检查额度与可用模型 |
 
-在仓库根目录运行。每次新建任务请指定尚不存在的目录。下面先跑一次，再从同一目录继续。看到 `Paused` 表示调用次数已到，看到 `Complete` 才表示完成所选范围。
+新建 Codex 和 Antigravity 任务时需指定模型。根据账号实际可用的 ID 和强度填写，未指定强度时默认 `medium`。Antigravity 也接受完整 ID，例如 `--model gemini-4-neon-high`，此时沿用 ID 中的强度。与 `--effort` 冲突会停止。Codex 的 JSONL 通常不回报实际模型和强度，日志中的请求参数来自本次命令。
+
+先核对登录、余量和超额设置，再传 `--subscription-checked`。脚本会检查登录、拒绝常见 API Key 和服务商覆盖配置，每次请求前再次检查 CLI 和登录方式。Codex 的状态命令不提供具体账号，脚本无法识别两个 ChatGPT 账号之间的切换。**该参数只表示你已核对，不能保证零额外费用。** [Claude](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans) 和 [Codex](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business) 可能消耗已启用的额外额度。Antigravity 仅为本次会话设置 [`useG1Credits=false`](https://antigravity.google/docs/plans/)。余量不足或不确定时请停止。
+
+### 启动和续跑
+
+以下命令分别演示不同服务，每组用独立的新目录。首次可限制为一次调用。看到 `Paused` 表示已到本次上限，`Complete` 表示完成所选范围。每次续跑前重新核对额度。
 
 ```sh
 batch=skills/loremark-analyze/scripts/claude_batch.py
 work=.scratch/loremark-analyze/my-series/v1
 python3 "$batch" run "$work" --epub=my-volume-1.epub --subscription-checked --max-calls 1
 python3 "$batch" resume "$work" --subscription-checked --max-calls 2
+
+# Codex
+cx=.scratch/loremark-analyze/codex-v1
+python3 "$batch" run "$cx" --epub=my-volume-1.epub --provider codex \
+  --model gpt-6.2-sol --effort medium --subscription-checked --max-calls 1
+python3 "$batch" resume "$cx" --provider codex --subscription-checked --max-calls 1
+
+# Antigravity
+ag=.scratch/loremark-analyze/agy-v1
+python3 "$batch" run "$ag" --epub=my-volume-1.epub --provider antigravity \
+  --model gemini-4-neon --effort high --subscription-checked --max-calls 1
+python3 "$batch" resume "$ag" --provider antigravity --subscription-checked --max-calls 1
 ```
+
+`batch.json` 记录服务、模型和强度。续跑需写原服务名（Claude 可省略），自动沿用模型和强度。切换配置请用新的工作目录。旧 Claude 批次可按原命令续跑。同目录并发续跑会被拒绝。桌面端同时使用同一账号会共享额度。
+
+### 工具限制和统计
+
+- Claude Code 关闭工具、插件配置、会话持久化和项目指令，每次限制为一轮。
+- [Codex](https://learn.chatgpt.com/docs/non-interactive-mode) 用 `exec --json --ephemeral` 和只读沙盒。忽略用户配置，关闭命令、搜索、子代理、记忆、插件、应用、钩子、浏览器和图像等功能，省去技能目录。仅接受一轮中的单条最终答复。
+- [Antigravity](https://antigravity.google/docs/cli/headless/) 每个进程只从标准输入接收一条 `stream-json` 用户消息。用[专用阅读代理](https://antigravity.google/docs/subagents/)请求空工具列表，开启沙盒、严格权限，禁止文件读写、命令、URL 和 MCP 操作，关闭斜杠命令。1.6.4 启动时仍会列出工具，无法保证工具说明不占上下文，也不保证无本地会话记录。
+- 新增的两条路径会检查返回事件，发现工具、子代理、额外轮次或不完整回复即停止，不提交该轮结果。事件检查发生在调用之后，无法撤销已发生的操作或用量。用 `--max-calls` 限制脚本发出的请求次数，精选和修复也计数。各 CLI 内部的重试或辅助请求由客户端控制。
+- 本机核对版本为 Claude Code 2.1.358、Codex 0.180.0-alpha.5.1、Antigravity 1.6.4。版本不支持所需参数或返回格式变化时，请检查客户端版本和报错。
+
+### 跨卷和单章对照
+
+以下示例沿用默认的 Claude 参数。用其他服务做 `run` 或 `trial` 时加上表中的服务、模型和强度参数。
 
 一次跑完整卷可省略 `--max-calls`。在 `run` 时可选用调度器的 `--from`、`--through`、`--sections`、`--skip` 或 `--original`。续卷可沿用精选并加上所有有效属性，省略 `--attributes=all` 则使用默认精选。首次提交后继承模式固定。
 
@@ -59,9 +95,11 @@ python3 "$batch" trial "$src-B" --source="$src" --epub=my-volume-3.epub \
   --section=section-004 --attributes=all --subscription-checked --max-calls 1
 ```
 
-- `claude.jsonl` 记录每次用量、耗时、校验和进度。统计总 token 时加上缓存读写。`total_cost_usd` 是按标价估算的数值，实际用量和扣费请查看账号页面。请求、回答、日志和草稿可能含原文，请留在本地。
-- 默认不重试。校验失败后用 `resume 工作目录 --subscription-checked --repairs 1 --max-calls 1` 可让模型根据错误修一次。非 JSON 回复需先检查对应的 `claude-draft-*.txt`，把修正后的单个 JSON 对象保存为同目录的 `answer.json`。续跑会优先检查已有答案，其次是最新草稿。
-- 超时（默认 1800 秒，可用 `--timeout` 调整）、身份变化、CLI 报错或可见额度警告都会停止。确认原因和余量后再续跑。若未收到完整回复，续跑可能需要重新发送该章。不要同时用其他工具写同一目录。
+### 日志和恢复
+
+- `claude.jsonl`、`codex.jsonl` 或 `antigravity.jsonl` 记录用量、耗时、校验和进度。Claude 的总 token 加上缓存读写，`total_cost_usd` 是标价估算。Codex 用输入加输出，Antigravity 优先用返回的总量，避免重复加缓存和思考 token。实际扣费以账号为准。请求、回答、日志和草稿可能含原文，请留在本地。
+- 默认不重试。校验失败后在原 `resume` 命令加 `--repairs 1 --max-calls 1` 可让模型根据错误修一次。非 JSON 回复需先检查对应的 `服务名-draft-*.txt`，把修正后的单个 JSON 对象保存为同目录的 `answer.json`。续跑会优先检查已有答案，其次是最新草稿。
+- 超时（默认 1800 秒，可用 `--timeout` 调整）、登录检查失败、CLI 报错或检测到额度警告都会停止。确认原因和余量后再续跑。若未收到完整回复，续跑可能需要重新发送该章。不要同时用其他工具写同一目录。
 
 ## 查看进度和打包
 
