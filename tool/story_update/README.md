@@ -81,7 +81,7 @@ books=(--previous=.scratch/series/v1 --previous-epub=终将成为你/epubs/1523_
 dart run "$cli" select --json "${books[@]}" --bundle="$selection"
 ```
 
-把精选目录的 `request.txt` 单独交给新会话，让它按文件中的格式将结果写到同目录的 `answer.json`。AI 只返回请求标识和 ID 列表，选出核心实体、关键属性、关系、事件和未解疑点。程序自动保留所有有效名称、别名和身份关联，以及核心实体的有效属性。相同 ID 去重，类别错误、记录失效、来源或目标变更都会阻止导出。
+把精选目录的 `request.txt` 单独交给新会话，让它按文件中的格式将结果写到同目录的 `answer.json`。AI 只返回请求标识和 ID 列表，选出核心实体、关键属性、关系和事件。`key_uncertainty_ids` 仍为必填列表，填 `[]` 即可。新开卷精选自动保留全部活跃疑点、有效名称、别名和身份关联，以及核心实体和已确认同一身份成员的有效属性。已提交首章的卷继续沿用原精选范围。相同 ID 去重，类别错误、记录失效、来源或目标变更都会阻止导出。
 
 ```sh
 opening=("${books[@]}" --selection="$selection" --section=section-002 --bundle="$chapter")

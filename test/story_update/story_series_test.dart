@@ -410,12 +410,12 @@ void main() {
       }
 
       final exported = offline.runOffline(['export', ...chapter]);
-      expect(exported['selected_count'], 14);
+      expect(exported['selected_count'], 15);
       final text = File(exported['request']).readAsStringSync();
       expect(text, contains('f000009')); // Automatically included for c001.
       expect(text, contains('f000017'));
       expect(text, isNot(contains('f000018')));
-      expect(text, isNot(contains('f000022')));
+      expect(text, contains('f000022')); // Omitted but still open.
       final delta = File('${root.path}/chapter/answer.json')
         ..writeAsStringSync('{}');
       JsonMap run() =>
@@ -436,15 +436,15 @@ void main() {
         '--epub=$v2',
       ]);
       expect(status['selection_id'], answer['selection_id']);
-      expect(status['selected_count'], 14);
+      expect(status['selected_count'], 15);
       final next = prepare(two, v2, 'section-004');
       final seed = next.state.seed!;
-      expect(seed.selectedRecordIds, hasLength(14));
+      expect(seed.selectedRecordIds, hasLength(15));
       expect(iterRecords(seed.data), hasLength(22));
       final prior = seed.forPrompt(next.state.model);
       final ids = iterRecords(prior).map((r) => r.$3['id']);
-      expect(ids, containsAll(['f000007', 'f000017', 'f000023']));
-      for (final hidden in ['f000008', 'f000018', 'f000021', 'f000022']) {
+      expect(ids, containsAll(['f000007', 'f000017', 'f000022', 'f000023']));
+      for (final hidden in ['f000008', 'f000018', 'f000021']) {
         expect(ids, isNot(contains(hidden)));
       }
       final before = offline.runOffline([
@@ -473,6 +473,7 @@ void main() {
       expect(candidates, contains('v2.section-003'));
       expect(candidates, isNot(contains('f000008')));
       expect(candidates, isNot(contains('f000021')));
+      expect(candidates, contains('f000022'));
       File('${root.path}/third/answer.json').writeAsStringSync(
         jsonEncode({
           ...answer,
@@ -494,6 +495,35 @@ void main() {
         ]),
         throwsFormatException,
       );
+    });
+
+    test('an unlisted question can be resolved and stays resolved', () {
+      final opening = StorySelection(seed(), 'target', 'select');
+      final selected = opening.apply({
+        ...answer,
+        'selection_id': opening.id,
+        'key_uncertainty_ids': [],
+      });
+      expect(selected.selectedRecordIds, containsAll(['f000021', 'f000022']));
+      commit(prepare(two, v2, 'section-003', selected), second);
+      final next = prepare(two, v2, 'section-004');
+      final active = selected.forPrompt(
+        next.state.model,
+      )['current']['active_record_ids'];
+      expect(active, isNot(contains('f000021')));
+      expect(active, contains('f000022'));
+
+      final third = StorySelection(
+        freezePreviousVolume(two, offline.openBook(v2)),
+        'third',
+        'select',
+      );
+      final again = third.apply({
+        for (final key in answer.keys)
+          key: key == 'selection_id' ? third.id : [],
+      });
+      expect(again.selectedRecordIds, isNot(contains('f000021')));
+      expect(again.selectedRecordIds, contains('f000022'));
     });
 
     test('reject malformed, invented, mistyped or foreign selections', () {
@@ -521,6 +551,10 @@ void main() {
         {
           ...answer,
           'key_uncertainty_ids': [1],
+        },
+        {
+          ...answer,
+          'key_uncertainty_ids': ['f000017'],
         },
       ]) {
         file.writeAsStringSync(jsonEncode(invalid));
@@ -574,7 +608,10 @@ void main() {
         }),
       );
       final result = offline.runOffline(['export', ...chapter]);
-      expect(result['selected_count'], 7); // All names and aliases.
+      expect(result['selected_count'], 9); // Names, aliases and open questions.
+      final request = File(result['request']).readAsStringSync();
+      expect(request, contains('f000021'));
+      expect(request, contains('f000022'));
       final delta = File('${root.path}/chapter/answer.json')
         ..writeAsStringSync(jsonEncode(second));
       final failed = offline.runOffline([

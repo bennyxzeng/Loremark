@@ -109,10 +109,11 @@ class StorySelection {
       if (members.any(core.contains)) core.addAll(members);
     }
 
-    // Keep returning minor characters identifiable.
-    const identity = {'names', 'aliases', 'identity_links'};
+    // Only active candidates can carry forward. A later chapter may answer
+    // any open question, even one omitted from key_uncertainty_ids.
+    const alwaysKeep = {'names', 'aliases', 'identity_links', 'uncertainties'};
     for (final (collection, _, record) in iterRecords(_prior)) {
-      if (identity.contains(collection) ||
+      if (alwaysKeep.contains(collection) ||
           collection == 'attributes' &&
               core.contains(record['payload']['entity_id'])) {
         selected.add(record['id'] as String);

@@ -25,9 +25,8 @@ list. Do not add explanations or Markdown. Save as answer.json if possible.
   that explain the current situation.
 - key_event_ids: turning points, promises, revelations, unfinished actions and
   distinctive encounters that may help identify a returning unnamed figure.
-- key_uncertainty_ids: open questions and ambiguous identities worth revisiting.
-  Keep reported or inferred claims distinct from facts. Include a related
-  uncertainty when dropping it would make a claim seem settled.
+- key_uncertainty_ids: return []. All active uncertainties carry over
+  automatically. Keep reported and inferred claims distinct from facts.
 
 The last four lists take record IDs from the corresponding collections.
 Names, aliases and identity links are retained automatically for everyone.
