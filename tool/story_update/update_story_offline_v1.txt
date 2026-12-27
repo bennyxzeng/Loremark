@@ -49,7 +49,7 @@ TRANSITIONS (changes to prior records)
 - Each transition has target_record_id (a record ID from current.active_record_ids of PRIOR_STORY_MODEL), action, replacement_local_id, resolution, reason, and evidence from NEW_SECTION. With an empty prior model there is nothing to change, so transitions is [].
 - supersede: a new record of this delta (replacement_local_id) replaces the target. It must be the same collection and the same subject: names and aliases of the same entity; attributes of the same entity with the same label; relationships with the same source, target, label, and temporal_context; identity links between the same two entities. resolution is null.
 - retract: NEW_SECTION shows the target claim is false and nothing replaces it. replacement_local_id and resolution are null. To change a relationship's label (for example opposes to allied_with), retract the old record and add the new relationship as its own record.
-- resolve: only for an uncertainty that NEW_SECTION answers. resolution states the answer; replacement_local_id is null. If the answer is also a fact (an identity, an attribute, a relationship), add that fact as its own record too.
+- resolve: only for an uncertainty that NEW_SECTION answers. resolution states the answer. replacement_local_id is null. Record any newly established fact separately, without repeating an existing fact.
 - At most one transition per target. Never target a record of this delta.
 - reason explains, in one or two sentences, how NEW_SECTION changes the prior judgment.
 - An entity or fact that NEW_SECTION does not mention stays as it is: absence is not a retraction.
@@ -68,3 +68,8 @@ STYLE
 - Keep proper nouns exactly as written. Write values in the text's own language; do not translate.
 - Each record states a single fact where possible.
 - Do not add confidence scores or percentages.
+
+FINAL QUESTION CHECK
+- Before returning the delta, review every visible active uncertainty against NEW_SECTION, including new facts, identity revelations and corrections. Check the question itself, even when no related entity ID matches. Skip inactive questions and do not reopen answered ones.
+- If this section settles a question, emit a resolve transition for its ID with the answer in resolution, a reason and a supporting NEW_SECTION quote. A new fact alone does not close the question.
+- Leave it open if the evidence is partial, ambiguous or speculative. A character's claim may answer what they believe without proving what happened. Do not resolve from a name match, silence or prior history alone.

@@ -100,6 +100,10 @@ void main() {
   )!;
 
   void commit(PreparedStoryUpdate update, JsonMap delta) {
+    final prompt = _message(update, 0);
+    expect(prompt, contains('review every visible active uncertainty'));
+    expect(prompt, contains('emit a resolve transition'));
+    expect(prompt, contains('Leave it open if the evidence is partial'));
     final outcome = finishStoryUpdate(
       update,
       StoryCallResult('completed')..candidate = delta,
@@ -171,6 +175,21 @@ void main() {
       expect(store.load().latestSha256, update.state.latestSha256);
     },
   );
+
+  test('answered and open questions about the same person stay distinct', () {
+    commit(prepare('section-002'), first);
+    commit(prepare('section-003'), second);
+    final end = prepare('section-005');
+    final prior = jsonDecode(_message(end, 1).split('\n')[1]) as JsonMap;
+    final active = prior['current']['active_record_ids'] as List;
+    expect(active, isNot(contains('f000021')));
+    expect(active, contains('f000022'));
+    final answer = (prior['transitions'] as List).singleWhere(
+      (item) => item['action'] == 'resolve',
+    );
+    expect(answer['target_record_id'], 'f000021');
+    expect(answer['resolution'], 'The Grey Fox is Petr Lask.');
+  });
 
   test(
     'selected history and new rows share tables without exposing hidden IDs',

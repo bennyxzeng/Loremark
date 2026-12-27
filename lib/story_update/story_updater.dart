@@ -524,8 +524,9 @@ SERIES CONTINUITY
 
 const _selectedInstructions = '''
 - This is a selection of earlier volumes. Names, aliases and identity links are
-  retained, but other facts may be omitted. Absence is not evidence. Never
-  guess missing IDs or target anything outside current.active_record_ids.
+  retained. New selections also retain all active uncertainties, but older
+  selections may omit some. Other facts may be omitted. Absence is not evidence.
+  Never guess missing IDs or target anything outside current.active_record_ids.
 ''';
 
 /// Everything that can fail without the model: finds the next section and builds
