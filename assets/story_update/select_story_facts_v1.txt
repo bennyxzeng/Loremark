@@ -30,5 +30,17 @@ list. Do not add explanations or Markdown. Save as answer.json if possible.
 
 The last four lists take record IDs from the corresponding collections.
 Names, aliases and identity links are retained automatically for everyone.
+Core entities also carry all active attributes of their confirmed identity
+group. Use identity_groups to see which IDs are already joined.
+
+Before finishing, check which minor characters, organizations or places
+would be left with just a name. Where recognition could depend on context,
+prefer one distinguishing clue that would still work if a translation or
+title changed. Look for a rank, affiliation, location description, relationship
+or distinctive event. The best clue may be in another entity's record, even
+in the text alone. Select its record ID in the matching list without promoting
+the entity to the core. Keep namesakes separate and leave doubtful matches
+open. Use only clues already in the history, without guessing who returns.
+
 Prefer a few decisive records over a scene-by-scene recap. Skip routine actions,
 repetitions and incidental details. Omission only saves prompt space.

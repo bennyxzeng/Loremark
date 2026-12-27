@@ -526,6 +526,33 @@ void main() {
       expect(again.selectedRecordIds, contains('f000022'));
     });
 
+    test('clues for a group, person and place need no core entities', () {
+      final opening = StorySelection(
+        seed(),
+        'target',
+        File('assets/story_update/$selectionPromptName').readAsStringSync(),
+      );
+      final selected = opening.apply({
+        'selection_id': opening.id,
+        'core_entity_ids': [],
+        'key_attribute_ids': ['f000009'], // Ilse's affiliation names the Watch.
+        'key_relationship_ids': ['f000014'], // Tomas is Ilse's brother.
+        'key_event_ids': ['f000017'], // Ilse's watch at Greyford.
+        'key_uncertainty_ids': [],
+      });
+      final start = prepare(two, v2, 'section-002', selected);
+      final prior = selected.forPrompt(start.state.model);
+      final clues = {
+        for (final (name, _, record) in iterRecords(prior))
+          if (const {'attributes', 'relationships', 'events'}.contains(name))
+            record['id']: record['payload'],
+      };
+      expect(clues.keys, ['f000009', 'f000014', 'f000017']);
+      expect(clues['f000009']['value'], 'Harbor Watch');
+      expect(clues['f000014']['source_id'], 'c003');
+      expect(clues['f000017']['location_id'], 'l001');
+    });
+
     test('reject malformed, invented, mistyped or foreign selections', () {
       for (final invalid in [
         null,
