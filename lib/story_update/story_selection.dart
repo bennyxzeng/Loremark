@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'delta_schema.dart';
 import 'story_book.dart';
 import 'story_merge.dart';
+import 'story_record_tables.dart';
 import 'story_seed.dart';
 import 'story_store.dart';
 
 const selectionPromptName = 'select_story_facts_v1.txt';
+const selectionRequestVersion = 2;
 
 const _fields = {
   'core_entity_ids': 'entities',
@@ -30,13 +32,13 @@ class StorySelection {
           {'section_id': section['section_id'], 'title': section['title']},
       ],
       'entities': _prior['entities'],
-      'records': _prior['records'],
+      'records': storyRecordTables(_prior['records'] as JsonMap),
       'identity_groups': _prior['current']['identity_groups'],
     };
     // Even different histories with identical-looking IDs must not exchange
     // answers. No target title, chapter or text goes into the request.
     id = sha256OfJson({
-      'version': 1,
+      'version': selectionRequestVersion,
       'seed': seed.data,
       'target': targetHash,
       'prompt': prompt,

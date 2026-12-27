@@ -187,7 +187,7 @@ void _execute(List<String> args, JsonMap result) {
       selectionPath == null ? bundle : Directory(selectionPath),
       selection.text,
       {
-        'version': 1,
+        'version': selectionRequestVersion,
         'selection_id': selection.id,
         'request_sha256': sha256OfBytes(utf8.encode(selection.text)),
         'epub_sha256': book.sha256Hash,

@@ -349,6 +349,52 @@ void main() {
         ..writeAsStringSync(jsonEncode(answer));
     });
 
+    test('opening tables reconstruct every active record in order', () {
+      commit(prepare(one, _first, 'section-003'), second);
+      final frozen = seed();
+      final before = jsonEncode(frozen.data);
+      final opening = StorySelection(frozen, 'target', 'select');
+      final history = jsonDecode(opening.text.split('\n\n').last) as JsonMap;
+      final current = projectCurrent(frozen.data);
+      expect(history['identity_groups'], current['identity_groups']);
+      expect(history['entities'], frozen.data['entities']);
+      expect(history['sections'], [
+        for (final section in frozen.sections)
+          {'section_id': section['section_id'], 'title': section['title']},
+      ]);
+      final active = current['active_record_ids'] as List;
+      expect(opening.activeCount, active.length);
+      final tables = history['records'] as JsonMap;
+      expect(tables.keys, storyCollections);
+      for (final name in storyCollections) {
+        final columns = (tables[name]['columns'] as List).cast<String>();
+        final rows = (tables[name]['rows'] as List).cast<List>();
+        expect(columns.take(2), ['id', 'learned_in_section_id']);
+        expect(rows, isNotEmpty);
+        expect(
+          [
+            for (final row in rows)
+              {
+                'id': row[0],
+                'learned_in_section_id': row[1],
+                'payload': JsonMap.fromIterables(columns.skip(2), row.skip(2)),
+              },
+          ],
+          [
+            for (final record in frozen.data['records'][name] as List)
+              if (active.contains(record['id']))
+                {
+                  'id': record['id'],
+                  'learned_in_section_id': record['learned_in_section_id'],
+                  'payload': record['payload'],
+                },
+          ],
+          reason: name,
+        );
+      }
+      expect(jsonEncode(frozen.data), before);
+    });
+
     test('select once, reuse after retry and continue without the source', () {
       final request = File('$selection/request.txt').readAsStringSync();
       expect(request, contains('v1.section-002'));
@@ -487,6 +533,16 @@ void main() {
     });
 
     test('selection is bound to its exact history, target and request', () {
+      final manifest = File('$selection/manifest.json');
+      final original = manifest.readAsStringSync();
+      final metadata = jsonDecode(original) as JsonMap;
+      expect(metadata['version'], 2);
+      manifest.writeAsBytesSync(storyJsonBytes({...metadata, 'version': 1}));
+      expect(
+        () => offline.runOffline(['export', ...chapter]),
+        throwsFormatException,
+      );
+      manifest.writeAsStringSync(original);
       expect(
         () => offline.runOffline([
           'export',

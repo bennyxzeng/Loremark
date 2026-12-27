@@ -8,6 +8,12 @@ of this series, predict a sequel, resolve a question, or invent or rewrite facts
 Section IDs start with the source volume (v1., v2., ...). Consider all volumes,
 giving special attention to the latest state and consequences still in effect.
 
+Each collection under ACTIVE_HISTORY.records is a table. Read each row in
+rows using that table's columns in order. The first two cells are the record
+id and learned_in_section_id. The remaining cells are its payload fields.
+Keep nulls in position and read each nested list as one cell. Preserve the
+direction from source_id to target_id and who made each attributed claim.
+
 Return only IDs, in one JSON object matching OUTPUT FORMAT. Copy selection_id
 exactly. Use [] for a category with no important items. Use each ID once per
 list. Do not add explanations or Markdown. Save as answer.json if possible.

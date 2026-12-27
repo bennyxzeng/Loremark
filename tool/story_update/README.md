@@ -70,6 +70,8 @@ dart run tool/story_update/offline.dart list --epub=终将成为你/epubs/1523_v
 
 助手只看前卷已建图的有效记录、实体和来源章节。请求里没有新卷的书名或正文，也没有旧卷引文。使用云端助手时，前卷的已知剧情会进入云端会话。
 
+开卷请求第 2 版将 `ACTIVE_HISTORY.records` 中的全部有效候选分为七张表。每行按本表的 `columns` 读取，空值占一格，列表也占一格。版本和提示词都参与生成 `selection_id`。旧版待回填请求需另选空目录重新导出并作答，已提交的存档可直接续跑。
+
 ```sh
 cli=tool/story_update/offline.dart
 selection=.scratch/series/my-selection-v2
