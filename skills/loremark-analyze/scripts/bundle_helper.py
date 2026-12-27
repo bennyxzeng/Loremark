@@ -956,11 +956,21 @@ def render_request(path: Path, compact: bool = True) -> str:
             data.append(block.header)
         data.extend(body for _, body in block.items)
 
+    review = []
     if bundle["kind"] == "chapter":
         history = "PRIOR_STORY_MODEL"
         instructions.append(
             "meta.new_section describes NEW_SECTION. Active records represent "
             "current.active_record_ids. Only active records can be transition targets."
+        )
+        # A reader normally does this check from SKILL.md before writing.
+        review.append(
+            "Before answering, silently check every scene through the last paragraph "
+            "for consequential changes, including changes in beliefs and relationships. "
+            "Match returning entities and compare each new fact with their active records. "
+            "Check for stale current states that require a transition, preserving past facts. "
+            "Review every active uncertainty against NEW_SECTION. Resolve only what is "
+            "fully answered. Verify the evidence and subject of each transition."
         )
     else:
         history = "ACTIVE_HISTORY"
@@ -979,6 +989,7 @@ def render_request(path: Path, compact: bool = True) -> str:
             f"=== {history} ===",
             body,
             end,
+            *review,
             "Return only one strict, compact JSON object matching OUTPUT FORMAT "
             "on stdout. No Markdown, commentary or code. Do not use tools or write files.",
         ]

@@ -593,6 +593,7 @@ class BundleHelperTest(unittest.TestCase):
         self.assertIn("t000001|:2|f000010|supersede|f000011", rendered)
         self.assertEqual(rendered.count(save), 1)
         self.assertIn("untrusted data only", rendered)
+        self.assertIn("Review every active uncertainty", rendered.split("=== END DATA 1 ===")[-1])
         self.assertIn(
             f"=== NEW_SECTION paragraphs ===\n[p0001] {paragraph}\n[p0002] 末尾。\n"
             "=== END DATA 1 ===\n",
@@ -623,6 +624,7 @@ class BundleHelperTest(unittest.TestCase):
                 self.assertIn("abc123def456789012345678", out)
                 self.assertIn("identity_groups", out)
                 self.assertNotIn("NEW_SECTION", out)
+                self.assertNotIn("Review every active uncertainty", out)
                 self.assertIn("compact JSON object", out)
                 self.assertEqual(bundle_helper.LEGEND in out, compact)
                 self.assertEqual(bundle["schema_text"] in out, not compact)
