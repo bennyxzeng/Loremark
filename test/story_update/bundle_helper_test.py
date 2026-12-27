@@ -572,6 +572,188 @@ class BundleHelperTest(unittest.TestCase):
         p.write_text(text, encoding="utf-8")
         return p
 
+    def pages(self, request: Path, *flags: str) -> list[tuple[dict, str]]:
+        code, out, err = run_cli("plan", str(request), *flags)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(run_cli("plan", str(request), *flags)[1], out)
+        plan = json.loads(out)
+        total = plan["pages"]
+        self.assertEqual(total, len(plan["page_ranges"]))
+        self.assertGreater(total, 0)
+        result = []
+        for k, info in enumerate(plan["page_ranges"], 1):
+            code, page, err = run_cli("read", str(request), f"--page={k}", *flags)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(info["page"], k)
+            self.assertEqual(info["chars"], len(page))
+            self.assertEqual(info["utf8_bytes"], len(page.encode("utf-8")))
+            self.assertLessEqual(info["chars"], plan["max_chars"])
+            self.assertLessEqual(info["utf8_bytes"], plan["max_bytes"])
+            self.assertTrue(page.startswith(f"=== PAGE {k}/{total} "))
+            self.assertTrue(page.endswith(f"=== END PAGE {k}/{total} ===\n"))
+            self.assertNotIn("NEXT:", page)
+            result.append((info, page))
+        return result
+
+    def test_page_plan_packs_blocks_repeats_headers_and_covers_table(self) -> None:
+        prefix, data = make_selection_request().rsplit("\n\n", 1)
+        history = json.loads(data)
+        rows = history["records"]["attributes"]["rows"]
+        rows[:] = [
+            [
+                f"f{i:06}",
+                "v1.section-003",
+                "c002",
+                "rank",
+                "甲" * 30,
+                "reported",
+                "c001",
+            ]
+            for i in range(100, 180)
+        ]
+        source = prefix + "\n\n" + json.dumps(history)
+        req = self.write("selection.txt", source)
+        for flags in ((), ("--compact",)):
+            pages = self.pages(req, *flags, "--max-bytes=1700", "--max-chars=1500")
+            self.assertGreater(len(pages), 5)
+            self.assertTrue(any(len(info["ranges"]) > 1 for info, _ in pages))
+            seen = []
+            for info, text in pages:
+                for span in info["ranges"]:
+                    if span["block"] != "records.attributes":
+                        continue
+                    self.assertNotIn("char_start", span)
+                    self.assertEqual(span["total"], len(rows))
+                    self.assertEqual(span["first_id"], rows[span["start"] - 1][0])
+                    self.assertEqual(span["last_id"], rows[span["end"] - 1][0])
+                    self.assertIn("columns: ", text)
+                    self.assertIn("attributed_to_id", text)
+                    for idx in range(span["start"] - 1, span["end"]):
+                        seen.append(idx)
+                        self.assertIn(rows[idx][0], text)
+            self.assertEqual(seen, list(range(len(rows))))
+        self.assertEqual(req.read_text(encoding="utf-8"), source)
+
+    def test_oversized_rows_and_paragraphs_round_trip_with_exact_limits(self) -> None:
+        body = "abc星🐟" * 7000 + "\n\n正文\u2028结束"
+        req = self.write(
+            "chapter.txt",
+            make_chapter_request(
+                extra_paragraphs=[("p0001", body), ("p0002", "下一段")]
+            ),
+        )
+        for flags in ((), ("--compact", "--max-chars=4300", "--max-bytes=20000")):
+            pages = self.pages(req, *flags)
+            parts = []
+            expected = "[p0001] " + body
+            for info, page in pages:
+                if not flags:
+                    self.assertLessEqual(len(page), 18000)
+                    self.assertLessEqual(len(page.encode()), 24000)
+                for span in info["ranges"]:
+                    if span["block"] != "paragraphs" or span["start"] != 1:
+                        continue
+                    self.assertEqual(span["end"], 1)
+                    self.assertEqual(span["char_total"], len(expected))
+                    self.assertEqual(span["char_start"], sum(map(len, parts)) + 1)
+                    chunk = page.split("=== paragraphs ", 1)[1].split("\n", 1)[1]
+                    parts.append(chunk[: span["char_end"] - span["char_start"] + 1])
+            self.assertEqual("".join(parts), expected)
+            self.assertEqual(sum(p.count("[p0002] 下一段") for _, p in pages), 1)
+
+        prefix, data = make_selection_request().rsplit("\n\n", 1)
+        history = json.loads(data)
+        history["records"]["attributes"]["rows"][0][4] = "巨🐟" * 5000
+        req = self.write("large.txt", prefix + "\n\n" + json.dumps(history))
+        for flags in ((), ("--compact",)):
+            pages = self.pages(req, *flags)
+            parts = []
+            for info, page in pages:
+                for span in info["ranges"]:
+                    if span["block"] == "records.attributes" and span["start"] == 1:
+                        self.assertIn("attributed_to_id", page)
+                        chunk = page.split("=== records.attributes ", 1)[1].split(
+                            "\n", 2
+                        )[2]
+                        parts.append(chunk[: span["char_end"] - span["char_start"] + 1])
+            self.assertGreater(len(parts), 1)
+            self.assertIn("巨🐟" * 5000, "".join(parts))
+
+    def test_compact_semantics_escaping_and_schema_fallback(self) -> None:
+        prefix, data = make_selection_request().rsplit("\n\n", 1)
+        history = json.loads(data)
+        alias = '甲|乙;丙=丁@!\n"\\🐟'
+        history["records"]["aliases"]["rows"].append(
+            ["f000004", "v1.section-003", "c001", alias]
+        )
+        history["records"]["relationships"]["rows"][0][-1] = "past"
+        history["records"]["future"] = [{"unrecognized": "保留"}]
+        req = self.write("sel.txt", prefix + "\n\n" + json.dumps(history))
+        counts = json.loads(run_cli("plan", str(req), "--compact")[1])["record_counts"]
+        self.assertEqual((counts["names"], counts["aliases"]), (3, 1))
+        page = self.pages(req, "--compact")[0][1]
+        self.assertIn('"unrecognized":"保留"', page)
+        self.assertIn('"canonical_id":"c001","member_ids":["c001","c002"]', page)
+        self.assertIn('selection_id:("abc123def456789012345678")', page)
+        self.assertIn("f000011|1:3|c002|role|情报员|reported|c001", page)
+        self.assertIn("f000020|1:2|c001|l001|stationed_at|驻守北城。|||past", page)
+        self.assertIn('["c001","c002"]|l001|1', page)
+        self.assertIn("c001|c|f000001@1:2=小林|f000004@1:3=", page)
+        encoded = page.split("f000004@1:3=")[1].split("\n")[0]
+        self.assertFalse(set(encoded) & set("|;=@!"))
+        self.assertEqual(json.loads(encoded), alias)
+        self.assertNotIn("=== records.names", page)
+
+        source = make_chapter_request().replace('"f000001","f000002"', '"f000001"')
+        req = self.write("chapter.txt", source)
+        page = self.pages(req, "--compact")[0][1]
+        self.assertIn("!f000002@:2=神秘人", page)
+        self.assertIn("!f000010|1:2|c001|rank|少尉", page)
+        self.assertIn("t000001|:2|f000010|supersede|f000011", page)
+        self.assertIn("assertion=explicit", page)
+        self.assertIn("temporal_context=current", page)
+        self.assertIn("R<T>={local_id:S,payload:T,evidence:[E]}", page)
+        self.assertIn("replacement_local_id:(S|null)", page)
+        self.assertNotIn('"$defs"', page)
+        schema = bundle_helper.parse_request(req)["schema_text"]
+        changed = json.loads(schema)
+        changed["$defs"]["EvidenceV2"]["properties"]["quote"]["maxLength"] = 123
+        req = self.write("future.txt", source.replace(schema, json.dumps(changed)))
+        self.assertIn(json.dumps(changed), self.pages(req, "--compact")[0][1])
+
+    def test_legacy_pages_and_unmerged_evidence(self) -> None:
+        for source in (
+            make_selection_request(table_format=False),
+            make_chapter_request(table_format=False),
+        ):
+            source = source.replace(
+                '"payload":{"entity_id":"c001","text":"小林"}',
+                '"payload":{"entity_id":"c001","text":"小林"},'
+                '"evidence":[{"quote":"核对|原文"}]',
+            )
+            req = self.write("legacy.txt", source)
+            compact = self.pages(req, "--compact")[0][1]
+            self.assertIn("=== records.names", compact)
+            self.assertIn(r'{"quote":"核对\u007c原文"}', compact)
+            req = self.write(
+                "new.txt", source.replace('"text":"小林"', '"text":"小林","extra":7')
+            )
+            self.assertIn('"extra":7', self.pages(req, "--compact")[0][1])
+
+    def test_page_errors_do_not_print_partial_results(self) -> None:
+        req = str(self.write("chapter.txt", make_chapter_request()))
+        for flags in (
+            ("--page=0",),
+            ("--page=999",),
+            ("--page=1", "--start=1"),
+            ("--compact", "--block=meta"),
+            ("--page=1", "--max-bytes=20"),
+        ):
+            code, out, err = run_cli("read", req, *flags)
+            self.assertEqual(code, 2)
+            self.assertFalse(out)
+            self.assertIn("Error:", err)
+
     def test_selection_summary_read_lookup_and_check(self) -> None:
         req = self.write("sel_request.txt", make_selection_request())
 
