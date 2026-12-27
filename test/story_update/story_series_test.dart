@@ -421,7 +421,14 @@ void main() {
         JsonMap run(List<String> options) =>
             offline.runOffline(['apply', ...options, '--answer=${delta.path}']);
         expect(() => run(chapter), throwsFormatException);
+        // Expanding the attributes hides this edit in the chapter request,
+        // but the answer that established the control still has to match.
+        file.writeAsStringSync(
+          jsonEncode({...answer, 'key_attribute_ids': []}),
+        );
+        expect(() => run(expanded), throwsFormatException);
         expect(two.exists, isFalse);
+        file.writeAsStringSync(jsonEncode(answer));
         expect(run(expanded)['status'], 'committed');
         // The formerly hidden rank was eligible for supersede. It stays
         // superseded after continuing the experiment within the same volume.

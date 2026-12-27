@@ -184,6 +184,7 @@ void _execute(List<String> args, JsonMap result) {
   }
   final bundle = Directory(need('bundle'));
   final stores = [store.root, if (previous != null) Directory(previous)];
+  String? selectionAnswerHash;
   var seed = previous == null
       ? null
       : freezePreviousVolume(
@@ -207,6 +208,7 @@ void _execute(List<String> args, JsonMap result) {
       return;
     }
     seed = opening.apply(allAttributes: allAttributes);
+    if (allAttributes) selectionAnswerHash = opening.answerHash;
     result['selected_count'] = seed.selectedRecordIds!.length;
   }
   final prepared = prepareStoryUpdate(
@@ -215,6 +217,9 @@ void _execute(List<String> args, JsonMap result) {
     previous: seed,
   );
   if (prepared == null) throw const FormatException('Nothing to update.');
+  if (selectionAnswerHash != null) {
+    prepared.hashes[selectionAnswerHashKey] = selectionAnswerHash;
+  }
   runOfflineChapter(
     prepared,
     bundle,
@@ -224,6 +229,10 @@ void _execute(List<String> args, JsonMap result) {
     allAttributes: allAttributes,
   );
 }
+
+// Expanding all attributes can erase differences between opening answers.
+// Bind the original choices in both the request manifest and commit hashes.
+const selectionAnswerHashKey = 'selection_answer_sha256';
 
 /// Reconstruct the exact opening request before reusing an answer, including
 /// when a local experiment starts from a store's frozen history.
@@ -250,6 +259,8 @@ class OfflineSelection {
   late final Object? _answer = _bundle.readAnswer(
     File('${_bundle.directory.path}/answer.json'),
   );
+
+  String get answerHash => sha256OfJson(_answer);
 
   StorySeed apply({bool allAttributes = false}) =>
       selection.apply(_answer, allAttributes: allAttributes);

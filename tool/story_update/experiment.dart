@@ -90,17 +90,19 @@ Directory _selectionDirectory(Directory source) {
   return selection;
 }
 
-(StorySeed?, Set<String>) _opening(
+({StorySeed? seed, Set<String> added, String? answerHash}) _opening(
   Directory source,
   StoryBook book,
   StorySeed? original,
   bool allAttributes,
+  StoryStore store,
+  String firstRun,
 ) {
   if (original?.selectedRecordIds == null) {
     if (allAttributes) {
       throw const FormatException('--attributes=all needs a selected sequel.');
     }
-    return (original, <String>{});
+    return (seed: original, added: <String>{}, answerHash: null);
   }
   final frozen = StorySeed.fromJson(
     {...original!.data}
@@ -110,20 +112,26 @@ Directory _selectionDirectory(Directory source) {
   final opening = OfflineSelection(frozen, book, _selectionDirectory(source));
   final selected = opening.apply();
   final expanded = opening.apply(allAttributes: true);
-  if (!jsonEquals(selected.data, original.data) &&
-      !jsonEquals(expanded.data, original.data)) {
+  final commit = _provenance(store, firstRun, 'commit.json');
+  final hashes = commit['hashes'] as JsonMap;
+  final wasExpanded = hashes.containsKey(selectionAnswerHashKey);
+  if (commit['run_id'] != firstRun ||
+      hashes['seed_sha256'] != sha256OfBytes(storyJsonBytes(original.data)) ||
+      (wasExpanded && hashes[selectionAnswerHashKey] != opening.answerHash) ||
+      !jsonEquals((wasExpanded ? expanded : selected).data, original.data)) {
     throw const FormatException('Opening selection differs from the source.');
   }
   final seed = allAttributes ? expanded : selected;
   return (
-    seed,
-    seed.selectedRecordIds!.difference(selected.selectedRecordIds!),
+    seed: seed,
+    added: seed.selectedRecordIds!.difference(selected.selectedRecordIds!),
+    answerHash: allAttributes ? opening.answerHash : null,
   );
 }
 
 /// Follow the verified parent chain, never directory order or section numbers.
 /// Retain only the boundary snapshot and the run IDs needed for replay.
-(List<String>, JsonMap?) _prefix(
+(List<String>, JsonMap?, String) _prefix(
   StoryStore store,
   StoryStoreState state,
   int count,
@@ -132,7 +140,9 @@ Directory _selectionDirectory(Directory source) {
   JsonMap? boundary;
   var revision = state.model['revision'] as JsonMap;
   final through = (state.seed?.length ?? 0) + count;
-  while (count > runs.length) {
+  // Even at the opening itself, verify the original selection against the
+  // first local commit. Never replay the target or any subsequent delta.
+  while (revision['parent_snapshot_path'] != null) {
     final path = revision['parent_snapshot_path'];
     final bytes = File('${store.root.path}/$path').readAsBytesSync();
     if (sha256OfBytes(bytes) != revision['parent_sha256']) {
@@ -145,16 +155,20 @@ Directory _selectionDirectory(Directory source) {
       runs.add(revision['source_run_id'] as String);
     }
   }
-  return (runs.reversed.toList(), boundary);
+  return (
+    runs.reversed.toList(),
+    boundary,
+    revision['source_run_id'] as String,
+  );
 }
 
-JsonMap _delta(StoryStore store, String run) {
+JsonMap _provenance(StoryStore store, String run, String name) {
   final dir = '${store.root.path}/provenance/$run';
   final manifest = jsonDecode(File('$dir/manifest.json').readAsStringSync());
-  final bytes = File('$dir/delta.json').readAsBytesSync();
+  final bytes = File('$dir/$name').readAsBytesSync();
   if (manifest['source_run_id'] != run ||
-      manifest['files']['delta.json'] != sha256OfBytes(bytes)) {
-    throw const FormatException('Unverified history delta.');
+      manifest['files'][name] != sha256OfBytes(bytes)) {
+    throw FormatException('Unverified history file: $name.');
   }
   return jsonDecode(utf8.decode(bytes)) as JsonMap;
 }
@@ -182,9 +196,16 @@ void _experiment(
     throw const FormatException('Expected a committed section of this volume.');
   }
 
-  final (opening, added) = _opening(source, book, state.seed, allAttributes);
-  final (runs, boundary) = _prefix(store, state, count);
-  final work = _workspace(source, output, export);
+  final (runs, boundary, firstRun) = _prefix(store, state, count);
+  final opening = _opening(
+    source,
+    book,
+    state.seed,
+    allAttributes,
+    store,
+    firstRun,
+  );
+  final work = _workspace(source, store.root, output, export);
   try {
     final path = '${work.path}/store';
     PreparedStoryUpdate prepare(int index) {
@@ -198,8 +219,11 @@ void _experiment(
           checkQuotes: index == count || original['quotes_checked'] != false,
         ),
         offline: true,
-        previous: index == 0 ? opening : null,
+        previous: index == 0 ? opening.seed : null,
       )!;
+      if (index == 0 && opening.answerHash != null) {
+        prepared.hashes[selectionAnswerHashKey] = opening.answerHash;
+      }
       if (!jsonEquals(prepared.chapter, state.inputs[id])) {
         throw FormatException('Source text changed for $id.');
       }
@@ -210,7 +234,8 @@ void _experiment(
       for (var i = 0; i < count; i++) {
         final outcome = finishStoryUpdate(
           prepare(i),
-          StoryCallResult('completed')..candidate = _delta(store, runs[i]),
+          StoryCallResult('completed')
+            ..candidate = _provenance(store, runs[i], 'delta.json'),
         );
         if (!outcome.committed) {
           throw FormatException(
@@ -228,13 +253,13 @@ void _experiment(
               ...prepared.state.model,
               'revision': boundary['revision'],
             }, boundary) ||
-            !jsonEquals(prepared.state.seed?.data, opening?.data))) {
+            !jsonEquals(prepared.state.seed?.data, opening.seed?.data))) {
       throw const FormatException('Experiment prefix differs from the source.');
     }
 
     final visible = prepared.visibleTargets ?? const <String>{};
     result['prefix_count'] = count;
-    result['added_attributes'] = added.intersection(visible).length;
+    result['added_attributes'] = opening.added.intersection(visible).length;
     final relative = 'bundles/$section';
     final bundle = Directory('${work.path}/$relative');
     runOfflineChapter(
@@ -263,10 +288,18 @@ void _requireAbsent(Directory directory) {
   }
 }
 
-Directory _workspace(Directory source, Directory output, bool export) {
-  final root = source.resolveSymbolicLinksSync();
+Directory _workspace(
+  Directory source,
+  Directory store,
+  Directory output,
+  bool export,
+) {
+  final roots = [
+    source.resolveSymbolicLinksSync(),
+    store.resolveSymbolicLinksSync(),
+  ];
   void outside(String path) {
-    if (p.equals(root, path) || p.isWithin(root, path)) {
+    if (roots.any((root) => p.equals(root, path) || p.isWithin(root, path))) {
       throw const FormatException('Keep the experiment outside its source.');
     }
   }
@@ -287,7 +320,7 @@ Directory _workspace(Directory source, Directory output, bool export) {
   }
   final path = output.resolveSymbolicLinksSync();
   outside(path);
-  if (p.isWithin(path, root) ||
+  if (roots.any((root) => p.isWithin(path, root)) ||
       Link(output.path).existsSync() ||
       output
           .listSync(recursive: true, followLinks: false)

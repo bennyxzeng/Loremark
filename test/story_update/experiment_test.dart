@@ -150,6 +150,23 @@ void main() {
     expect(_files(source), before);
   });
 
+  test(
+    'a linked source store cannot be used as the experiment destination',
+    () {
+      const id = 'section-002';
+      commit(source, epub, id, first);
+      final real = Directory('$source/store')
+          .renameSync('${temp.path}/external');
+      Link('$source/store').createSync(real.path);
+      final before = _files(real.path);
+      trial('export', id, '$source/store/nested/trial', ok: false);
+      trial('export', id, '${real.path}/trial', ok: false);
+      expect(Directory('${real.path}/nested').existsSync(), isFalse);
+      trial('export', id, a);
+      expect(_files(real.path), before);
+    },
+  );
+
   test('even a rehashed valid delta that diverges from the snapshot fails before publication', () {
     commit(source, epub, 'section-002', first);
     commit(source, epub, 'section-003', second);
@@ -270,6 +287,27 @@ void main() {
       expect(load(b).inputs, hasLength(3));
       expect(load(a).inputs, hasLength(2));
       expect(_files(source), before);
+    },
+  );
+
+  test(
+    'expansion cannot conceal edits to the original selection in either arm',
+    () {
+      thirdVolume(expanded: true);
+      const id = 'section-002';
+      trial('export', id, b, all: true);
+      answer(b, id).writeAsStringSync(jsonEncode(empty));
+      final file = File('$source/selection/answer.json');
+      final original = file.readAsStringSync();
+      final edited = jsonDecode(original)..['key_attribute_ids'] = [];
+      file.writeAsStringSync(jsonEncode(edited));
+      trial('export', id, a, ok: false);
+      trial('export', 'section-003', a, all: true, ok: false);
+      trial('apply', id, b, all: true, ok: false);
+      expect(Directory(a).existsSync(), isFalse);
+      expect(Directory('$b/store').existsSync(), isFalse);
+      file.writeAsStringSync(original);
+      trial('apply', id, b, all: true);
     },
   );
 
