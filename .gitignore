@@ -50,3 +50,4 @@ app.*.map.json
 
 # Local EPUB analysis requests, chapter text and generated Story Maps
 /.scratch/loremark-analyze/
+/.scratch/loremark-v3/
