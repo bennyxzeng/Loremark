@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loremark/story_v3/compact_codec.dart';
+import 'package:loremark/story_v3/series_merge.dart';
 import 'package:loremark/story_v3/series_model.dart';
 
 import 'context_fixture.dart';
@@ -155,6 +156,36 @@ void main() {
       expect(() => decodeChapter(invalid, section), throwsFormatException);
     }
   });
+  test(
+    'prompt example merges verbatim, rejects empty string in related ids',
+    () {
+      final prompt = storyPrompt('update_chapter_v3');
+      final wire = jsonDecode(
+        prompt.split('\n').singleWhere((s) => s.startsWith('{')),
+      ) as V3Json;
+      final raw = RegExp('假设 p0001 是「([^」]+)」').firstMatch(prompt)![1]!;
+      final d = decodeChapter(wire, section);
+      expect(encodeChapter(d, section), wire);
+      final merged = mergeChapter(
+        sections: [],
+        sectionId: section,
+        paragraphs: {'p0001': raw},
+        draft: d,
+        visibleIds: {},
+      );
+      expect(merged.repairs, isEmpty);
+      expect(v3Rows(d, 'mysteries').map((r) => r['question']), [
+        '门外是谁？',
+        '来客为何敲门？',
+      ]);
+      expect(wire['state_slots'][0][4], isEmpty);
+      for (final bad in ['', null, '[]']) {
+        wire['state_slots'][0][4] = bad;
+        expect(() => decodeChapter(wire, section), throwsFormatException);
+      }
+    },
+  );
+
   test('schema positions and prompts match wire protocol', () {
     V3Json schema(String name) => jsonDecode(
       File('assets/story_v3/$name.schema.json').readAsStringSync(),
