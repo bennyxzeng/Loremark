@@ -210,6 +210,9 @@ void main() {
       '独立 ID',
       'hierarchy',
       'update_clue',
+      '禁止 supersede',
+      'temporal_context 一律填 current',
+      '不得直接追加第二条',
     ]) {
       expect(prompt, contains(key));
     }

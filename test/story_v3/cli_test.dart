@@ -305,6 +305,54 @@ void main() {
     expect(cli('replay')['replayed_sections'], 2);
   });
 
+  test('cross-target relationship supersede rewrites deterministically through CLI and replay', () {
+    start();
+    cli('apply-chapter', name: 'one');
+    cli('export-chapter', name: 'two');
+    final tail = _tail('Petr Lask', paragraph: 'p0004');
+    final data = {
+      ..._blank(),
+      'new_entities': [
+        ['org1', 'organization'],
+        ['org2', 'organization'],
+      ],
+      'names': [
+        ['n1', 'org1', 'First Watch', null, ...tail],
+        ['n2', 'org2', 'Third Watch', null, ...tail],
+      ],
+      'disambiguators': [
+        ['d1', 'org1', 'Old post', ...tail],
+        ['d2', 'org2', 'New post', ...tail],
+      ],
+      'relationships': [
+        ['r1', 'c001', 'org1', 'hierarchy', 'Guard', 'Old unit', [], ...tail],
+        ['r2', 'c001', 'org2', 'hierarchy', 'Guard', 'New unit', [], ...tail],
+      ],
+      'transitions': [
+        ['x1', 'supersede', 'r1', 'r2', 'Reassigned to new unit', ...tail],
+      ],
+    };
+    write('two/draft_answer.json', data);
+    final audit = cli('audit-draft', name: 'two');
+    expect(audit['reconcile_count'], 0);
+    expect(
+      audit['diagnostics'].single['reason'],
+      'cross_target_relationship_supersede',
+    );
+    final committed = cli('apply-chapter', name: 'two');
+    expect(committed['diagnostics'], audit['diagnostics']);
+    final head = readObject(file('series/volumes/v1/volume_model.json'));
+    final base = 'series/volumes/v1/provenance/${head["provenance_sha256"]}';
+    expect(readObject(file('$base/draft_answer.json')), data);
+    final merge = readObject(file('$base/merge.json'));
+    expect(merge['draft']['transitions'].single['action'], 'retract');
+    expect(
+      merge['draft']['transitions'].single['replacement_record_id'],
+      isNull,
+    );
+    expect(cli('replay')['replayed_sections'], 2);
+  });
+
   test(
     'replay reads a historical unversioned provenance without rewriting it',
     () {

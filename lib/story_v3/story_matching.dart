@@ -62,12 +62,155 @@ class ChapterTerms {
   }
 }
 
+final _numberToken = RegExp(
+  r'[0-9０-９]+[〇零一二两兩三四五六七八九十百千万萬亿億]*'
+  r'|[〇零一二两兩三四五六七八九十百千万萬亿億]+',
+);
+
+const _chineseDigits = <String, int>{
+  '〇': 0,
+  '零': 0,
+  '一': 1,
+  '二': 2,
+  '两': 2,
+  '兩': 2,
+  '三': 3,
+  '四': 4,
+  '五': 5,
+  '六': 6,
+  '七': 7,
+  '八': 8,
+  '九': 9,
+};
+
+const _chineseUnits = <String, int>{
+  '十': 10,
+  '百': 100,
+  '千': 1000,
+  '万': 10000,
+  '萬': 10000,
+  '亿': 100000000,
+  '億': 100000000,
+};
+
+BigInt _parseNumberToken(String token) {
+  final ascii = StringBuffer();
+  var hasUnit = false;
+  for (final code in token.runes) {
+    if (code >= 0xFF10 && code <= 0xFF19) {
+      ascii.writeCharCode(code - 0xFF10 + 0x30);
+    } else {
+      final ch = String.fromCharCode(code);
+      if (_chineseUnits.containsKey(ch)) hasUnit = true;
+      ascii.write(ch);
+    }
+  }
+  final normalized = ascii.toString();
+  if (!hasUnit) {
+    final digits = StringBuffer();
+    for (final code in normalized.runes) {
+      if (code >= 0x30 && code <= 0x39) {
+        digits.writeCharCode(code);
+      } else {
+        digits.write(_chineseDigits[String.fromCharCode(code)]!);
+      }
+    }
+    return BigInt.parse(digits.toString());
+  }
+  var total = BigInt.zero;
+  var section = BigInt.zero;
+  var current = BigInt.zero;
+  var hasCurrent = false;
+  var sawZero = false;
+  int? lastUnit;
+  final chars = normalized.runes.map(String.fromCharCode).toList();
+  for (var i = 0; i < chars.length; i++) {
+    final ch = chars[i];
+    final code = ch.codeUnitAt(0);
+    if (code >= 0x30 && code <= 0x39) {
+      var j = i;
+      while (j < chars.length &&
+          chars[j].codeUnitAt(0) >= 0x30 &&
+          chars[j].codeUnitAt(0) <= 0x39) {
+        j++;
+      }
+      final value = BigInt.parse(chars.sublist(i, j).join());
+      current = hasCurrent
+          ? current * BigInt.from(10).pow(j - i) + value
+          : value;
+      hasCurrent = true;
+      i = j - 1;
+    } else if (_chineseDigits[ch] case final digit?) {
+      if (digit == 0) {
+        if (hasCurrent) current *= BigInt.from(10);
+        sawZero = true;
+        hasCurrent = true;
+      } else {
+        current = hasCurrent
+            ? current * BigInt.from(10) + BigInt.from(digit)
+            : BigInt.from(digit);
+        hasCurrent = true;
+      }
+    } else if (_chineseUnits[ch] case final unit?) {
+      final factor = BigInt.from(unit);
+      if (unit >= 10000) {
+        if (unit == 100000000 &&
+            total > BigInt.zero &&
+            total < factor &&
+            section == BigInt.zero &&
+            !hasCurrent) {
+          total *= factor;
+        } else {
+          section += current;
+          final multiplier = section == BigInt.zero && !hasCurrent
+              ? BigInt.one
+              : section;
+          total += multiplier * factor;
+        }
+        section = BigInt.zero;
+      } else {
+        section += (hasCurrent ? current : BigInt.one) * factor;
+      }
+      current = BigInt.zero;
+      hasCurrent = false;
+      sawZero = false;
+      lastUnit = unit;
+    }
+  }
+  if (hasCurrent &&
+      !sawZero &&
+      lastUnit != null &&
+      lastUnit >= 100 &&
+      current > BigInt.zero &&
+      current < BigInt.from(10)) {
+    current *= BigInt.from(lastUnit ~/ 10);
+  }
+  return total + section + current;
+}
+
+List<BigInt> _extractNumbers(String text) => [
+  for (final match in _numberToken.allMatches(text))
+    _parseNumberToken(match[0]!),
+];
+
+bool _hasDistinctNumbers(String a, String b) {
+  final left = _extractNumbers(a);
+  if (left.isEmpty) return false;
+  final right = _extractNumbers(b);
+  if (left.length != right.length) return false;
+  for (var i = 0; i < left.length; i++) {
+    if (left[i] != right[i]) return true;
+  }
+  return false;
+}
+
 /// Additional pairwise test for proposed names. Never merge on this score.
 bool similarNames(String a, String b) {
   final x = normalizedName(a);
   final y = normalizedName(b);
   if (x.isEmpty || y.isEmpty) return false;
   if (x == y) return true;
+  if (_hasDistinctNumbers(a, b)) return false;
   final left = x.runes.toList(), right = y.runes.toList();
   if (min(left.length, right.length) < 3) return false;
   final limit = max(left.length, right.length);

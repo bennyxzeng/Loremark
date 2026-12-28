@@ -3,6 +3,7 @@ import 'package:loremark/story_v3/conflict_auditor.dart';
 import 'package:loremark/story_v3/context_retriever.dart';
 import 'package:loremark/story_v3/series_merge.dart';
 import 'package:loremark/story_v3/series_model.dart';
+import 'package:loremark/story_v3/story_matching.dart';
 
 import 'context_fixture.dart';
 
@@ -611,5 +612,423 @@ void main() {
       visibleIds: {'c001', 'g001', mission},
     );
     expect(_issues(plan).single['target'], mission);
+  });
+
+  test('cross-target relationship supersede narrowly rewrites to retract with diagnostics, while strict cases still reject', () {
+    final a = Archive()
+      ..entity('c001', '蕾娜')
+      ..entity('c002', '管制一号')
+      ..entity('c003', '前任管制官')
+      ..entity('g001', '旧部队')
+      ..entity('g002', '新部队');
+    a.groups.add(['c001', 'c002']);
+    final priorRel = a.fact('relationships', {
+      'source_id': 'c001',
+      'target_id': 'g001',
+      'category': 'hierarchy',
+      'label': '指挥管制官',
+      'description': '负责旧部队',
+      'related_entity_ids': <String>[],
+    });
+    final text = {
+      ...paragraphs,
+      pid(2): '蕾娜负责第三战队。',
+      pid(5): '蕾娜改任先锋战队指挥管制官。',
+      pid(6): '前任不再负责旧部队。',
+    };
+    List at(int i, {String assertion = 'explicit', String? speaker}) => [
+      assertion,
+      speaker,
+      'current',
+      [
+        [pid(i), text[pid(i)]],
+      ],
+    ];
+
+    // 1. Same-chapter cross-target relationship supersede (same source, new target).
+    final sameChapter = draft({
+      'new_entities': [
+        ['o1', 'organization'],
+        ['o2', 'organization'],
+      ],
+      'names': [
+        ['n1', 'o1', '先锋战队', null, ...at(5)],
+        ['n2', 'o2', '第三战队', null, ...at(2)],
+      ],
+      'disambiguators': [
+        ['d1', 'o1', '新接管的精锐部队', ...at(5)],
+        ['d2', 'o2', '原先负责的战队', ...at(2)],
+      ],
+      'relationships': [
+        ['r1', 'c001', 'o2', 'hierarchy', '指挥管制官', '负责第三战队', [], ...at(2)],
+        ['r2', 'c001', 'o1', 'hierarchy', '指挥管制官', '负责先锋战队', [], ...at(5)],
+      ],
+      'transitions': [
+        ['x1', 'supersede', 'r1', 'r2', '调任新部队，不再负责旧战队', ...at(5)],
+      ],
+    });
+    final plan1 = auditDraft(
+      snapshot: a.snapshot,
+      sectionId: section,
+      paragraphs: text,
+      draft: sameChapter,
+      visibleIds: {'c001', 'c002', 'c003', 'g001', 'g002', priorRel},
+    );
+    expect(plan1.packets, isEmpty);
+    expect(plan1.diagnostics, hasLength(1));
+    expect(
+      plan1.diagnostics.single['reason'],
+      'cross_target_relationship_supersede',
+    );
+    expect(plan1.diagnostics.single['outcome'], 'retract');
+    expect(plan1.diagnostics.single['local_id'], 'x1');
+    expect(plan1.diagnostics.single['target'], 'r1');
+    expect(plan1.diagnostics.single['replacement_record_id'], 'r2');
+    // Original draft must not be mutated.
+    expect(sameChapter['transitions'][0]['action'], 'supersede');
+    expect(sameChapter['transitions'][0]['replacement_record_id'], 'r2');
+    final patch1 = reconcileDraft(audit: plan1, answers: []);
+    expect(patch1.draft['transitions'][0]['action'], 'retract');
+    expect(patch1.draft['transitions'][0]['replacement_record_id'], isNull);
+    final merged1 = mergeChapter(
+      sections: [
+        {
+          'section_id': 'v1.section-001',
+          'records': a.records,
+          'entities': a.entities,
+          'transitions': [],
+        },
+      ],
+      sectionId: section,
+      paragraphs: text,
+      draft: patch1.draft,
+      visibleIds: {'c001', 'c002', 'c003', 'g001', 'g002', priorRel},
+    );
+    final activeLabels = v3Rows(merged1.snapshot, 'records')
+        .where((r) => r['type'] == 'relationships')
+        .map((r) => r['description'])
+        .toList();
+    expect(activeLabels, contains('负责先锋战队'));
+    expect(activeLabels, isNot(contains('负责第三战队')));
+
+    // 2. Prior-chapter relationship with canonicalized same source (c001 == c002), new target.
+    final priorChange = draft({
+      'relationships': [
+        ['r2', 'c002', 'g002', 'hierarchy', '指挥管制官', '调任新部队', [], ...at(5)],
+      ],
+      'transitions': [
+        ['x1', 'supersede', priorRel, 'r2', '离任旧部队', ...at(5)],
+      ],
+    });
+    final plan2 = auditDraft(
+      snapshot: a.snapshot,
+      sectionId: section,
+      paragraphs: text,
+      draft: priorChange,
+      visibleIds: {'c001', 'c002', 'g001', 'g002', priorRel},
+    );
+    expect(plan2.packets, isEmpty);
+    expect(
+      plan2.diagnostics.single['reason'],
+      'cross_target_relationship_supersede',
+    );
+    expect(
+      reconcileDraft(
+        audit: plan2,
+        answers: [],
+      ).draft['transitions'][0]['action'],
+      'retract',
+    );
+
+    // 3. Same target, different source (e.g. commander replaced on same unit).
+    final swapSource = draft({
+      'relationships': [
+        ['r2', 'c003', 'g001', 'hierarchy', '指挥管制官', '接任旧部队', [], ...at(6)],
+      ],
+      'transitions': [
+        ['x1', 'supersede', priorRel, 'r2', '更换负责管制官', ...at(6)],
+      ],
+    });
+    final plan3 = auditDraft(
+      snapshot: a.snapshot,
+      sectionId: section,
+      paragraphs: text,
+      draft: swapSource,
+      visibleIds: {'c001', 'c003', 'g001', priorRel},
+    );
+    expect(plan3.packets, isEmpty);
+    expect(
+      plan3.diagnostics.single['reason'],
+      'cross_target_relationship_supersede',
+    );
+
+    // 4. Proper retract + new relationship passes cleanly with 0 diagnostics.
+    final cleanRetract = draft({
+      'relationships': [
+        ['r2', 'c001', 'g002', 'hierarchy', '指挥管制官', '调任新部队', [], ...at(5)],
+      ],
+      'transitions': [
+        ['x1', 'retract', priorRel, null, '离任旧部队', ...at(5)],
+      ],
+    });
+    final planClean = auditDraft(
+      snapshot: a.snapshot,
+      sectionId: section,
+      paragraphs: text,
+      draft: cleanRetract,
+      visibleIds: {'c001', 'g001', 'g002', priorRel},
+    );
+    expect(planClean.packets, isEmpty);
+    expect(planClean.diagnostics, isEmpty);
+
+    // 5. Same canonical pair stays a normal supersede (no cross-target rewrite).
+    final samePair = draft({
+      'relationships': [
+        ['r2', 'c002', 'g001', 'hierarchy', '总指挥官', '升职', [], ...at(5)],
+      ],
+      'transitions': [
+        ['x1', 'supersede', priorRel, 'r2', '同部队升职', ...at(5)],
+      ],
+    });
+    final planSame = auditDraft(
+      snapshot: a.snapshot,
+      sectionId: section,
+      paragraphs: text,
+      draft: samePair,
+      visibleIds: {'c001', 'c002', 'g001', priorRel},
+    );
+    expect(planSame.packets, isEmpty);
+    expect(planSame.diagnostics, isEmpty);
+    expect(
+      reconcileDraft(
+        audit: planSame,
+        answers: [],
+      ).draft['transitions'][0]['action'],
+      'supersede',
+    );
+
+    // 6. Strict rejections: wrong category, disjoint endpoints, different speaker,
+    // weak evidence against explicit target, extra transition reference, cross-entity slot.
+    final slotId = a.slot('c001', 'role_or_title', '少校');
+    final invalidCases = <String, V3Json>{
+      'different category': draft({
+        'relationships': [
+          ['r2', 'c001', 'g002', 'bond_or_stance', '友善', '换类', [], ...at(5)],
+        ],
+        'transitions': [
+          ['x1', 'supersede', priorRel, 'r2', '换类', ...at(5)],
+        ],
+      }),
+      'disjoint endpoints': draft({
+        'relationships': [
+          ['r2', 'c003', 'g002', 'hierarchy', '指挥管制官', '无关双方', [], ...at(5)],
+        ],
+        'transitions': [
+          ['x1', 'supersede', priorRel, 'r2', '无关双方', ...at(5)],
+        ],
+      }),
+      'different speaker': draft({
+        'relationships': [
+          [
+            'r2',
+            'c001',
+            'g002',
+            'hierarchy',
+            '指挥管制官',
+            '转述',
+            [],
+            ...at(5, assertion: 'reported', speaker: 'c003'),
+          ],
+        ],
+        'transitions': [
+          ['x1', 'supersede', priorRel, 'r2', '不同说话人', ...at(5)],
+        ],
+      }),
+      'weak evidence': draft({
+        'relationships': [
+          ['r2', 'c001', 'g002', 'hierarchy', '指挥管制官', '推断', [], ...at(5)],
+        ],
+        'transitions': [
+          [
+            'x1',
+            'supersede',
+            priorRel,
+            'r2',
+            '推断替换明文',
+            ...at(5, assertion: 'inferred'),
+          ],
+        ],
+      }),
+      'replacement referenced again': draft({
+        'relationships': [
+          ['r2', 'c001', 'g002', 'hierarchy', '指挥管制官', '新部队', [], ...at(5)],
+        ],
+        'transitions': [
+          ['x1', 'supersede', priorRel, 'r2', '换队', ...at(5)],
+          ['x2', 'retract', 'r2', null, '又撤回', ...at(6)],
+        ],
+      }),
+      'target referenced twice': draft({
+        'relationships': [
+          ['r2', 'c001', 'g002', 'hierarchy', '指挥管制官', '新部队', [], ...at(5)],
+        ],
+        'transitions': [
+          ['x1', 'supersede', priorRel, 'r2', '换队', ...at(5)],
+          ['x2', 'retract', priorRel, null, '重复撤回', ...at(6)],
+        ],
+      }),
+      'cross-entity state_slots': draft({
+        'state_slots': [
+          ['s2', 'c003', 'role_or_title', '上校', [], ...at(5)],
+        ],
+        'transitions': [
+          ['x1', 'supersede', slotId, 's2', '跨人替换槽位', ...at(5)],
+        ],
+      }),
+    };
+    for (final entry in invalidCases.entries) {
+      expect(
+        () => auditDraft(
+          snapshot: a.snapshot,
+          sectionId: section,
+          paragraphs: text,
+          draft: entry.value,
+          visibleIds: {
+            'c001',
+            'c002',
+            'c003',
+            'g001',
+            'g002',
+            priorRel,
+            slotId,
+          },
+        ),
+        throwsFormatException,
+        reason: entry.key,
+      );
+    }
+  });
+
+  test('archived entity disambiguator update passes with supersede and flags missing_supersede without it', () {
+    final a = Archive()..entity('c001', '芙拉蒂蕾娜');
+    final oldTag =
+        a.records.singleWhere((r) => r['type'] == 'disambiguators')['id']
+            as String;
+    final withSupersede = draft({
+      'disambiguators': [
+        ['d1', 'c001', '银发银瞳的十六岁少校管制官', ...tail],
+      ],
+      'transitions': [
+        ['x1', 'supersede', oldTag, 'd1', '正式登场后补全认人标签', ...tail],
+      ],
+    });
+    final clean = auditDraft(
+      snapshot: a.snapshot,
+      sectionId: section,
+      paragraphs: paragraphs,
+      draft: withSupersede,
+      visibleIds: {'c001', oldTag},
+    );
+    expect(clean.packets, isEmpty);
+    final merged = mergeChapter(
+      sections: [
+        {
+          'section_id': 'v1.section-001',
+          'records': a.records,
+          'entities': a.entities,
+          'transitions': [],
+        },
+      ],
+      sectionId: section,
+      paragraphs: paragraphs,
+      draft: reconcileDraft(audit: clean, answers: []).draft,
+      visibleIds: {'c001', oldTag},
+    );
+    expect(
+      v3Rows(
+        merged.snapshot,
+        'records',
+      ).where((r) => r['type'] == 'disambiguators').single['value'],
+      '银发银瞳的十六岁少校管制官',
+    );
+
+    final withoutSupersede = draft({
+      'disambiguators': [
+        ['d1', 'c001', '银发银瞳的十六岁少校管制官', ...tail],
+      ],
+    });
+    final flagged = auditDraft(
+      snapshot: a.snapshot,
+      sectionId: section,
+      paragraphs: paragraphs,
+      draft: withoutSupersede,
+      visibleIds: {'c001', oldTag},
+    );
+    expect(_issues(flagged).single['kind'], 'missing_supersede');
+    expect(_issues(flagged).single['target'], oldTag);
+  });
+
+  test('similarNames rejects distinct numbered entities while preserving same-number and non-numbered recall', () {
+    for (final (a, b) in [
+      ('第一战队', '第三战队'),
+      ('第一区', '第二区'),
+      ('第一区', '第八十六区'),
+      ('第二战区', '第九战区'),
+      ('东部第一七战区', '南部第一八战区'),
+      ('第一战区第一防卫战队', '第九战区第三防卫战队'),
+      ('第1战队', '第3战队'),
+      ('第１战队', '第３战队'),
+      ('1st Squadron', '3rd Squadron'),
+      ('Squad 1', 'Squad 3'),
+      ('三年一班', '三年二班'),
+      ('10万大军', '20万大军'),
+      ('一百零五师', '一百五师'),
+    ]) {
+      expect(similarNames(a, b), isFalse, reason: '$a vs $b');
+    }
+
+    for (final (a, b) in [
+      ('第八军团', '第八机甲军团'),
+      ('第一战队', '第1战队'),
+      ('第一七战区', '第十七战区'),
+      ('第八十六区', '第八六区'),
+      ('第一战区第一防卫战队', '第一防卫战队'),
+      ('10万大军', '十万大军'),
+      ('Squad 01', 'Squad 1'),
+      ('西部方面军', '西方方面军'),
+      ('国家公墓', '国立公墓'),
+    ]) {
+      expect(similarNames(a, b), isTrue, reason: '$a vs $b');
+    }
+
+    final archive = Archive()
+      ..entity('g001', '第一战队')
+      ..entity('g002', '第八军团')
+      ..entity('l001', '第一区');
+    final data = draft({
+      'new_entities': [
+        ['o1', 'organization'],
+        ['o2', 'organization'],
+        ['p1', 'location'],
+      ],
+      'names': [
+        ['n1', 'o1', '第三战队', null, ...tail],
+        ['n2', 'o2', '第八机甲军团', null, ...tail],
+        ['n3', 'p1', '第二区', null, ...tail],
+      ],
+      'disambiguators': [
+        ['d1', 'o1', '第九战区战队', ...tail],
+        ['d2', 'o2', '重装军团', ...tail],
+        ['d3', 'p1', '首都相邻行政区', ...tail],
+      ],
+    });
+    final plan = auditDraft(
+      snapshot: archive.snapshot,
+      sectionId: section,
+      paragraphs: paragraphs,
+      draft: data,
+      visibleIds: {'g001', 'g002', 'l001'},
+    );
+    expect(_issues(plan).map((i) => i['target']), ['g002']);
   });
 }

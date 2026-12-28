@@ -86,6 +86,22 @@ List<_Issue> _preflight(
     if (change.replacement case String id) {
       _require(replacements.add(id), 'Reused replacement $id');
     }
+    if (_canRewriteCrossTargetRelationshipSupersede(
+      change,
+      SeriesRecord(old),
+      records,
+      groups,
+      changes,
+      i,
+    )) {
+      changes[i] = {
+        ...original,
+        'action': 'retract',
+        'replacement_record_id': null,
+      };
+      diagnostics.add(_rewrittenCrossTargetRelationshipSupersede(original));
+      continue;
+    }
     final strong = transitionStrengthSufficient(
       change,
       SeriesRecord(old),
@@ -133,6 +149,66 @@ V3Json _ignoredRetraction(V3Json change) => {
   'outcome': 'keep',
   'target': change['target_record_id'],
   'local_id': change['local_id'],
+  'evidence': change['evidence'],
+};
+
+bool _canRewriteCrossTargetRelationshipSupersede(
+  SeriesTransition change,
+  SeriesRecord target,
+  Map<String, V3Json> records,
+  IdentityGroups groups,
+  List<V3Json> changes,
+  int index,
+) {
+  if (change.action != TransitionAction.supersede ||
+      target.type != 'relationships') {
+    return false;
+  }
+  final replacementId = change.replacement;
+  if (replacementId == null || replacementId == change.target) return false;
+  final nextRow = records[replacementId];
+  if (nextRow == null ||
+      nextRow['section_id'] != change.json['section_id'] ||
+      nextRow['resolved_by'] != null) {
+    return false;
+  }
+  final next = SeriesRecord(nextRow);
+  if (next.type != 'relationships' ||
+      (target.current && !next.current) ||
+      nextRow['category'] != target.json['category']) {
+    return false;
+  }
+  String? canon(String? value) =>
+      value == null ? null : groups.canonical(value);
+  if (canon(nextRow['attributed_to_id']) !=
+      canon(target.json['attributed_to_id'])) {
+    return false;
+  }
+  final sameSource =
+      canon(nextRow['source_id']) == canon(target.json['source_id']);
+  final sameTarget =
+      canon(nextRow['target_id']) == canon(target.json['target_id']);
+  if (sameSource == sameTarget) return false;
+  if (target.explicit && change.json['assertion'] != 'explicit') return false;
+  for (var k = 0; k < changes.length; k++) {
+    if (k == index) continue;
+    final other = changes[k];
+    if (other['target_record_id'] == change.target ||
+        other['replacement_record_id'] == change.target ||
+        other['target_record_id'] == replacementId ||
+        other['replacement_record_id'] == replacementId) {
+      return false;
+    }
+  }
+  return true;
+}
+
+V3Json _rewrittenCrossTargetRelationshipSupersede(V3Json change) => {
+  'reason': 'cross_target_relationship_supersede',
+  'outcome': 'retract',
+  'target': change['target_record_id'],
+  'local_id': change['local_id'],
+  'replacement_record_id': change['replacement_record_id'],
   'evidence': change['evidence'],
 };
 
