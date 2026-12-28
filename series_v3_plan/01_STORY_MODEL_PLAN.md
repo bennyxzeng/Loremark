@@ -1,6 +1,6 @@
 # 第一部分：故事模型后端彻底重构计划（当前实施）
 
-本文件详细规定第一阶段要落地的全部后端设计。为了做到**「完全不背 `2.x` 包袱，同时不弄崩现有手机前端 UI 和 Ask 的编译」**，我们将新后端独立放在干净的 `lib/story_v3/`、`assets/story_v3/` 与 `tool/story_v3/`（并对接 `skills/loremark-batch` / `skills/loremark-analyze` 跑书脚本），直接复用现有的 EPUB 解析器（`StoryBook`）与引文核验底座（`story_quotes.dart`）。
+第一阶段将后端独立放在 `lib/story_v3/`、`assets/story_v3/` 与 `tool/story_v3/`，对接 `skills/loremark-batch` 和 `skills/loremark-analyze`。复用现有 EPUB 解析器 `StoryBook`。V3 的引文检查只允许同段的引号和空白差异，落盘保存原文片段并记录修复。旧版模糊查找可能把引文移到另一段，影响揭晓边界，V3 不沿用该行为。实际命令见 [V3 离线指南](../tool/story_v3/README.md)。
 
 ---
 

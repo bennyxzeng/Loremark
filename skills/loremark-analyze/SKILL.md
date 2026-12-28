@@ -7,6 +7,8 @@ description: Build a Loremark Story Map from local EPUBs with the current assist
 
 Work from the Loremark checkout containing `tool/story_update/` and `assets/story_update/`. Run `flutter pub get` if dependencies are missing. Use the current assistant for reading. A hosted assistant receives the text it reads. Use the local coordinator and offline Dart tools for files and validation. Do not launch model CLIs, use API keys or call `run.dart`.
 
+For explicit Series V3 work or a series with `series.json`, use the [V3 offline guide](../../tool/story_v3/README.md) and skip the 2.x coordinator and packing steps below. For local status, inspection and replay use only the corresponding Dart command. For desktop analysis follow the manual V3 lifecycle, using a fresh reader for each exported chapter, reconciliation packet and briefing. Each reader takes only that request and returns its JSON answer. Keep the scope and omissions visible, and verify with `status` and `replay`. When CLI model calls are explicitly requested, follow [loremark-batch](../loremark-batch/SKILL.md) instead.
+
 ## Choose the workflow
 
 - For a progress check, inspection or packaging request, use only the requested offline operations, even for a batch store. Never resume analysis just to check status.

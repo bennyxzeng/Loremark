@@ -5,14 +5,14 @@ description: Run or resume a Loremark EPUB Story Map through an explicitly reque
 
 # Loremark Batch
 
-Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for serial CLI runs. It handles selection, chapter requests, validation and commits. Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
+Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
 
 ## Identify the run
 
 - For status, inspection or packaging alone, go directly to [offline checks and packaging](../../tool/story_update/README.md#查看进度和打包). These operations need no model login or calls.
 - Use this workflow when the user requests CLI execution or continuation of an existing batch. A client or model name alone is ambiguous. For ordinary analysis in this chat or a desktop continuation, use [loremark-analyze](../loremark-analyze/SKILL.md). Resolve conflicting instructions before sending text.
 - Check the intended EPUB, scope, volume order and existing work. A batch has `batch.json`, a provider journal or `trial.json`. Both workflows can have `progress.json`. With only desktop progress, leave that directory intact. A model comparison can use its committed history as a read-only trial source.
-- Use a new, separate directory under ignored `.scratch/loremark-analyze/` for each volume, model or trial. Keep the original EPUB and complete store. A lone `story_model.json` cannot resume a run.
+- For 2.x use a new, separate directory under ignored `.scratch/loremark-analyze/` for each volume, model or trial. V3 stores several volumes under a single series root. Keep the original EPUB and complete store. A lone `story_model.json` cannot resume a run.
 
 ## Before sending text
 
@@ -28,7 +28,21 @@ Always pass `--provider`. For a new run or trial, set `model_args` in Bash or zs
 
 Use the requested model and effort. If effort is unspecified, omit the effort flag to use the model suffix or the script default of `medium` for Codex and Antigravity. For missing provider or model information, check the current request and saved settings first. Resolve any remaining ambiguity before dispatch.
 
-## Run one operation
+## Series V3
+
+Use the [offline V3 guide](../../tool/story_v3/README.md) to inspect or initialize the series and register the authorized volumes in order. Check `status` and the target IDs before sending text. The series root has `series.json`. Keep the series, batch working directory and any comparison copies separate under ignored `.scratch/loremark-v3/`. The model, authorization and usage checks above apply. Scope the run with `--max-calls`, including chapter drafts, independent reconciliation packets, retries and volume briefings.
+
+```sh
+batch=skills/loremark-batch/scripts/batch_v3.py
+common=(--root="$root" --provider="$provider" --subscription-checked --max-calls="$limit")
+python3 "$batch" run "$work" "${model_args[@]}" "${common[@]}"
+# On a later invocation, resume with the same work directory and series.
+python3 "$batch" resume "$work" "${common[@]}"
+```
+
+Choose one invocation at a time. The default retrieves relevant background without a byte cap. Set `--budget-bytes` only for a deliberate experiment on a new batch. Preserve failed bundles for inspection and check the journal before requesting another model call. Recheck `dart tool/story_v3/cli.dart status --root="$root" --json` and use `replay` to verify saved results. Report actual coverage, model settings, usage and any incomplete stage. V3 is CLI-only. Skip 2.x selection, packing and mobile import.
+
+## Run one 2.x operation
 
 Set `work`, `provider`, `limit` and the relevant paths. Count selections and repairs against the requested call budget. Run only one command below per invocation.
 
