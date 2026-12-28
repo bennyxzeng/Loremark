@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "decisions"
+  ],
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string",
+                "pattern": "^i[1-9][0-9]*$"
+              },
+              {
+                "enum": [
+                  "keep",
+                  "remap",
+                  "downgrade",
+                  "drop"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "minItems": 3,
+            "items": false
+          },
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string",
+                "pattern": "^i[1-9][0-9]*$"
+              },
+              {
+                "enum": [
+                  "transition"
+                ]
+              },
+              {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "enum": [
+                      "supersede",
+                      "retract",
+                      "resolve",
+                      "update_clue"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "enum": [
+                      "explicit",
+                      "inferred"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^p[0-9]{4,}$"
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 300
+                        }
+                      ],
+                      "minItems": 2,
+                      "items": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 2
+                  }
+                ],
+                "minItems": 4,
+                "items": false
+              }
+            ],
+            "minItems": 3,
+            "items": false
+          }
+        ]
+      },
+      "minItems": 1
+    }
+  }
+}
