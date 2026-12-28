@@ -1,3 +1,4 @@
+import 'draft_quotes.dart';
 import 'series_model.dart';
 
 void _check(bool ok, String message) {
@@ -106,8 +107,9 @@ V3Json checkedChapterDraft(
   V3Json draft,
   String sectionId,
   Map<String, String> paragraphs,
-  List<V3Json> repairs,
-) {
+  List<V3Json> repairs, {
+  QuoteRepairOptions? quoteRepair,
+}) {
   _keys(draft, v3DraftTables);
   _check(paragraphs.isNotEmpty, 'Empty chapter');
   for (final id in paragraphs.keys) {
@@ -190,24 +192,54 @@ V3Json checkedChapterDraft(
       row['evidence'] = checked;
       var first = 0;
       var last = 0;
+      var originalLast = 0;
       for (final quote in quotes) {
         _keys(quote, ['section_id', 'paragraph_id', 'quote']);
         _check(
           quote['section_id'] == sectionId,
           '$id: evidence must cite $sectionId',
         );
-        final pid = _text(quote, 'paragraph_id');
+        final originalPid = _text(quote, 'paragraph_id');
+        final originalNumber = paragraph(originalPid);
+        if (originalLast < originalNumber) originalLast = originalNumber;
+        final raw = _text(quote, 'quote');
+        _check(raw.runes.length <= 300, '$id: quote exceeds 300 characters');
+        final exact = _exactSpan(paragraphs[originalPid]!, raw);
+        final repair = exact == null && quoteRepair != null
+            ? repairDraftQuote(
+                quoteRepair,
+                draft,
+                table,
+                row,
+                paragraphs,
+                originalPid,
+                raw,
+              )
+            : null;
+        final pid = repair?.pid ?? originalPid;
+        final span = repair?.text ?? exact;
+        if (span == null || span.runes.length > 300) {
+          throw FormatException(
+            '$id: invalid quote at $sectionId/$originalPid',
+          );
+        }
         final number = paragraph(pid);
         if (first == 0 || first > number) first = number;
         if (last < number) last = number;
-        final raw = _text(quote, 'quote');
-        _check(raw.runes.length <= 300, '$id: quote exceeds 300 characters');
-        final span = _exactSpan(paragraphs[pid]!, raw);
-        if (span == null || span.runes.length > 300) {
-          throw FormatException('$id: invalid quote at $sectionId/$pid');
-        }
-        if (span != raw) {
+        if (span != raw || pid != originalPid) {
           repairs.add({
+            if (quoteRepair != null) ...{
+              'reason': 'quote_repair',
+              'kind': repair == null
+                  ? 'normalized'
+                  : repair.distance == 0
+                  ? 'moved'
+                  : 'snapped',
+              'distance': repair?.distance ?? 0,
+              'moved': pid != originalPid,
+              'snapped': repair != null && repair.distance > 0,
+              'from_paragraph_id': originalPid,
+            },
             'local_id': id,
             'section_id': sectionId,
             'paragraph_id': pid,
@@ -216,8 +248,9 @@ V3Json checkedChapterDraft(
             'to': span,
           });
         }
-        checked.add({...quote, 'quote': span});
+        checked.add({...quote, 'paragraph_id': pid, 'quote': span});
       }
+      _check(last >= originalLast, '$id: quote move would advance visibility');
 
       if (const [
         'names',

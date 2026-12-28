@@ -45,6 +45,8 @@ def parse_args(argv):
     parser.add_argument("--max-calls", required=True, type=int, help="all turns including independent reviews")
     parser.add_argument("--timeout", type=int, default=1800, help="seconds per model call")
     parser.add_argument("--budget-bytes", type=int, help="optional background budget for experiments")
+    parser.add_argument("--quote-moved", choices=("on", "off"), help="adjacent paragraph correction (default on)")
+    parser.add_argument("--quote-snapped", choices=("on", "off"), help="near quotation correction (default on)")
     parser.add_argument("--retry", action="store_true",
                         help="resume only: retry a rejected/uncertain packet or bundle after archiving it")
     args = parser.parse_args(argv)
@@ -134,7 +136,9 @@ def settings(args, status, previous):
     pin = dict(version=3, root=str(args.root), work=str(args.work), scope=scope,
                initial_base=previous.get("initial_base", status["base_sha256"]),
                provider=args.provider, model=model, effort=effort,
-               budget_bytes=args.budget_bytes or previous.get("budget_bytes"))
+               budget_bytes=args.budget_bytes or previous.get("budget_bytes"),
+               quote_repair={key: (value == "on" if value else previous.get("quote_repair", {}).get(key, True))
+                             for key, value in (("moved", args.quote_moved), ("snapped", args.quote_snapped))})
     if (previous or args.command == "resume") and pin != previous:
         raise ValueError("Series, scope or settings changed. Restore the pinned batch before resuming.")
     return pin
@@ -286,7 +290,9 @@ class Batch:
         chapter = self.status["next"] == "chapter"
         kind = self.status["next"]
         exported = dart(self.root, f"export-{kind}", bundle=bundle,
-                        budget_bytes=self.pin["budget_bytes"] if chapter else None)
+                        budget_bytes=self.pin["budget_bytes"] if chapter else None,
+                        **({f"quote_{k}": "on" if v else "off"
+                            for k, v in self.pin["quote_repair"].items()} if chapter else {}))
         if exported["base_sha256"] != self.status["base_sha256"]:
             raise ValueError("Series changed during export.")
         self.log("export", task=task(self.status), metrics=exported["metrics"])
@@ -302,7 +308,8 @@ class Batch:
         self.checkpoint("applying")
         result = dart(self.root, f"apply-{kind}", bundle=bundle)
         self.log("committed", task=task(self.status), base_sha256=result["base_sha256"],
-                 repairs=len(result.get("repairs", [])))
+                 repairs=len(result.get("repairs", [])) +
+                 sum(d["reason"] == "quote_repair" for d in result.get("diagnostics", [])))
         print(f"Committed {task(self.status)}", flush=True)
         return result["base_sha256"]
 

@@ -103,6 +103,7 @@ void main() {
   test('hidden slot conflict, packet-bound supersede and exact merge', () {
     final a = Archive()..entity('c001', '春');
     final old = a.slot('c001', 'role_or_title', '一年级');
+    a.records.last['section_id'] = 'v3.section-001';
     final d = draft({
       'state_slots': [
         ['s', 'c001', 'role_or_title', '二年级', [], ...tail],

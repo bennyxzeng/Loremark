@@ -21,12 +21,16 @@ ChapterRequest chapterRequest({
   required String volumeId,
   V3Json? briefing,
   int? budgetBytes,
+  Set<String>? recentSections,
 }) {
   if (budgetBytes != null && budgetBytes <= 0) {
     throw const FormatException('Expected positive budget');
   }
   final context = _Context(snapshot, volumeId, briefing);
-  context.retrieve(ChapterTerms(paragraphs.values));
+  context.retrieve(
+    ChapterTerms(paragraphs.values),
+    recentSections: recentSections,
+  );
   final bg = context.render(budgetBytes);
   final body = StringBuffer('NEW_SECTION $sectionId\n');
   for (final p in paragraphs.entries) {
@@ -71,7 +75,7 @@ const _headings = {
   'relationships': 'relationships [id,卷/章,源,目标,类,标签,说明,关联]',
   'scenes': 'scenes [id,卷/章,起,止,参与,地点,摘要,接续,钩子]',
   'mysteries': 'mysteries [id,问题,关联,最新线索]',
-  'cold_mysteries': 'cold_mysteries [id,问题]',
+  'cold_mysteries': 'cold_mysteries [id,问题,可选最新线索]',
 };
 
 class _Row {
@@ -110,6 +114,15 @@ bool _echoedQuote(ChapterTerms terms, V3Json scene, Set<String> direct) {
   return false;
 }
 
+final _fate = RegExp(
+  r'生死|死活|战死|阵亡|遇难|幸存|存活|活着|死亡|死了|下落|失踪|去向|alive|surviv|dead|missing|whereabouts',
+  caseSensitive: false,
+);
+final _alive = RegExp(
+  r'存活|活着|幸存|健在|生还|在世|无恙|alive|surviv',
+  caseSensitive: false,
+);
+
 class _Context {
   _Context(this.snapshot, this.volume, this.briefing, {this.refresh = false})
     : index = StoryIndex(snapshot);
@@ -125,6 +138,8 @@ class _Context {
   final echoed = <String>{};
   final organizations = <String>{};
   final bridges = <String>{};
+  final weakMentions = <String>{};
+  final lastKnown = <String>{};
 
   // Only follow an explicit current membership from a named person once.
   // Do not turn the resulting organizations into new scene/relationship seeds.
@@ -157,7 +172,7 @@ class _Context {
   void _hit(String why, Iterable<String> ids) {
     final group = index.expand(ids);
     hits.addAll(group);
-    if (why != 'approximate') strong.addAll(group);
+    if (why != 'approximate' && why != 'repeated_actor') strong.addAll(group);
     (reasons[why] ??= {}).addAll(group);
   }
 
@@ -192,10 +207,20 @@ class _Context {
     }
   }
 
-  void retrieve(ChapterTerms? terms) {
+  void retrieve(ChapterTerms? terms, {Set<String>? recentSections}) {
     final changes = v3Rows(snapshot, 'transitions').where(_inVolume).toList();
     _checkBriefing(changes);
+    final window =
+        recentSections ??
+        ({
+          for (final r in [...v3Rows(snapshot, 'history'), ...changes])
+            if (_inVolume(r)) r['section_id'] as String,
+        }.toList()..sort(compareSeriesSections)).reversed.take(2).toSet();
     for (final t in changes) {
+      if (!refresh &&
+          (!window.contains(t['section_id']) || t['action'] == 'update_clue')) {
+        continue;
+      }
       rows.add(
         _Row('transitions', t['id'], [
           _short(t),
@@ -212,10 +237,21 @@ class _Context {
         final names = e.value
             .where((row) => row['type'] != 'disambiguators')
             .map((row) => row['value'] as String);
-        if (names.any(terms.exact)) {
+        final person = index.entities[e.key]!['kind'] == 'character';
+        final distinctive = names.where(
+          (n) => !person || !weakCharacterName(n),
+        );
+        if (distinctive.any((n) => terms.exact(n, numbered: !person))) {
           _hit('exact', [e.key]);
-        } else if (names.any(terms.approximate)) {
+        } else if (distinctive.any(
+          (n) => terms.approximate(n, numbered: !person),
+        )) {
           _hit('approximate', [e.key]);
+        } else if (person && names.where(weakCharacterName).any(terms.exact)) {
+          // A weak mention alone is insufficient. Repeated independent
+          // uses can recall an optional card without seeding a bridge.
+          weakMentions.add(e.key);
+          if (names.any(terms.repeatedActor)) _hit('repeated_actor', [e.key]);
         }
       }
     }
@@ -237,6 +273,17 @@ class _Context {
         _hit('hook', referencedEntities(scene));
       } else if (terms != null && _echoedQuote(terms, scene, direct)) {
         echoed.add(scene['id']);
+      }
+    }
+    final unknown = <String, List<V3Json>>{};
+    for (final row in index.records.values) {
+      if (row['type'] != 'mysteries' || !_fate.hasMatch(row['question'])) {
+        continue;
+      }
+      for (final id in index.expand(
+        (row['related_entity_ids'] as List).cast<String>(),
+      )) {
+        (unknown[id] ??= []).add(row);
       }
     }
     for (final row in index.records.values) {
@@ -263,11 +310,24 @@ class _Context {
               !(refresh && _inVolume(row))) {
             continue;
           }
+          final doubts = [
+            if (row['slot'] == 'vital_status' && _alive.hasMatch(row['value']))
+              for (final q in unknown[fact.subject] ?? const <V3Json>[])
+                if (compareSeriesSections(q['section_id'], fact.sectionId) >
+                        0 ||
+                    (q['section_id'] == fact.sectionId &&
+                        paragraphNumber(q['visible_from_paragraph_id']) >=
+                            paragraphNumber(row['visible_from_paragraph_id'])))
+                  q['id'],
+          ];
+          if (doubts.isNotEmpty) lastKnown.add(fact.id);
           cells = [
             ...base,
             fact.subject,
             row['slot'],
-            row['value'],
+            doubts.isNotEmpty
+                ? "仅为当时记录（${row['value']}），另有相关疑点，请核对${doubts.join('、')}"
+                : row['value'],
             row['related_entity_ids'],
           ];
         case 'core_traits':
@@ -322,14 +382,19 @@ class _Context {
           if (!keep) priority = recent ? 1 : 2;
         case 'mysteries':
           cells = [fact.id, row['question']];
+          final clue = row['latest_clue'] as V3Json?;
           if (pinned || related || refresh) {
-            final clue = row['latest_clue'] as V3Json?;
             cells.addAll([
               row['related_entity_ids'],
               if (clue != null) [clue['description'], ...qualifiers(clue)],
             ]);
           } else {
             table = 'cold_mysteries';
+            // No update_clue in the chapter change list. Carry the latest
+            // clue here too, without granting access to omitted entity IDs.
+            if (clue != null) {
+              cells.add([clue['description'], ...qualifiers(clue)]);
+            }
             priority = 5;
             refs.clear();
           }
@@ -435,6 +500,11 @@ class _Context {
         'by_class': metrics,
         'soft_budget_bytes': budget,
         'over_budget_bytes': budget == null ? 0 : max(0, bytes - budget),
+        'weak_name_mentions': weakMentions.toList(),
+        'corroborated_weak_mentions': weakMentions
+            .intersection(strong)
+            .toList(),
+        'last_known_vital_ids': lastKnown.where(visible.contains).toList(),
         'matched_entities': {
           for (final e in reasons.entries) e.key: e.value.toList(),
         },

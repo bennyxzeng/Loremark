@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'compact_codec.dart';
+import 'draft_quotes.dart';
 import 'series_model.dart';
 import 'series_validation.dart';
 import 'story_matching.dart';
@@ -22,20 +23,26 @@ List<_Issue> _preflight(
   String section,
   Map<String, String> paragraphs,
   List<V3Json> diagnostics,
+  QuoteRepairOptions quoteRepair,
 ) {
-  final changes = v3Rows(draft, 'transitions');
+  final raw = v3Rows(draft, 'transitions');
   final checked = checkedChapterDraft(
     {
       ...draft,
       'transitions': [
-        for (final t in changes)
+        for (final t in raw)
           _premature(t) ? {...t, 'action': 'update_clue'} : t,
       ],
     },
     section,
     paragraphs,
-    [],
+    diagnostics,
+    quoteRepair: quoteRepair,
   );
+  // Work with the corrected citations everywhere, including topic scoring,
+  // packet selection, review, merge and the archived adjudicated draft.
+  draft.addAll(checked);
+  final changes = v3Rows(draft, 'transitions');
   final kinds = {
     for (final e in index.entities.values)
       if (visible.contains(e['id'])) e['id'] as String: e['kind'] as String,
@@ -72,8 +79,10 @@ List<_Issue> _preflight(
   final ignored = <String>{};
   for (final (i, t) in v3Rows(checked, 'transitions').indexed) {
     final original = changes[i];
+    if (_premature(raw[i])) original['action'] = 'resolve';
     final change = SeriesTransition({
       ...t,
+      if (_premature(original)) 'action': 'update_clue',
       'section_id': section,
       'id': t['local_id'],
     });
@@ -86,20 +95,44 @@ List<_Issue> _preflight(
     if (change.replacement case String id) {
       _require(replacements.add(id), 'Reused replacement $id');
     }
-    if (_canRewriteCrossTargetRelationshipSupersede(
+    final relationship = _relationshipConflict(
       change,
       SeriesRecord(old),
       records,
       groups,
       changes,
       i,
-    )) {
-      changes[i] = {
-        ...original,
-        'action': 'retract',
-        'replacement_record_id': null,
-      };
-      diagnostics.add(_rewrittenCrossTargetRelationshipSupersede(original));
+    );
+    if (relationship != null) {
+      diagnostics.add({
+        'reason': relationship,
+        'outcome': relationship == 'cross_speaker_supersede'
+            ? 'keep'
+            : 'review',
+        'target': change.target,
+        'local_id': original['local_id'],
+        'replacement_record_id': change.replacement,
+        'evidence': original['evidence'],
+      });
+      if (relationship == 'cross_speaker_supersede') {
+        ignored.add(original['local_id']);
+      } else {
+        final proposed = v3Rows(
+          draft,
+          'relationships',
+        ).singleWhere((r) => r['local_id'] == change.replacement);
+        issues.add(
+          _Issue(
+            'relationship_change',
+            'relationships',
+            proposed,
+            old,
+            ['keep', 'transition'],
+            transitions: ['retract'],
+            discard: original,
+          ),
+        );
+      }
       continue;
     }
     final strong = transitionStrengthSufficient(
@@ -116,7 +149,43 @@ List<_Issue> _preflight(
       );
       continue;
     }
-    if (strong) continue;
+    if (strong) {
+      if (_priorSlot(old, section)) {
+        _require(
+          changes.where((r) => r['target_record_id'] == change.target).length ==
+              1,
+          'Cannot isolate cross-volume change to ${change.target}',
+        );
+        if (change.action == TransitionAction.supersede) {
+          final slot = v3Rows(
+            draft,
+            'state_slots',
+          ).singleWhere((r) => r['local_id'] == change.replacement);
+          issues.add(_chronology(index, draft, slot, old, original));
+        } else {
+          _require(
+            !v3Rows(draft, 'state_slots').any(
+              (r) =>
+                  r['temporal_context'] == 'current' &&
+                  _sameDimension('state_slots', r, old, index),
+            ),
+            'Use supersede for a cross-volume slot replacement',
+          );
+          issues.add(
+            _Issue(
+              'chronology',
+              'transitions',
+              original,
+              old,
+              ['keep', 'transition'],
+              transitions: ['retract'],
+              discard: original,
+            ),
+          );
+        }
+      }
+      continue;
+    }
     _require(
       index.records.containsKey(change.target) &&
           changes.where((r) => r['target_record_id'] == change.target).length ==
@@ -152,7 +221,7 @@ V3Json _ignoredRetraction(V3Json change) => {
   'evidence': change['evidence'],
 };
 
-bool _canRewriteCrossTargetRelationshipSupersede(
+String? _relationshipConflict(
   SeriesTransition change,
   SeriesRecord target,
   Map<String, V3Json> records,
@@ -162,34 +231,34 @@ bool _canRewriteCrossTargetRelationshipSupersede(
 ) {
   if (change.action != TransitionAction.supersede ||
       target.type != 'relationships') {
-    return false;
+    return null;
   }
   final replacementId = change.replacement;
-  if (replacementId == null || replacementId == change.target) return false;
+  if (replacementId == null || replacementId == change.target) return null;
   final nextRow = records[replacementId];
   if (nextRow == null ||
       nextRow['section_id'] != change.json['section_id'] ||
       nextRow['resolved_by'] != null) {
-    return false;
+    return null;
   }
   final next = SeriesRecord(nextRow);
   if (next.type != 'relationships' ||
       (target.current && !next.current) ||
       nextRow['category'] != target.json['category']) {
-    return false;
+    return null;
   }
   String? canon(String? value) =>
       value == null ? null : groups.canonical(value);
-  if (canon(nextRow['attributed_to_id']) !=
-      canon(target.json['attributed_to_id'])) {
-    return false;
-  }
+  final sameSpeaker = canon(next.speaker) == canon(target.speaker);
   final sameSource =
       canon(nextRow['source_id']) == canon(target.json['source_id']);
   final sameTarget =
       canon(nextRow['target_id']) == canon(target.json['target_id']);
-  if (sameSource == sameTarget) return false;
-  if (target.explicit && change.json['assertion'] != 'explicit') return false;
+  // One endpoint OR the perspective may change, never both. A change
+  // between perspectives can only be ignored for independently valid rows.
+  if (sameSpeaker ? sameSource == sameTarget : !(sameSource && sameTarget)) {
+    return null;
+  }
   for (var k = 0; k < changes.length; k++) {
     if (k == index) continue;
     final other = changes[k];
@@ -197,20 +266,36 @@ bool _canRewriteCrossTargetRelationshipSupersede(
         other['replacement_record_id'] == change.target ||
         other['target_record_id'] == replacementId ||
         other['replacement_record_id'] == replacementId) {
-      return false;
+      return null;
     }
   }
-  return true;
+  return sameSpeaker
+      ? 'cross_target_relationship_supersede'
+      : 'cross_speaker_supersede';
 }
 
-V3Json _rewrittenCrossTargetRelationshipSupersede(V3Json change) => {
-  'reason': 'cross_target_relationship_supersede',
-  'outcome': 'retract',
-  'target': change['target_record_id'],
-  'local_id': change['local_id'],
-  'replacement_record_id': change['replacement_record_id'],
-  'evidence': change['evidence'],
-};
+bool _priorSlot(V3Json old, String section) =>
+    old['type'] == 'state_slots' &&
+    (old['section_id'] as String).split('.').first != section.split('.').first;
+
+_Issue _chronology(
+  StoryIndex index,
+  V3Json draft,
+  V3Json row,
+  V3Json old, [
+  V3Json? transition,
+]) {
+  _checkSlotIsolation(index, draft, row, old, transition);
+  return _Issue(
+    'chronology',
+    'state_slots',
+    row,
+    old,
+    ['keep', 'past', 'transition'],
+    transitions: ['supersede'],
+    discard: transition,
+  );
+}
 
 _Issue _weakSlot(
   StoryIndex index,
@@ -219,6 +304,25 @@ _Issue _weakSlot(
   V3Json old, [
   V3Json? transition,
 ]) {
+  _checkSlotIsolation(index, draft, row, old, transition);
+  return _Issue(
+    'weak_replacement',
+    'state_slots',
+    row,
+    old,
+    ['keep', 'transition'],
+    transitions: ['retract'],
+    discard: transition,
+  );
+}
+
+void _checkSlotIsolation(
+  StoryIndex index,
+  V3Json draft,
+  V3Json row,
+  V3Json old,
+  V3Json? transition,
+) {
   // Removing the paired transition must not let another proposed value
   // slip through the handled-target filter when the old slot is withdrawn.
   for (final other in v3Rows(draft, 'state_slots')) {
@@ -240,15 +344,6 @@ _Issue _weakSlot(
       "Cannot discard ${row['local_id']} for ${old['id']}: referenced by ${other['local_id']}",
     );
   }
-  return _Issue(
-    'weak_replacement',
-    'state_slots',
-    row,
-    old,
-    ['keep', 'transition'],
-    transitions: ['retract'],
-    discard: transition,
-  );
 }
 
 class _Issue {
@@ -264,11 +359,13 @@ class _Issue {
     this.exposure,
     this.discard,
     this.score = 0,
+    this.topical,
   });
   final String kind, table;
   final V3Json draft, old;
   final List<String> actions, transitions;
   final int overlap, score;
+  final int? topical;
   final String? exposure;
   final V3Json? discard;
   final List<V3Json> labels;
@@ -292,8 +389,10 @@ class _Issue {
         for (final action in transitions)
           action: [
             'explicit',
-            if (action == 'update_clue' ||
-                (action != 'resolve' && old['assertion'] != 'explicit'))
+            if (kind != 'relationship_change' &&
+                kind != 'chronology' &&
+                (action == 'update_clue' ||
+                    (action != 'resolve' && old['assertion'] != 'explicit')))
               'inferred',
           ],
       },
@@ -320,7 +419,11 @@ Iterable<_Issue> _collisions(StoryIndex index, V3Json draft) sync* {
           if (a['type'] == 'disambiguators' || b['type'] == 'disambiguators') {
             return false;
           }
-          return similarNames(a['value'], b['value']);
+          return similarNames(
+            a['value'],
+            b['value'],
+            numbered: entity['kind'] != 'character',
+          );
         }),
       );
       if (overlap) {
@@ -469,12 +572,18 @@ List<_Issue> _issues(
   Set<String> visible,
   Set<String> cold,
   List<_Issue> repairs,
+  String section,
+  List<V3Json> diagnostics,
   V3Json? metrics,
 ) {
   final candidatesSeen = <String>{};
   final result = [..._collisions(index, draft), ...repairs];
   final changes = v3Rows(draft, 'transitions');
-  final handled = changes.map((t) => t['target_record_id']).toSet();
+  final handled = {
+    for (final t in changes) t['target_record_id'],
+    for (final d in diagnostics)
+      if (d['reason'] == 'cross_speaker_supersede') d['target'],
+  };
   final byEntity = <String, List<V3Json>>{};
   final byPhrase = <String, List<V3Json>>{};
   for (final old in index.records.values) {
@@ -491,7 +600,8 @@ List<_Issue> _issues(
   final best = <String, _Issue>{};
   final isolated = {
     for (final issue in repairs)
-      if (issue.kind == 'weak_replacement') issue.local,
+      if (issue.kind == 'weak_replacement' || issue.kind == 'chronology')
+        issue.local,
   };
   for (final table in v3RecordTables) {
     for (final row in v3Rows(draft, table)) {
@@ -516,6 +626,9 @@ List<_Issue> _issues(
             "Unsafe weak replacement ${row['local_id']} for ${fact.id}",
           );
           best[fact.id] = _weakSlot(index, draft, row, old);
+          isolated.add(row['local_id']);
+        } else if (_priorSlot(old, section)) {
+          best[fact.id] = _chronology(index, draft, row, old);
           isolated.add(row['local_id']);
         } else {
           best[fact.id] = _Issue(
@@ -619,6 +732,7 @@ List<_Issue> _issues(
           transitions: actions,
           overlap: shared.length,
           score: score,
+          topical: topical,
           exposure: expanded
               ? 'expanded'
               : cold.contains(fact.id)
@@ -662,14 +776,21 @@ class DraftAudit {
     this._draft,
     this._section,
     this._paragraphs,
+    this._index,
+    this._issues,
+    this._briefing,
     this.diagnostics,
-    this.packets,
-  );
+  ) {
+    packets = [if (_issues.isNotEmpty) _packet(this, _issues)];
+  }
   final V3Json _draft;
+  final V3Json? _briefing;
+  final StoryIndex _index;
+  final List<_Issue> _issues;
   final String _section;
   final Map<String, String> _paragraphs;
   final List<V3Json> diagnostics;
-  final List<V3Json> packets;
+  late final List<V3Json> packets;
 }
 
 DraftAudit auditDraft({
@@ -680,12 +801,11 @@ DraftAudit auditDraft({
   required Set<String> visibleIds,
   Set<String> coldMysteryIds = const {},
   V3Json? metrics,
+  V3Json? briefing,
+  QuoteRepairOptions quoteRepair = const QuoteRepairOptions(),
 }) {
   final index = StoryIndex(snapshot);
-  final working = {
-    ...draft,
-    'transitions': v3Rows(draft, 'transitions').toList(),
-  };
+  final working = V3Json.of(draft);
   final diagnostics = <V3Json>[];
   final repairs = _preflight(
     index,
@@ -694,6 +814,7 @@ DraftAudit auditDraft({
     sectionId,
     paragraphs,
     diagnostics,
+    quoteRepair,
   );
   final issues = _issues(
     index,
@@ -701,12 +822,37 @@ DraftAudit auditDraft({
     visibleIds,
     coldMysteryIds,
     repairs,
+    sectionId,
+    diagnostics,
     metrics,
   );
-  return DraftAudit._(working, sectionId, paragraphs, diagnostics, [
-    if (issues.isNotEmpty)
-      _packet(issues, index, working, sectionId, paragraphs),
-  ]);
+  // A resolved scene remains addressable. Just as in chapter retrieval,
+  // an intervening change still invalidates briefing items relying on it.
+  if (briefing != null) {
+    final volume = sectionId.split('.').first;
+    final changed = {
+      for (final t in v3Rows(snapshot, 'transitions'))
+        if ((t['section_id'] as String).startsWith('$volume.'))
+          t['target_record_id'],
+    };
+    briefing = {
+      for (final key in v3BriefingKeys)
+        key: [
+          for (final item in v3Rows(briefing, key))
+            if (!(item['supporting_record_ids'] as List).any(changed.contains))
+              item,
+        ],
+    };
+  }
+  return DraftAudit._(
+    working,
+    sectionId,
+    paragraphs,
+    index,
+    issues,
+    briefing,
+    diagnostics,
+  );
 }
 
 final _movement = RegExp(
@@ -741,19 +887,21 @@ Iterable<String> _citations(V3Json row) sync* {
   }
 }
 
-V3Json _packet(
-  List<_Issue> issues,
-  StoryIndex index,
-  V3Json draft,
-  String sectionId,
-  Map<String, String> paragraphs,
-) {
+V3Json _packet(DraftAudit audit, List<_Issue> issues) {
+  final index = audit._index, draft = audit._draft, sectionId = audit._section;
+  final paragraphs = audit._paragraphs, briefing = audit._briefing;
+  final corrected = {
+    for (final d in audit.diagnostics)
+      if (d['moved'] == true || d['snapped'] == true) d['paragraph_id'],
+  };
   final pids = paragraphs.keys.toList();
   final offsets = {for (final (i, id) in pids.indexed) id: i};
   final selected = <String>{};
   final disputes = <V3Json>[];
   final cards = <String>{};
   final places = <String>{};
+  final participants = <String>{};
+  final timeline = <String>{};
   final proposed = <String, V3Json>{}, archive = <String, V3Json>{};
   final scenes = v3Rows(
     draft,
@@ -775,11 +923,19 @@ V3Json _packet(
     void around(String pid) {
       final pos = offsets[pid]!;
       // Do not authorize neighboring text across a change of scene.
-      final scene = issue.weakLocation
-          ? ownerScenes.where((s) => inScene(s, pid)).firstOrNull
-          : null;
+      final guard =
+          corrected.contains(pid) ||
+          issue.kind == 'relationship_change' ||
+          issue.kind == 'chronology';
+      final boundaries = guard
+          ? v3Rows(draft, 'scenes')
+          : issue.weakLocation
+          ? ownerScenes
+          : const <V3Json>[];
       for (var k = max(0, pos - 2); k <= min(pids.length - 1, pos + 2); k++) {
-        if (scene == null || inScene(scene, pids[k])) allowed.add(pids[k]);
+        if (boundaries.every((s) => inScene(s, pid) == inScene(s, pids[k]))) {
+          allowed.add(pids[k]);
+        }
       }
     }
 
@@ -793,6 +949,47 @@ V3Json _packet(
     for (final row in [issue.draft, ...issue.labels, ?issue.discard]) {
       propose(row);
       _citations(row).forEach(around);
+    }
+    if (issue.kind == 'relationship_change') {
+      for (final row in [issue.old, issue.draft]) {
+        for (final id in referencedEntities(row)) {
+          if (index.entities.containsKey(id)) {
+            cards.add(id);
+          } else {
+            participants.add(id);
+          }
+        }
+      }
+    }
+    if (_priorSlot(issue.old, sectionId)) {
+      // Temporal context is read-only: never pass it through around().
+      final actors = index.expand([issue.old['entity_id']]);
+      final anchors = {
+        ..._citations(issue.draft),
+        if (issue.discard != null) ..._citations(issue.discard!),
+      };
+      for (final s in v3Rows(draft, 'scenes')) {
+        if (anchors.any((id) => inScene(s, id))) propose(s);
+      }
+      for (final s in index.records.values.toList().reversed) {
+        if (s['type'] == 'scenes' &&
+            s['temporal_context'] == 'current' &&
+            (s['participant_ids'] as List).any(actors.contains)) {
+          timeline.add("${s['section_id']} ${s['summary']}");
+          break;
+        }
+      }
+      if (briefing != null) {
+        for (final key in v3BriefingKeys) {
+          for (final item in v3Rows(briefing, key)) {
+            final ids = (item['supporting_record_ids'] as List).cast<String>();
+            if (ids.contains(issue.target) &&
+                ids.every(index.records.containsKey)) {
+              timeline.add(item['text']);
+            }
+          }
+        }
+      }
     }
     if (issue.kind == 'weak_replacement') {
       final names = {
@@ -924,6 +1121,12 @@ V3Json _packet(
     '草稿 ${jsonEncode(proposed.values.toList())}',
     '旧记录 ${jsonEncode(archive.values.toList())}',
     '名册 ${jsonEncode(cards.map(index.card).toList())}',
+    if (timeline.isNotEmpty) '时序参考（不可作引文） ${jsonEncode(timeline.toList())}',
+    if (participants.isNotEmpty)
+      '本章关系名册 ${jsonEncode([
+        for (final label in v3Rows(draft, 'names'))
+          if (participants.contains(label['entity_id'])) [label['entity_id'], label['value']],
+      ])}',
     if (locationCards.isNotEmpty) '本章地点名册 ${jsonEncode(locationCards)}',
     for (final id in ids) '$id ${paragraphs[id]}',
   ].join('\n');
@@ -935,6 +1138,66 @@ V3Json _packet(
   };
 }
 
+/// Measure the actual winning witness per target. Only the simulated
+/// requests are filtered and renumbered. Never reuse a model decision by
+/// projected packet position, or change the real authorization lists.
+V3Json _topicalReport(
+  DraftAudit audit,
+  Map<String, String> decisions,
+  Map<String, String> outcomes,
+) {
+  final rows = <V3Json>[];
+  for (final (i, issue) in audit._issues.indexed) {
+    final id = 'i${i + 1}';
+    rows.add({
+      'id': id,
+      'kind': issue.kind,
+      'target': issue.target,
+      'table': issue.table,
+      'local_id': issue.local,
+      'exposure': issue.exposure,
+      'topical': issue.topical,
+      'decision': decisions[id],
+      'outcome': outcomes[id],
+    });
+  }
+  final thresholds = <String, V3Json>{};
+  for (final threshold in [3, 4, 5]) {
+    final keep = <_Issue>[], missed = <String>[];
+    for (final (i, issue) in audit._issues.indexed) {
+      if (issue.kind == 'related_open' &&
+          issue.exposure == 'expanded' &&
+          issue.topical! < threshold) {
+        if (rows[i]['outcome'] != 'keep') missed.add(issue.target);
+      } else {
+        keep.add(issue);
+      }
+    }
+    final projected = keep.isEmpty
+        ? ''
+        : keep.length == rows.length
+        ? audit.packets.single['request'] as String
+        : _packet(audit, keep)['request'] as String;
+    thresholds[threshold.toString()] = {
+      'issue_count': keep.length,
+      'packet_count': keep.isEmpty ? 0 : 1,
+      'request_bytes': utf8.encode(projected).length,
+      'missed_targets': missed,
+    };
+  }
+  return {
+    'section_id': audit._section,
+    'issue_count': rows.length,
+    'packet_count': audit.packets.length,
+    'request_bytes': audit.packets.fold<int>(
+      0,
+      (n, p) => n + utf8.encode(p['request']).length,
+    ),
+    'issues': rows,
+    'thresholds': thresholds,
+  };
+}
+
 /// Decisions carry neither a free-form target nor an arbitrary replacement.
 /// Both are taken from one server-generated issue in this specific packet.
 ({
@@ -942,12 +1205,14 @@ V3Json _packet(
   Map<String, String> entityRemap,
   Set<String> visibleIds,
   List<V3Json> diagnostics,
+  V3Json topical,
 })
 reconcileDraft({required DraftAudit audit, required List<V3Json> answers}) {
   final draft = audit._draft,
       packets = audit.packets,
       sectionId = audit._section;
   final diagnostics = [...audit.diagnostics];
+  final decisions = <String, String>{}, outcomes = <String, String>{};
   _require(packets.length == answers.length, 'Expected one answer per packet');
   final result = <String, dynamic>{
     for (final t in v3DraftTables) t: v3Rows(draft, t).map(V3Json.of).toList(),
@@ -977,8 +1242,32 @@ reconcileDraft({required DraftAudit audit, required List<V3Json> answers}) {
       final id = issue['local_id'] as String;
       final target = issue['target'] as String;
       final arg = choice[2];
+      decisions[choice[0]] = outcomes[choice[0]] = choice[1];
       if (choice[1] != 'transition') {
         _require(arg == null, 'Expected null argument');
+      }
+      if (issue['discard_transition'] case String prior) {
+        v3Rows(
+          result,
+          'transitions',
+        ).removeWhere((r) => r['local_id'] == prior);
+      }
+      if (issue['kind'] == 'chronology' ||
+          issue['kind'] == 'relationship_change') {
+        if (issue['kind'] == 'chronology' &&
+            issue['table'] == 'state_slots' &&
+            choice[1] == 'keep') {
+          v3Rows(result, 'state_slots').removeWhere((r) => r['local_id'] == id);
+        }
+        diagnostics.add({
+          'reason': issue['kind'],
+          'local_id': id,
+          'target': target,
+          'transition_id': ?issue['discard_transition'],
+          'outcome': choice[1] == 'transition'
+              ? (issue['transitions'] as List).single
+              : choice[1],
+        });
       }
       if (issue['kind'] == 'weak_replacement') {
         final discarded = v3Rows(
@@ -987,10 +1276,6 @@ reconcileDraft({required DraftAudit audit, required List<V3Json> answers}) {
         ).singleWhere((r) => r['local_id'] == id);
         v3Rows(result, 'state_slots').remove(discarded);
         final prior = issue['discard_transition'];
-        v3Rows(
-          result,
-          'transitions',
-        ).removeWhere((r) => r['local_id'] == prior);
         diagnostics.add({
           'reason': 'weak_replacement',
           'target': target,
@@ -1007,6 +1292,10 @@ reconcileDraft({required DraftAudit audit, required List<V3Json> answers}) {
       switch (choice[1]) {
         case 'keep':
           continue;
+        case 'past':
+          v3Rows(result, 'state_slots').singleWhere(
+            (r) => r['local_id'] == id,
+          )['temporal_context'] = 'past';
         case 'remap':
           _require(!remap.containsKey(id), 'Cannot remap $id twice');
           remap[id] = target;
@@ -1022,6 +1311,7 @@ reconcileDraft({required DraftAudit audit, required List<V3Json> answers}) {
             'transitions',
           ).singleWhere((r) => r['local_id'] == id);
           downgraded['action'] = 'update_clue';
+          outcomes[choice[0]] = 'update_clue';
           diagnostics.add({
             'reason': 'premature_resolve',
             'local_id': id,
@@ -1075,12 +1365,17 @@ reconcileDraft({required DraftAudit audit, required List<V3Json> answers}) {
           );
           if (!(issue['assertions'][arg[0]] as List).contains(arg[2])) {
             _require(
-              arg[0] == 'retract' && arg[2] == 'inferred',
+              issue['kind'] != 'relationship_change' &&
+                  issue['kind'] != 'chronology' &&
+                  arg[0] == 'retract' &&
+                  arg[2] == 'inferred',
               'Insufficient evidence for ${choice[0]}',
             );
             diagnostics.add(_ignoredRetraction(change));
+            outcomes[choice[0]] = 'keep';
             continue;
           }
+          outcomes[choice[0]] = arg[0];
           v3Rows(result, 'transitions').add(change);
           extra.add(target);
       }
@@ -1092,5 +1387,6 @@ reconcileDraft({required DraftAudit audit, required List<V3Json> answers}) {
     entityRemap: remap,
     visibleIds: extra,
     diagnostics: diagnostics,
+    topical: _topicalReport(audit, decisions, outcomes),
   );
 }

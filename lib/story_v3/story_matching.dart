@@ -18,27 +18,52 @@ Set<String> namePairs(String text) {
 /// different parts of the book toward the same fuzzy hit.
 class ChapterTerms {
   ChapterTerms(Iterable<String> paragraphs)
-    : text = paragraphs.map(normalizedName).join('\n') {
+    : _raw = paragraphs.join('\n'),
+      text = paragraphs.map(normalizedName).join('\n') {
     for (final p in text.split('\n')) {
       for (final pair in namePairs(p)) {
         (occurrences[pair] ??= {}).add(p);
       }
     }
   }
-  final String text;
-  final occurrences = <String, Set<String>>{};
-  bool exact(String term) {
-    final key = normalizedName(term);
-    return key.isNotEmpty && text.contains(key);
+  final String text, _raw;
+
+  /// Independent mentions as speaker or actor, never substrings in prose.
+  bool repeatedActor(String name) {
+    if (name.runes.length != 1) return false;
+    final actor = RegExp(
+      r'(?:^|[^\p{L}\p{N}])' +
+          RegExp.escape(name) +
+          r'(?=说|答|问|道|笑|喊|叫|走|站|看|听|点头|摇头|转身|开口|[，。！？：、]|$)',
+      unicode: true,
+      multiLine: true,
+    );
+    return actor.allMatches(_raw).take(2).length == 2;
   }
 
-  bool approximate(String term) {
+  final occurrences = <String, Set<String>>{};
+  late final _numbered = _normalizeNumbers(text);
+  bool exact(String term, {bool numbered = false}) {
+    final key = normalizedName(term);
+    if (key.isEmpty) return false;
+    if (numbered && _hasNumber(key)) {
+      return _numbered.contains(_normalizeNumbers(key));
+    }
+    return text.contains(key);
+  }
+
+  bool approximate(String term, {bool numbered = false}) {
     final key = normalizedName(term);
     if (key.runes.length < 3) return false;
     final pairs = namePairs(key);
+    final wanted = numbered ? _extractNumbers(key) : const <BigInt>[];
     final counts = <String, int>{};
     for (final pair in pairs) {
       for (final p in occurrences[pair] ?? const <String>{}) {
+        if (wanted.isNotEmpty) {
+          final numbers = _extractNumbers(p);
+          if (numbers.isNotEmpty && !wanted.every(numbers.contains)) continue;
+        }
         final hits = counts[p] = (counts[p] ?? 0) + 1;
         if (hits * 2 >= pairs.length && (hits >= 2 || key.runes.length == 3)) {
           return true;
@@ -188,12 +213,35 @@ BigInt _parseNumberToken(String token) {
   return total + section + current;
 }
 
+// A numeral inside a personal name (百合, 千夏, 一郎) is not a unit
+// identifier. Restrict normalization to ordinals, labeled numbers and units.
+final _numberedSuffix = RegExp(
+  r'^(?:号|號|年|班|区|區|队|隊|师|師|军|軍|团|團|旅|营|连|排|大军|大軍|室|楼|路|舰|艦|st|nd|rd|th)',
+);
+final _numberedPrefix = RegExp(
+  r'(?:第|编号|編號|squad|squadron|unit|sector|division|room|no)$',
+);
+
+bool _identifier(String text, Match m) =>
+    _numberedPrefix.hasMatch(text.substring(max(0, m.start - 8), m.start)) ||
+    _numberedSuffix.hasMatch(
+      text.substring(m.end, min(text.length, m.end + 2)),
+    );
+
+bool _hasNumber(String text) =>
+    _numberToken.allMatches(text).any((m) => _identifier(text, m));
+
+String _normalizeNumbers(String text) => text.replaceAllMapped(
+  _numberToken,
+  (m) => _identifier(text, m) ? _parseNumberToken(m[0]!).toString() : m[0]!,
+);
+
 List<BigInt> _extractNumbers(String text) => [
   for (final match in _numberToken.allMatches(text))
-    _parseNumberToken(match[0]!),
+    if (_identifier(text, match)) _parseNumberToken(match[0]!),
 ];
 
-bool _hasDistinctNumbers(String a, String b) {
+bool _distinctNumbers(String a, String b) {
   final left = _extractNumbers(a);
   if (left.isEmpty) return false;
   final right = _extractNumbers(b);
@@ -204,13 +252,49 @@ bool _hasDistinctNumbers(String a, String b) {
   return false;
 }
 
+bool weakCharacterName(String value) {
+  final name = normalizedName(value);
+  return name.runes.length <= 1 ||
+      const {
+        '队长',
+        '副队长',
+        '班长',
+        '长官',
+        '上官',
+        '老师',
+        '校长',
+        '医生',
+        '先生',
+        '小姐',
+        '母亲',
+        '父亲',
+        '哥哥',
+        '姐姐',
+        '弟弟',
+        '妹妹',
+        '少年',
+        '少女',
+        '男人',
+        '女人',
+        'captain',
+        'commander',
+        'teacher',
+        'doctor',
+      }.contains(name);
+}
+
 /// Additional pairwise test for proposed names. Never merge on this score.
-bool similarNames(String a, String b) {
-  final x = normalizedName(a);
-  final y = normalizedName(b);
+bool similarNames(String a, String b, {bool numbered = true}) {
+  var x = normalizedName(a);
+  var y = normalizedName(b);
   if (x.isEmpty || y.isEmpty) return false;
   if (x == y) return true;
-  if (_hasDistinctNumbers(a, b)) return false;
+  if (numbered) {
+    if (_distinctNumbers(x, y)) return false;
+    x = _normalizeNumbers(x);
+    y = _normalizeNumbers(y);
+    if (x == y) return true;
+  }
   final left = x.runes.toList(), right = y.runes.toList();
   if (min(left.length, right.length) < 3) return false;
   final limit = max(left.length, right.length);

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:loremark/story_v3/compact_codec.dart';
 import 'package:loremark/story_v3/conflict_auditor.dart';
 import 'package:loremark/story_v3/context_retriever.dart';
+import 'package:loremark/story_v3/draft_quotes.dart';
 import 'package:loremark/story_v3/series_files.dart';
 import 'package:loremark/story_v3/series_model.dart';
 import 'package:loremark/story_v3/series_store.dart';
@@ -39,7 +40,11 @@ class SeriesBundle {
     return parseObject(text, name);
   }
 
-  V3Json execute(String command, {int? budgetBytes}) {
+  V3Json execute(
+    String command, {
+    int? budgetBytes,
+    QuoteRepairOptions quoteRepair = const QuoteRepairOptions(),
+  }) {
     final create = command.startsWith('export-');
     final chapter = !command.endsWith('briefing');
     if (session.next != (chapter ? 'chapter' : 'briefing')) {
@@ -51,6 +56,9 @@ class SeriesBundle {
         throw const FormatException('Stale base. Export the current request.');
       }
       budgetBytes = manifest['budget_bytes'];
+      if (chapter) {
+        quoteRepair = QuoteRepairOptions.fromJson(manifest['quote_repair']);
+      }
     } else if (!_file('manifest.json').existsSync() &&
         dir.existsSync() &&
         dir.listSync().any((e) => e.path != _file('request.txt').path)) {
@@ -68,6 +76,7 @@ class SeriesBundle {
         volumeId: volume,
         briefing: session.priorBriefing,
         budgetBytes: budgetBytes,
+        recentSections: session.recentSections,
       );
       _visible = r.visibleIds;
       request = r.request;
@@ -96,6 +105,7 @@ class SeriesBundle {
       'request_sha256': textHash(request),
       if (section != null) 'input_sha256': session.inputHash(section),
       'budget_bytes': budgetBytes,
+      if (chapter) 'quote_repair': quoteRepair.toJson(),
       'metrics': metrics,
       'coverage': session.coverage,
       'partial_volumes': partial,
@@ -112,10 +122,14 @@ class SeriesBundle {
         artifacts: _files,
       );
     }
-    return _audit(section!, create: command == 'audit-draft');
+    return _audit(section!, quoteRepair, create: command == 'audit-draft');
   }
 
-  V3Json _audit(String section, {required bool create}) {
+  V3Json _audit(
+    String section,
+    QuoteRepairOptions quoteRepair, {
+    required bool create,
+  }) {
     const draftName = 'draft_answer.json';
     final draft = decodeChapter(_answer(draftName), section);
     final auditMetrics = <String, dynamic>{};
@@ -127,6 +141,8 @@ class SeriesBundle {
       visibleIds: _visible,
       coldMysteryIds: _cold,
       metrics: auditMetrics,
+      quoteRepair: quoteRepair,
+      briefing: session.priorBriefing,
     );
     final packets = plan.packets;
     final descriptors = <V3Json>[];
@@ -174,6 +190,8 @@ class SeriesBundle {
       entityRemap: reconciled.entityRemap,
       visibleIds: {..._visible, ...reconciled.visibleIds},
       artifacts: _files,
+      onValidated: () =>
+          _generated('topical.json', jsonEncode(reconciled.topical), true),
     );
   }
 }

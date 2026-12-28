@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:loremark/story_update/story_book.dart';
+import 'package:loremark/story_v3/draft_quotes.dart';
 import 'package:loremark/story_v3/series_inputs.dart';
 import 'package:loremark/story_v3/series_model.dart';
 import 'package:loremark/story_v3/series_store.dart';
@@ -14,7 +15,7 @@ dart tool/story_v3/cli.dart COMMAND --root=SERIES_DIR [--json]
   init [--title=NAME] [--language=zh] [--epub=FILE ...]
   add-volume --epub=FILE [--sections=002,003 | [--include-bonus] [--through=004]]
   status | replay | rebuild
-  export-chapter --bundle=DIR [--budget-bytes=N]
+  export-chapter --bundle=DIR [--budget-bytes=N] [--quote-moved=on|off] [--quote-snapped=on|off]
   audit-draft --bundle=DIR
   apply-chapter --bundle=DIR
   export-briefing --bundle=DIR
@@ -71,7 +72,11 @@ V3Json _run(String command, List<String> args) {
     'apply-briefing' => {
       'root',
       'bundle',
-      if (command == 'export-chapter') 'budget-bytes',
+      if (command == 'export-chapter') ...{
+        'budget-bytes',
+        'quote-moved',
+        'quote-snapped',
+      },
     },
     _ => throw const FormatException(_usage),
   };
@@ -99,6 +104,11 @@ V3Json _run(String command, List<String> args) {
   }
   String need(String key) =>
       options[key] ?? (throw FormatException('Missing --$key'));
+  bool enabled(String key) => switch (options[key]) {
+    null || 'on' => true,
+    'off' => false,
+    _ => throw FormatException('Expected --$key=on|off'),
+  };
   final book =
       command == 'list' ||
           command == 'add-volume' ||
@@ -135,6 +145,10 @@ V3Json _run(String command, List<String> args) {
         default:
           return SeriesBundle(session, Directory(need('bundle'))).execute(
             command,
+            quoteRepair: QuoteRepairOptions(
+              moved: enabled('quote-moved'),
+              snapped: enabled('quote-snapped'),
+            ),
             budgetBytes: options['budget-bytes'] == null
                 ? null
                 : int.parse(need('budget-bytes')),

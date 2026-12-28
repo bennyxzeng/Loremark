@@ -614,7 +614,7 @@ void main() {
     expect(_issues(plan).single['target'], mission);
   });
 
-  test('cross-target relationship supersede narrowly rewrites to retract with diagnostics, while strict cases still reject', () {
+  test('cross-target relationships require explicit independent review to withdraw', () {
     final a = Archive()
       ..entity('c001', '蕾娜')
       ..entity('c002', '管制一号')
@@ -634,7 +634,7 @@ void main() {
       ...paragraphs,
       pid(2): '蕾娜负责第三战队。',
       pid(5): '蕾娜改任先锋战队指挥管制官。',
-      pid(6): '前任不再负责旧部队。',
+      pid(6): '蕾娜不再负责第三战队。',
     };
     List at(int i, {String assertion = 'explicit', String? speaker}) => [
       assertion,
@@ -674,20 +674,40 @@ void main() {
       draft: sameChapter,
       visibleIds: {'c001', 'c002', 'c003', 'g001', 'g002', priorRel},
     );
-    expect(plan1.packets, isEmpty);
+    expect(_issues(plan1).single['kind'], 'relationship_change');
+    expect(plan1.packets.single['request'], contains('本章关系名册'));
     expect(plan1.diagnostics, hasLength(1));
     expect(
       plan1.diagnostics.single['reason'],
       'cross_target_relationship_supersede',
     );
-    expect(plan1.diagnostics.single['outcome'], 'retract');
+    expect(plan1.diagnostics.single['outcome'], 'review');
     expect(plan1.diagnostics.single['local_id'], 'x1');
     expect(plan1.diagnostics.single['target'], 'r1');
     expect(plan1.diagnostics.single['replacement_record_id'], 'r2');
     // Original draft must not be mutated.
     expect(sameChapter['transitions'][0]['action'], 'supersede');
     expect(sameChapter['transitions'][0]['replacement_record_id'], 'r2');
-    final patch1 = reconcileDraft(audit: plan1, answers: []);
+    final patch1 = reconcileDraft(
+      audit: plan1,
+      answers: _answer(
+        plan1,
+        (_) => _transition('retract', pid(6), text[pid(6)]!),
+      ),
+    );
+    for (final decision in [
+      _transition('retract', pid(6), text[pid(6)]!, assertion: 'inferred'),
+      _transition('retract', pid(6), '伪造'),
+      _transition('retract', pid(2), text[pid(2)]!),
+    ]) {
+      expect(
+        () => reconcileDraft(
+          audit: plan1,
+          answers: _answer(plan1, (_) => decision),
+        ),
+        throwsFormatException,
+      );
+    }
     expect(patch1.draft['transitions'][0]['action'], 'retract');
     expect(patch1.draft['transitions'][0]['replacement_record_id'], isNull);
     final merged1 = mergeChapter(
@@ -727,7 +747,7 @@ void main() {
       draft: priorChange,
       visibleIds: {'c001', 'c002', 'g001', 'g002', priorRel},
     );
-    expect(plan2.packets, isEmpty);
+    expect(_issues(plan2).single['kind'], 'relationship_change');
     expect(
       plan2.diagnostics.single['reason'],
       'cross_target_relationship_supersede',
@@ -735,9 +755,9 @@ void main() {
     expect(
       reconcileDraft(
         audit: plan2,
-        answers: [],
-      ).draft['transitions'][0]['action'],
-      'retract',
+        answers: _answer(plan2, (_) => _keep),
+      ).draft['transitions'],
+      isEmpty,
     );
 
     // 3. Same target, different source (e.g. commander replaced on same unit).
@@ -756,7 +776,7 @@ void main() {
       draft: swapSource,
       visibleIds: {'c001', 'c003', 'g001', priorRel},
     );
-    expect(plan3.packets, isEmpty);
+    expect(_issues(plan3).single['kind'], 'relationship_change');
     expect(
       plan3.diagnostics.single['reason'],
       'cross_target_relationship_supersede',
@@ -808,7 +828,7 @@ void main() {
     );
 
     // 6. Strict rejections: wrong category, disjoint endpoints, different speaker,
-    // weak evidence against explicit target, extra transition reference, cross-entity slot.
+    // extra transition reference, cross-entity slot.
     final slotId = a.slot('c001', 'role_or_title', '少校');
     final invalidCases = <String, V3Json>{
       'different category': draft({
@@ -842,21 +862,6 @@ void main() {
         ],
         'transitions': [
           ['x1', 'supersede', priorRel, 'r2', '不同说话人', ...at(5)],
-        ],
-      }),
-      'weak evidence': draft({
-        'relationships': [
-          ['r2', 'c001', 'g002', 'hierarchy', '指挥管制官', '推断', [], ...at(5)],
-        ],
-        'transitions': [
-          [
-            'x1',
-            'supersede',
-            priorRel,
-            'r2',
-            '推断替换明文',
-            ...at(5, assertion: 'inferred'),
-          ],
         ],
       }),
       'replacement referenced again': draft({
@@ -992,6 +997,11 @@ void main() {
       ('第一战队', '第1战队'),
       ('第一七战区', '第十七战区'),
       ('第八十六区', '第八六区'),
+      ('第八十六区', '第86区'),
+      ('第十一区', '第11区'),
+      ('第八十六战区', '第８６战区'),
+      ('千叶一郎', '千叶二郎'),
+      ('三浦百合子', '三浦千合子'),
       ('第一战区第一防卫战队', '第一防卫战队'),
       ('10万大军', '十万大军'),
       ('Squad 01', 'Squad 1'),

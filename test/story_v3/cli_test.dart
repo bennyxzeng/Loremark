@@ -127,6 +127,36 @@ void main() {
     expect(cli('audit-draft', name: 'one')['packets'], isEmpty);
   }
 
+  test('CLI pins independent quote options and replays the corrected draft without a second repair', () {
+    cli('init', args: ['--epub=$_story', '--sections=002']);
+    final data = _first();
+    data['state_slots'].single[8] = _tail('Lieutenant Ilse Vargx').last;
+    cli(
+      'export-chapter',
+      name: 'bad',
+      args: ['--quote-snapped=yes'],
+      fails: true,
+    );
+    final strict = cli(
+      'export-chapter',
+      name: 'strict',
+      args: ['--quote-snapped=off'],
+    );
+    expect(strict['quote_repair'], {'moved': true, 'snapped': false});
+    write('strict/draft_answer.json', data);
+    cli('audit-draft', name: 'strict', fails: true);
+    cli('export-chapter', name: 'one', args: ['--quote-moved=off']);
+    write('one/draft_answer.json', data);
+    final audit = cli('audit-draft', name: 'one');
+    expect(audit['diagnostics'].single['kind'], 'snapped');
+    expect(audit['diagnostics'].single['to'], 'Lieutenant Ilse Varga');
+    final result = cli('apply-chapter', name: 'one');
+    expect(result['diagnostics'], audit['diagnostics']);
+    expect(result['repairs'], isEmpty);
+    expect(readObject(file('one/draft_answer.json')), data);
+    expect(cli('replay')['replayed_sections'], 1);
+  });
+
   test('two volumes, disputed chapter, offline replay and position-limited inspection', () {
     start();
     final queued = cli('add-volume', args: ['--epub=$_next', '--through=002']);
@@ -305,7 +335,7 @@ void main() {
     expect(cli('replay')['replayed_sections'], 2);
   });
 
-  test('cross-target relationship supersede rewrites deterministically through CLI and replay', () {
+  test('cross-target relationship supersede requires review through CLI and replay', () {
     start();
     cli('apply-chapter', name: 'one');
     cli('export-chapter', name: 'two');
@@ -334,22 +364,29 @@ void main() {
     };
     write('two/draft_answer.json', data);
     final audit = cli('audit-draft', name: 'two');
-    expect(audit['reconcile_count'], 0);
+    expect(audit['reconcile_count'], 1);
     expect(
       audit['diagnostics'].single['reason'],
       'cross_target_relationship_supersede',
     );
+    cli('apply-chapter', name: 'two', fails: true);
+    write('two/reconcile-001/answer.json', {
+      'decisions': [
+        ['i1', 'keep', null],
+      ],
+    });
     final committed = cli('apply-chapter', name: 'two');
-    expect(committed['diagnostics'], audit['diagnostics']);
+    expect(committed['diagnostics'].first, audit['diagnostics'].single);
+    expect(committed['diagnostics'].last['outcome'], 'keep');
     final head = readObject(file('series/volumes/v1/volume_model.json'));
     final base = 'series/volumes/v1/provenance/${head["provenance_sha256"]}';
     expect(readObject(file('$base/draft_answer.json')), data);
     final merge = readObject(file('$base/merge.json'));
-    expect(merge['draft']['transitions'].single['action'], 'retract');
-    expect(
-      merge['draft']['transitions'].single['replacement_record_id'],
-      isNull,
-    );
+    expect(merge['draft']['transitions'], isEmpty);
+    expect(merge['draft']['relationships'], hasLength(2));
+    final stats = readObject(file('two/topical.json'));
+    expect(stats['issues'].single['outcome'], 'keep');
+    expect(readObject(file('$base/topical.json')), stats);
     expect(cli('replay')['replayed_sections'], 2);
   });
 

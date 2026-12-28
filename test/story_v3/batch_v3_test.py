@@ -62,7 +62,15 @@ class BatchV3Test(unittest.TestCase):
         self.init("002,003")
         self.ask.side_effect = [(FIRST, USAGE), (SECOND, USAGE), ("{}", USAGE),
                                 batch.claude_print.UsageWarning(REVIEW, USAGE), (BRIEFING, USAGE)]
-        self.assertIn("Paused", self.cli("--budget-bytes=9000", command="run", limit=2))
+        self.assertIn("Paused", self.cli("--budget-bytes=9000", "--quote-moved=off", command="run", limit=2))
+        self.assertEqual(self.ask.call_count, 2)
+        policy = dict(moved=False, snapped=True)
+        self.assertEqual(batch.load(self.work / "batch.json")["quote_repair"], policy)
+        bundle = self.work / "bundles/v1.section-002"
+        self.assertEqual(batch.load(bundle / "manifest.json")["quote_repair"], policy)
+        self.assertEqual(batch.load(bundle / "topical.json")["issues"], [])
+        self.assertIn("changed", self.cli("--quote-moved=on", expected=1))
+        self.assertIn("changed", self.cli("--quote-snapped=off", expected=1))
         self.assertEqual(self.ask.call_count, 2)
         self.assertIn("reconcile-001", self.cli(expected=1))
         self.assertIn("warning", self.cli("--retry", expected=1))
@@ -137,6 +145,11 @@ class BatchV3Test(unittest.TestCase):
 
         with patch.object(batch, "dart", side_effect=crash_after_commit):
             self.cli(expected=130)
+        stats = self.work / "bundles/v1.section-002/topical.json"
+        original = stats.read_bytes()
+        stats.write_text("{}")
+        self.assertIn("Stale batch", self.cli(expected=1))
+        stats.write_bytes(original)
         self.assertIn("Complete", self.cli())
         self.assertEqual(self.ask.call_count, 2)
         self.assertIn("recovered_commit", (self.work / "journal.jsonl").read_text())

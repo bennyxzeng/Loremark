@@ -65,6 +65,18 @@ python3 "$batch" resume "$work/batch" --root="$root" --provider=claude --subscri
 
 已提交的 V3 修订按各自的合并规则回放。升级后尚未提交的旧请求如出现 `Missing or stale`，保留原目录，重新导出并审计。新旧复核包的证据范围可能不同，不要直接复制旧复核答案。
 
+## 引文纠偏、时序与复核统计
+
+`export-chapter` 和批处理 `run` 都支持 `--quote-moved=on|off` 与 `--quote-snapped=on|off`，默认均为 `on`。前者允许相邻段纠偏，后者允许近似文字。同一处既移段又改字需同时开启。设置记录在 `manifest.json` 和 `batch.json` 的 `quote_repair`。审计、提交与续跑沿用原设置，改变设置要新建请求或批次。
+
+- 初稿沿用同段空白和引号归一化。额外纠偏要求原段存在、至少 12 个字符，逐字移段须全章唯一。近似匹配在原段及相邻段比较，最多改动 10% 且不超过 2 字，拒绝多处并列最佳匹配、跨场和提前展示。只处理普通状态格、特征、场次、疑点和独立关系。姓名、身份揭晓、变更以及涉及揭晓的敏感行保留严格校验。
+- `draft_answer.json` 保存原稿，`audit.json.diagnostics` 和归档的 `merge.json.diagnostics` 可查 `quote_repair`。核对 `local_id`、`evidence_index`、`from_paragraph_id`、`paragraph_id`、`from`、`to`、`distance` 与 `moved`、`snapped`。纠正后的引文用于生成复核包与计算可见段落。复核答案只准引用该题授权段落，复核和回放均不开启近似纠偏。
+- `relationship_change` 默认保留旧关系并独立新增。另有明文证据才可在同一包中单独撤旧。孤立的同对象跨说话人误替换只忽略替换指令，仍执行完整合并校验。跨卷旧格的 `chronology` 复核可保留旧值、用 `past` 另存较早经历，或凭更晚变化的明文证据提交变更。每题以 `actions` 为准。
+- 章节请求只展示本卷最近两章的变更并省略 `update_clue`。冷疑点也携带最新线索。完整历史仍用于提要失效检查和卷末交接。导出指标 `weak_name_mentions`、`corroborated_weak_mentions`、`last_known_vital_ids` 帮助检查单字、泛称和早期存活记录。
+- 通过合并校验后，请求目录及其归档生成 `topical.json`。按 `issues` 核对胜出候选的内容匹配分、模型决定和最终动作。`thresholds` 的 3、4、5 分仅模拟筛选已展开的 `related_open`，逐档统计题数、包数、请求 UTF-8 字节和会漏掉的有效改动目标 `missed_targets`。实际复核保留全部争议，统计不会增加模型调用。模拟字节数不能预测模型回答或实际用量。
+
+**Stretch goal**　近似文字可能改变句意。若出现误修，先用 `--quote-snapped=off` 关闭字面模糊匹配，再评估对具体差异中的否定、极性和状态词增加守卫。当前未实现该语义检查。
+
 ## 交接、续跑与核验
 
 当 `next` 为 `briefing` 时，导出卷末请求。把 `request.txt` 的回答存成同目录的 `answer.json`，再执行回填。

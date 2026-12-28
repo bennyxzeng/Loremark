@@ -118,6 +118,11 @@ class SeriesSession {
     return _snapshot = seriesSnapshot(_sections);
   }
 
+  // Include chapters without records or changes in the display window.
+  Set<String> get recentSections => {
+    for (final s in _sections.reversed.take(2)) s['section_id'] as String,
+  };
+
   String get baseSha256 => _base;
   String? get volumeId => _next?['volume_id'];
   String? get sectionId => _next == null
@@ -380,6 +385,7 @@ class SeriesSession {
     required Set<String> visibleIds,
     required Map<String, String> entityRemap,
     required Map<String, String> artifacts,
+    void Function()? onValidated,
   }) {
     _check(next == 'chapter', 'No pending chapter');
     final volume = volumeId!;
@@ -393,6 +399,7 @@ class SeriesSession {
       counters: {..._counters},
       entityRemap: entityRemap,
     );
+    onValidated?.call();
     final hash = _archive({
       ...artifacts,
       'merge.json': jsonEncode({
