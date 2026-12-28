@@ -54,7 +54,7 @@ python3 "$batch" resume "$work/batch" --root="$root" --provider=claude --subscri
    dart "$cli" audit-draft --root="$root" --bundle="$bundle"
    ```
 
-3. 逐个查看返回的 `packets`。每个包的 `request` 与 `answer` 都相对于当前章节目录。分别开启独立会话，只发该包请求，按返回路径保存答案。没有复核包时直接提交。
+3. 查看 `audit.json` 的 `packets`。空列表可直接提交。有争议时，全章合成一份 `reconcile-001/request.txt`，在独立会话中一次发送，将回答保存为同目录的 `answer.json`。不按字符数拆包。每个编号恰好回答一次，只用该项 `paragraph_ids` 允许的引文。没有本地字符上限仍可能超出模型窗口，出错后先核对原始回答和用量。
 
    ```sh
    dart "$cli" apply-chapter --root="$root" --bundle="$bundle"
@@ -62,6 +62,8 @@ python3 "$batch" resume "$work/batch" --root="$root" --provider=claude --subscri
    ```
 
 4. 默认不设背景字节上限。对照实验可从同一未变的章前状态导出多个目录，在 `export-chapter` 添加 `--budget-bytes=60000` 等参数。比较实际背景字节、可见记录和正文哈希。向同一系列提交其中一份后，其他旧请求将失效。想让各组独立提交时，先把静止的完整系列目录复制到各组私有目录，分别导出。
+
+已提交的 V3 修订按各自的合并规则回放。升级后尚未提交的旧请求如出现 `Missing or stale`，保留原目录，重新导出并审计。新旧复核包的证据范围可能不同，不要直接复制旧复核答案。
 
 ## 交接、续跑与核验
 
