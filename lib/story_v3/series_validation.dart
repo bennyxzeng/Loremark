@@ -362,13 +362,21 @@ void validateTransition(
   Map<String, V3Json> records,
   IdentityGroups groups,
 ) {
+  _check(
+    transitionStrengthSufficient(change, target, records, groups),
+    "${change.json['id']}: weaker evidence cannot displace an explicit record",
+  );
+}
+
+/// Structural errors always throw, even if the change will be discarded.
+/// Only the auditor may defer a false result for local repair.
+bool transitionStrengthSufficient(
+  SeriesTransition change,
+  SeriesRecord target,
+  Map<String, V3Json> records,
+  IdentityGroups groups,
+) {
   final id = change.json['id'];
-  if (target.explicit && change.action != TransitionAction.updateClue) {
-    _check(
-      change.json['assertion'] == 'explicit',
-      '$id: weaker evidence cannot displace an explicit record',
-    );
-  }
   switch (change.action) {
     case TransitionAction.updateClue:
       _check(target.type == 'mysteries', '$id: only a mystery accepts clues');
@@ -393,7 +401,6 @@ void validateTransition(
       bool same(String key) => canon(row[key]) == canon(target.json[key]);
       _check(
         next.type == target.type &&
-            (!target.explicit || next.explicit) &&
             (!target.current || next.current) &&
             same('attributed_to_id') &&
             switch (next.type) {
@@ -418,6 +425,11 @@ void validateTransition(
         '$id: incompatible replacement for ${target.id}',
       );
   }
+  return !target.explicit ||
+      change.action == TransitionAction.updateClue ||
+      (change.json['assertion'] == 'explicit' &&
+          (change.replacement == null ||
+              records[change.replacement]!['assertion'] == 'explicit'));
 }
 
 void validateEntityKinds(SeriesRecord fact, Map<String, String> kinds) {

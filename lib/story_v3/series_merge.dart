@@ -3,6 +3,9 @@ import 'dart:math';
 import 'series_model.dart';
 import 'series_snapshot.dart';
 import 'series_validation.dart';
+import 'story_matching.dart';
+
+const currentMergeVersion = 2;
 
 class V3MergeResult {
   const V3MergeResult(
@@ -29,9 +32,13 @@ V3MergeResult mergeChapter({
   required Map<String, String> paragraphs,
   required V3Json draft,
   required Set<String> visibleIds,
+  int mergeVersion = currentMergeVersion,
   Map<String, int> counters = const {},
   Map<String, String> entityRemap = const {},
 }) {
+  if (mergeVersion != 1 && mergeVersion != currentMergeVersion) {
+    throw FormatException('Unknown merge version $mergeVersion');
+  }
   final repairs = <V3Json>[];
   final data = checkedChapterDraft(draft, sectionId, paragraphs, repairs);
   final projection = SeriesProjection();
@@ -157,7 +164,7 @@ V3MergeResult mergeChapter({
       'A chapter needs at least one fact or transition',
     );
   }
-  _orderByVisibility(facts, changes, projection);
+  _orderByVisibility(facts, changes, projection, mergeVersion);
   final newFacts = <String, String>{};
   for (final row in facts) {
     final local = row.remove('local_id') as String;
@@ -204,6 +211,7 @@ void _orderByVisibility(
   List<V3Json> facts,
   List<V3Json> changes,
   SeriesProjection prior,
+  int mergeVersion,
 ) {
   final rows = [...facts, ...changes];
   final index = {for (final (i, r) in rows.indexed) r: i};
@@ -253,6 +261,22 @@ void _orderByVisibility(
       }
     }
   }
+  // Version 1 delayed even an independent withdrawal until a later rename.
+  // Version 2 grants a narrow exception for an already known state slot.
+  // Text can reveal a new identity even without a structured entity reference.
+  final priorNames = {
+    for (final r in prior.records.values)
+      if (r['type'] == 'names' || r['type'] == 'aliases')
+        (prior.groups.canonical(r['entity_id']), normalizedName(r['value'])),
+  };
+  final newLabels = facts.where(
+    (r) =>
+        (r['type'] == 'names' || r['type'] == 'aliases') &&
+        !priorNames.contains((
+          prior.groups.canonical(r['entity_id']),
+          normalizedName(r['value']),
+        )),
+  );
   for (final row in rows) {
     final target =
         prior.records[row['target_record_id']] ?? byId[row['target_record_id']];
@@ -260,9 +284,42 @@ void _orderByVisibility(
       ...referencedEntities(row),
       if (target != null) ...referencedEntities(target),
     };
+    var independent =
+        mergeVersion >= 2 &&
+        row['action'] == 'retract' &&
+        row['assertion'] == 'explicit' &&
+        target?['type'] == 'state_slots' &&
+        prior.records.containsKey(row['target_record_id']) &&
+        refs.every(prior.entities.containsKey);
+    if (independent) {
+      final text = [
+        row['description'] as String,
+        for (final e in v3Rows(row, 'evidence')) e['quote'] as String,
+      ].map(normalizedName).toList();
+      bool mentions(String name) {
+        final normalized = normalizedName(name);
+        return normalized.isNotEmpty && text.any((s) => s.contains(normalized));
+      }
+
+      for (final label in newLabels) {
+        if (mentions(label['value'])) {
+          independent = false;
+          after(row, label);
+        }
+      }
+      for (final link in links) {
+        for (final endpoint in [link.source, link.target]) {
+          if (refs.contains(endpoint) ||
+              (knownNames[endpoint]?.any(mentions) ?? false)) {
+            independent = false;
+            after(row, link.json);
+          }
+        }
+      }
+    }
     for (final ref in refs) {
       after(row, introductions[ref]);
-      if (row['type'] != 'names') after(row, renames[ref]);
+      if (!independent && row['type'] != 'names') after(row, renames[ref]);
     }
     for (final link in links) {
       final source = refs.contains(link.source);

@@ -16,6 +16,7 @@ class SeriesBundle {
   final Directory dir;
   final _files = <String, String>{};
   late Set<String> _visible;
+  Set<String> _cold = const {};
   File _file(String name) => File('${dir.path}/$name');
 
   /// Only generated files can be written here. Answers always come from the
@@ -70,6 +71,7 @@ class SeriesBundle {
       );
       _visible = r.visibleIds;
       request = r.request;
+      _cold = r.coldMysteryIds;
       metrics.addAll(r.metrics);
     } else {
       final r = briefingRequest(
@@ -98,6 +100,7 @@ class SeriesBundle {
       'coverage': session.coverage,
       'partial_volumes': partial,
       'visible_ids': _visible.toList()..sort(),
+      if (chapter) 'cold_mystery_ids': _cold.toList()..sort(),
     };
     _generated('request.txt', request, create);
     _generated('manifest.json', jsonEncode(result), create);
@@ -116,14 +119,16 @@ class SeriesBundle {
     const draftName = 'draft_answer.json';
     final draft = decodeChapter(_answer(draftName), section);
     final auditMetrics = <String, dynamic>{};
-    final packets = auditDraft(
+    final plan = auditDraft(
       snapshot: session.snapshot,
       sectionId: section,
       paragraphs: session.paragraphs(section),
       draft: draft,
       visibleIds: _visible,
+      coldMysteryIds: _cold,
       metrics: auditMetrics,
     );
+    final packets = plan.packets;
     final descriptors = <V3Json>[];
     for (final (index, packet) in packets.indexed) {
       final dir = 'reconcile-${(index + 1).toString().padLeft(3, "0")}';
@@ -152,20 +157,20 @@ class SeriesBundle {
       'draft_sha256': textHash(_files[draftName]!),
       'reconcile_count': packets.length,
       'metrics': auditMetrics,
+      'diagnostics': plan.diagnostics,
       'packets': descriptors,
     };
     _generated('audit.json', jsonEncode(audit), create);
     if (create) return audit;
     final reconciled = reconcileDraft(
-      draft: draft,
-      packets: packets,
-      sectionId: section,
+      audit: plan,
       answers: [
         for (final descriptor in descriptors) _answer(descriptor['answer']),
       ],
     );
     return session.commitChapter(
       draft: reconciled.draft,
+      diagnostics: reconciled.diagnostics,
       entityRemap: reconciled.entityRemap,
       visibleIds: {..._visible, ...reconciled.visibleIds},
       artifacts: _files,

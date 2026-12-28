@@ -11,6 +11,7 @@ typedef ChapterRequest = ({
   String request,
   V3Json metrics,
   Set<String> visibleIds,
+  Set<String> coldMysteryIds,
 });
 
 ChapterRequest chapterRequest({
@@ -36,6 +37,7 @@ ChapterRequest chapterRequest({
   return (
     request: request,
     visibleIds: bg.visibleIds,
+    coldMysteryIds: bg.coldMysteryIds,
     metrics: {
       ...bg.metrics,
       'new_section_bytes': _bytes(body.toString()),
@@ -423,6 +425,10 @@ class _Context {
     return (
       request: text.toString(),
       visibleIds: visible,
+      coldMysteryIds: {
+        for (final r in selected)
+          if (r.table == 'cold_mysteries') r.id,
+      },
       metrics: {
         'candidate_bytes': candidate,
         'selected_bytes': bytes,

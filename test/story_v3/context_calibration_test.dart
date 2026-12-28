@@ -92,8 +92,9 @@ void main() {
           paragraphs: text,
           draft: d,
           visibleIds: req.visibleIds,
+          coldMysteryIds: req.coldMysteryIds,
           metrics: audit,
-        );
+        ).packets;
         final disputed = packets
             .expand((p) => v3Rows(p, 'issues'))
             .map((r) => r['target'])

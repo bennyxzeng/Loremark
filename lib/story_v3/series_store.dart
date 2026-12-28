@@ -376,6 +376,7 @@ class SeriesSession {
 
   V3Json commitChapter({
     required V3Json draft,
+    List<V3Json> diagnostics = const [],
     required Set<String> visibleIds,
     required Map<String, String> entityRemap,
     required Map<String, String> artifacts,
@@ -395,6 +396,8 @@ class SeriesSession {
     final hash = _archive({
       ...artifacts,
       'merge.json': jsonEncode({
+        'merge_version': currentMergeVersion,
+        'diagnostics': diagnostics,
         'draft': draft,
         'visible_ids': visibleIds.toList()..sort(),
         'entity_remap': entityRemap,
@@ -430,6 +433,7 @@ class SeriesSession {
       'revision': n,
       'id_map': result.idMap,
       'repairs': result.repairs,
+      'diagnostics': diagnostics,
       'base_sha256': digest,
     };
   }
@@ -497,6 +501,11 @@ class SeriesSession {
         final merge = parseObject(files['merge.json']!, 'merge.json');
         final result = mergeChapter(
           sections: seen,
+          mergeVersion: switch (merge['merge_version']) {
+            null when !merge.containsKey('merge_version') => 1,
+            int v => v,
+            _ => throw FormatException('Invalid merge version at $section'),
+          },
           sectionId: section,
           paragraphs: paragraphs(section),
           draft: merge['draft'],

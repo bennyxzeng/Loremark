@@ -5,7 +5,7 @@ import 'package:loremark/story_v3/series_model.dart';
 
 import 'context_fixture.dart';
 
-List<V3Json> audit(
+DraftAudit audit(
   Archive a,
   V3Json data, {
   Set<String>? visible,
@@ -18,11 +18,11 @@ List<V3Json> audit(
   visibleIds: visible ?? {for (final e in a.entities) e['id'] as String},
   metrics: metrics,
 );
-List<V3Json> issues(List<V3Json> packets) => [
-  for (final p in packets) ...v3Rows(p, 'issues'),
+List<V3Json> issues(DraftAudit plan) => [
+  for (final p in plan.packets) ...v3Rows(p, 'issues'),
 ];
-List<V3Json> answer(List<V3Json> packets, List Function(V3Json) decision) => [
-  for (final p in packets)
+List<V3Json> answer(DraftAudit plan, List Function(V3Json) decision) => [
+  for (final p in plan.packets)
     {
       'decisions': [
         for (final i in v3Rows(p, 'issues')) [i['id'], ...decision(i)],
@@ -70,13 +70,13 @@ void main() {
           ['link', 'dog', 'c001', 'p0005', ...tail],
         ],
       });
-      final packets = audit(a, d, visible: {'c001'});
+      final plan = audit(a, d, visible: {'c001'});
       expect(
-        issues(packets).map((r) => r['target']),
+        issues(plan).map((r) => r['target']),
         containsAll(['g001', 'l001', 'c001', 'c002']),
       );
-      for (final packet in packets) {
-        expect(packet['characters'], lessThanOrEqualTo(3000));
+      expect(plan.packets, hasLength(1));
+      for (final packet in plan.packets) {
         for (final k in [3, 4, 5, 6, 7]) {
           expect(packet['request'], contains(pid(k)));
         }
@@ -84,21 +84,17 @@ void main() {
         expect(packet['request'], isNot(contains('p0008')));
       }
       final ok = reconcileDraft(
-        draft: d,
-        packets: packets,
-        sectionId: section,
+        audit: plan,
         answers: answer(
-          packets,
+          plan,
           (i) => [i['local_id'] == 'dog' ? 'keep' : 'remap', null],
         ),
       );
       expect(ok.entityRemap, {'army': 'g001', 'park': 'l001'});
       expect(
         () => reconcileDraft(
-          draft: d,
-          packets: packets,
-          sectionId: section,
-          answers: answer(packets, (i) => ['remap', null]),
+          audit: plan,
+          answers: answer(plan, (i) => ['remap', null]),
         ),
         throwsFormatException,
       );
@@ -112,13 +108,11 @@ void main() {
         ['s', 'c001', 'role_or_title', '二年级', [], ...tail],
       ],
     });
-    final packets = audit(a, d);
-    expect(issues(packets).single['kind'], 'hidden_conflict');
+    final plan = audit(a, d);
+    expect(issues(plan).single['kind'], 'hidden_conflict');
     final patch = reconcileDraft(
-      draft: d,
-      packets: packets,
-      sectionId: section,
-      answers: answer(packets, (_) => change('supersede')),
+      audit: plan,
+      answers: answer(plan, (_) => change('supersede')),
     );
     expect(patch.visibleIds, {old});
     expect(d['transitions'], isEmpty);
@@ -154,12 +148,7 @@ void main() {
       ['drop', 's'],
     ]) {
       expect(
-        () => reconcileDraft(
-          draft: d,
-          packets: packets,
-          sectionId: section,
-          answers: answer(packets, (_) => bad),
-        ),
+        () => reconcileDraft(audit: plan, answers: answer(plan, (_) => bad)),
         throwsFormatException,
       );
     }
@@ -208,8 +197,8 @@ void main() {
       ],
     });
     final stats = <String, dynamic>{};
-    final packets = audit(a, d, metrics: stats);
-    final targets = issues(packets).map((r) => r['target']).toList();
+    final plan = audit(a, d, metrics: stats);
+    final targets = issues(plan).map((r) => r['target']).toList();
     expect(targets, containsAll([mission, pact, one, two, open]));
     expect(targets.indexOf(two), lessThan(targets.indexOf(one)));
     expect(targets, isNot(contains(closed)));
@@ -218,10 +207,8 @@ void main() {
     expect(stats['related_candidate_count'], 6);
     expect(stats['related_review_count'], 5);
     final merged = reconcileDraft(
-      draft: d,
-      packets: packets,
-      sectionId: section,
-      answers: answer(packets, (i) {
+      audit: plan,
+      answers: answer(plan, (i) {
         if (i['target'] == mission) return change('retract');
         if (i['target'] == one) return change('update_clue');
         if (i['target'] == open) return change('resolve');
@@ -251,43 +238,31 @@ void main() {
           ],
         ],
       });
-      final packets = audit(a, d, visible: {m});
-      expect(issues(packets).single['actions'], ['downgrade']);
+      final plan = audit(a, d, visible: {m});
+      expect(issues(plan).single['actions'], ['downgrade']);
       expect(
         () => reconcileDraft(
-          draft: d,
-          packets: packets,
-          sectionId: section,
+          audit: plan,
           answers: [
             {'decisions': []},
           ],
         ),
         throwsFormatException,
       );
-      final answer1 = answer(packets, (_) => ['downgrade', null]);
-      final reviewed = reconcileDraft(
-        draft: d,
-        packets: packets,
-        sectionId: section,
-        answers: answer1,
-      );
+      final answer1 = answer(plan, (_) => ['downgrade', null]);
+      final reviewed = reconcileDraft(audit: plan, answers: answer1);
       expect(reviewed.draft['transitions'][0]['action'], 'update_clue');
       expect(d['transitions'][0]['action'], 'resolve');
       answer1.first['decisions'].add(['i1', 'downgrade', null]);
       expect(
-        () => reconcileDraft(
-          draft: d,
-          packets: packets,
-          sectionId: section,
-          answers: answer1,
-        ),
+        () => reconcileDraft(audit: plan, answers: answer1),
         throwsFormatException,
       );
     },
   );
-  test('split independent review packets, disallow cross-packet choices', () {
+  test('one uncapped deduplicated review, all decisions required', () {
     final a = Archive()..entity('c001', '梨');
-    for (var i = 0; i < 24; i++) {
+    for (var i = 0; i < 80; i++) {
       a.mystery('晨星出现在什么地方$i？', ['c001']);
     }
     final d = draft({
@@ -306,17 +281,21 @@ void main() {
         ],
       ],
     });
-    final packets = audit(a, d);
-    expect(packets.length, greaterThan(1));
-    expect(packets.every((p) => p['characters'] <= 3000), isTrue);
-    expect(issues(packets), hasLength(24));
+    final plan = audit(a, d);
+    expect(plan.packets, hasLength(1));
+    final packet = plan.packets.single;
+    expect(packet['characters'], greaterThan(12000));
+    expect(issues(plan), hasLength(80));
+    expect(packet['paragraph_ids'], [for (var i = 3; i <= 7; i++) pid(i)]);
     expect(
-      () => reconcileDraft(
-        draft: d,
-        packets: packets,
-        sectionId: section,
-        answers: answer(packets, (_) => ['keep', null]).reversed.toList(),
-      ),
+      RegExp(r'^p0005 ', multiLine: true).allMatches(packet['request']),
+      hasLength(1),
+    );
+    final all = answer(plan, (_) => ['keep', null]);
+    expect(reconcileDraft(audit: plan, answers: all).draft, d);
+    all.single['decisions'].removeLast();
+    expect(
+      () => reconcileDraft(audit: plan, answers: all),
       throwsFormatException,
     );
   });

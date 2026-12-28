@@ -225,6 +225,82 @@ void main() {
     expect(ofType(second.snapshot, 'names', key: 'history'), hasLength(3));
   });
 
+  test('an independent old-slot withdrawal precedes a rename but never exposes a new name or identity', () {
+    final first =
+        (Draft(1)
+              ..entity('student', '阿青')
+              ..slot('loc', 'student', '东校', key: 'location'))
+            .commit();
+    Draft chapter() {
+      final next = Draft(2)
+        ..add('names', 'full', {'entity_id': 'c001', 'value': '白青'}, at: 123)
+        ..change(
+          'rename',
+          'supersede',
+          first.idMap['namestudent']!,
+          replacement: 'full',
+          at: 123,
+        )
+        ..add('aliases', 'old', {'entity_id': 'c001', 'value': '阿青'}, at: 131)
+        ..change('away', 'retract', first.idMap['loc']!, at: 42);
+      next.data['transitions'].last['description'] = '阿青已离开东校';
+      return next;
+    }
+
+    V3Json read(V3MergeResult chapter, int at) => seriesSnapshot(
+      [first.section, chapter.section],
+      sectionId: sid(2),
+      paragraphId: pid(at),
+    );
+    final next = chapter();
+    final now = next.commit(prior: [first]);
+    expect(ofType(read(now, 41), 'state_slots'), hasLength(1));
+    for (final at in [42, 122]) {
+      final view = read(now, at);
+      expect(ofType(view, 'state_slots'), isEmpty);
+      expect(ofType(view, 'names').single['value'], '阿青');
+      expect(jsonEncode(view), isNot(contains('白青')));
+    }
+    expect(ofType(read(now, 123), 'names').single['value'], '白青');
+    final legacy = mergeChapter(
+      sections: [first.section],
+      sectionId: sid(2),
+      paragraphs: next.paragraphs,
+      draft: next.data,
+      visibleIds: first.idMap.values.toSet(),
+      mergeVersion: 1,
+    );
+    expect(ofType(read(legacy, 122), 'state_slots'), hasLength(1));
+    expect(ofType(read(legacy, 123), 'state_slots'), isEmpty);
+    for (final dependency in ['description', 'quote', 'link', 'new entity']) {
+      final altered = chapter();
+      final change = altered.data['transitions'].last;
+      switch (dependency) {
+        case 'description':
+          change['description'] = '白青已经离开';
+        case 'quote':
+          altered.paragraphs[pid(42)] = '白青已经离开';
+          change['evidence'] = [altered.quote(42)];
+        case 'link':
+          altered.entity('other', '来客', at: 100);
+          altered.link('other', 'c001', at: 150);
+        case 'new entity':
+          altered.entity('other', '来客', at: 150);
+          change['description'] = '阿青跟来客离开了';
+      }
+      final checked = altered.commit(prior: [first]);
+      final threshold = dependency == 'link' || dependency == 'new entity'
+          ? 150
+          : 123;
+      expect(
+        ofType(read(checked, threshold - 1), 'state_slots'),
+        hasLength(1),
+        reason: dependency,
+      );
+      expect(ofType(read(checked, threshold), 'state_slots'), isEmpty);
+    }
+  });
+
   test('single slots, independent organization relationship, reports, withdrawal and prediction history', () {
     final start = Draft(1)
       ..entity('student', '学生')

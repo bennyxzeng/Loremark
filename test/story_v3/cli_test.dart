@@ -257,6 +257,92 @@ void main() {
     );
   });
 
+  test('weak slot repair is deterministic and archived alongside the original draft', () {
+    start();
+    final first = cli('apply-chapter', name: 'one');
+    cli('export-chapter', name: 'two');
+    final old = first['id_map']['title'];
+    final tail = _tail('Petr Lask', paragraph: 'p0004', assertion: 'inferred');
+    final data = {
+      ..._blank(),
+      'state_slots': [
+        ['s', 'c001', 'role_or_title', 'Captain', [], ...tail],
+      ],
+      'transitions': [
+        ['x', 'supersede', old, 's', 'Possible advancement', ...tail],
+        ..._second(first['id_map']['who'])['transitions'],
+      ],
+    };
+    write('two/draft_answer.json', data);
+    final audit = cli('audit-draft', name: 'two');
+    final packet = audit['packets'].single;
+    final original = file('two/audit.json').readAsStringSync();
+    final decisions = [
+      for (final issue in packet['issues'])
+        [
+          issue['id'],
+          issue['kind'] == 'weak_replacement' ? 'keep' : 'downgrade',
+          null,
+        ],
+    ];
+    write('two/${packet["answer"]}', {'decisions': decisions});
+    packet['issues'].first['paragraph_ids'].add('p9999');
+    audit.remove('ok');
+    write('two/audit.json', audit);
+    cli('apply-chapter', name: 'two', fails: true);
+    file('two/audit.json').writeAsStringSync(original);
+    final committed = cli('apply-chapter', name: 'two');
+    expect(committed['diagnostics'].first['transition_id'], 'x');
+    expect(committed['diagnostics'].last['reason'], 'premature_resolve');
+    final head = readObject(file('series/volumes/v1/volume_model.json'));
+    final base = 'series/volumes/v1/provenance/${head["provenance_sha256"]}';
+    expect(readObject(file('$base/draft_answer.json')), data);
+    final merge = readObject(file('$base/merge.json'));
+    expect(merge['merge_version'], 2);
+    expect(merge['diagnostics'], committed['diagnostics']);
+    expect(merge['draft']['state_slots'], isEmpty);
+    expect(merge['draft']['transitions'].single['action'], 'update_clue');
+    expect(cli('replay')['replayed_sections'], 2);
+  });
+
+  test(
+    'replay reads a historical unversioned provenance without rewriting it',
+    () {
+      start();
+      cli('apply-chapter', name: 'one');
+      // Recreate the historical one-section archive and bind all checksums,
+      // without exposing a legacy writer in the production commit path.
+      const volume = 'series/volumes/v1';
+      final head = readObject(file('$volume/volume_model.json'));
+      final dir = '$volume/provenance/${head['provenance_sha256']}';
+      final merge = readObject(file('$dir/merge.json'))
+        ..remove('merge_version')
+        ..remove('diagnostics');
+      final checksums = readObject(file('$dir/checksums.json'))
+        ..['merge.json'] = jsonHash(merge);
+      final hash = jsonHash(checksums);
+      final legacy = '$volume/provenance/$hash';
+      Directory(bundle(legacy)).createSync();
+      for (final name in checksums.keys) {
+        if (name != 'merge.json') {
+          file('$dir/$name').copySync(bundle('$legacy/$name'));
+        }
+      }
+      write('$legacy/merge.json', merge);
+      write('$legacy/checksums.json', checksums);
+      head['provenance_sha256'] = hash;
+      final sha = jsonHash(head);
+      write('$volume/revisions/000001-$sha.json', head);
+      write('$volume/volume_model.json', head);
+      final index = readObject(file('series/series.json'));
+      index['heads']['v1']['head'] = sha;
+      write('series/series.json', index);
+      expect(cli('replay')['replayed_sections'], 1);
+      expect(readObject(file('$legacy/merge.json')), merge);
+      expect(readObject(file('$volume/volume_model.json')), head);
+    },
+  );
+
   test('binding rejects edited draft, request, visible IDs and stale base', () {
     start();
     final manifest = file('one/manifest.json');
