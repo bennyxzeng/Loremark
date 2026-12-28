@@ -1,0 +1,345 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:loremark/story_v3/series_files.dart';
+import 'package:loremark/story_v3/series_model.dart';
+import 'package:loremark/story_v3/series_store.dart';
+
+import '../../tool/story_v3/cli.dart';
+
+const _story = 'test/fixtures/story_update/story.epub';
+const _next = 'test/fixtures/story_update/nav_order.epub';
+
+V3Json _blank() => {for (final table in v3DraftTables) table: <List>[]};
+
+List _tail(
+  String quote, {
+  String paragraph = 'p0002',
+  String assertion = 'explicit',
+}) => [
+  assertion,
+  null,
+  'current',
+  [
+    [paragraph, quote],
+  ],
+];
+
+V3Json _first() {
+  final tail = _tail('Lieutenant Ilse Varga');
+  return {
+    ..._blank(),
+    'new_entities': [
+      ['hero', 'character'],
+    ],
+    'names': [
+      ['name', 'hero', 'Ilse Varga', null, ...tail],
+    ],
+    'disambiguators': [
+      ['tag', 'hero', 'Tower guard', ...tail],
+    ],
+    'state_slots': [
+      ['title', 'hero', 'role_or_title', 'Lieutenant', [], ...tail],
+    ],
+    'scenes': [
+      [
+        'intro',
+        1,
+        'p0002',
+        'p0006',
+        ['hero'],
+        null,
+        'Ilse kept watch.',
+        'closed',
+        [],
+        ...tail,
+      ],
+    ],
+    'mysteries': [
+      [
+        'who',
+        'Who is the Grey Fox?',
+        ['hero'],
+        ..._tail('Grey Fox', paragraph: 'p0006'),
+      ],
+    ],
+  };
+}
+
+V3Json _second(String mystery) => {
+  ..._blank(),
+  'transitions': [
+    [
+      'hint',
+      'resolve',
+      mystery,
+      null,
+      'Ilse suspects Petr.',
+      ..._tail('Petr Lask', paragraph: 'p0004', assertion: 'inferred'),
+    ],
+  ],
+};
+
+V3Json _briefing(String id) => {
+  for (final key in v3BriefingKeys) key: <V3Json>[],
+  'macro_situation': [
+    {
+      'text': 'The watch continues.',
+      'supporting_record_ids': [id],
+    },
+  ],
+};
+
+void main() {
+  late Directory temp;
+  late String root;
+  setUp(() {
+    temp = Directory.systemTemp.createTempSync('v3 cli ');
+    root = '${temp.path}/series';
+  });
+  tearDown(() => temp.deleteSync(recursive: true));
+  String bundle(String name) => '${temp.path}/$name';
+  File file(String name) => File('${temp.path}/$name');
+  V3Json cli(
+    String command, {
+    String? name,
+    List<String> args = const [],
+    bool fails = false,
+  }) {
+    final result = runStoryV3([
+      command,
+      '--json',
+      '--root=$root',
+      if (name != null) '--bundle=${bundle(name)}',
+      ...args,
+    ], captureErrors: fails);
+    expect(result['ok'], !fails, reason: command);
+    return jsonDecode(jsonEncode(result));
+  }
+
+  void write(String name, V3Json data) =>
+      file(name).writeAsStringSync(jsonEncode(data));
+  void start() {
+    cli('init', args: ['--epub=$_story', '--sections=002,003']);
+    cli('export-chapter', name: 'one');
+    write('one/draft_answer.json', _first());
+    expect(cli('audit-draft', name: 'one')['packets'], isEmpty);
+  }
+
+  test('two volumes, disputed chapter, offline replay and position-limited inspection', () {
+    start();
+    final queued = cli('add-volume', args: ['--epub=$_next', '--through=002']);
+    expect(queued['volumes'].last['targets'], ['v2.section-002']);
+    expect(queued['volumes'].first['coverage']['partial'], isTrue);
+    cli('apply-briefing', name: 'one', fails: true);
+    final first = cli('apply-chapter', name: 'one');
+    expect(first['revision'], 1);
+    final id = first['id_map']['who'] as String;
+    final request = cli(
+      'export-chapter',
+      name: 'two',
+      args: ['--budget-bytes=99999'],
+    );
+    expect(request['visible_ids'], contains(id));
+    expect(
+      request['metrics']['request_bytes'],
+      file('two/request.txt').lengthSync(),
+    );
+    write('two/draft_answer.json', _second(id));
+    final audit = cli('audit-draft', name: 'two');
+    expect(audit['reconcile_count'], 1);
+    final p = audit['packets'].single;
+    expect(p['request'], 'reconcile-001/request.txt');
+    expect(
+      p['request_sha256'],
+      textHash(file('two/${p["request"]}').readAsStringSync()),
+    );
+    cli('apply-chapter', name: 'two', fails: true);
+    expect(cli('status')['section_id'], 'v1.section-003');
+    final item = p['issues'].single['id'];
+    write('two/${p["answer"]}', {
+      'decisions': [
+        [item, 'keep', null],
+      ],
+    });
+    cli('apply-chapter', name: 'two', fails: true);
+    write('two/${p["answer"]}', {
+      'decisions': [
+        [item, 'downgrade', null],
+      ],
+    });
+    expect(cli('apply-chapter', name: 'two')['revision'], 2);
+    expect(cli('status')['next'], 'briefing');
+    final b = cli('export-briefing', name: 'brief');
+    expect(b['coverage']['partial'], isTrue);
+    write('brief/answer.json', _briefing('f999999'));
+    cli('apply-briefing', name: 'brief', fails: true);
+    write('brief/answer.json', _briefing(id));
+    cli('apply-briefing', name: 'brief');
+    expect(cli('status')['section_id'], 'v2.section-002');
+    final before = cli('inspect', args: ['--at=v1.section-003:p0003']);
+    expect(before['briefings'], isEmpty);
+    expect(before['open_mysteries'].single.containsKey('latest_clue'), isFalse);
+    expect(
+      cli(
+        'inspect',
+        args: ['--at=v1.section-003:p0004'],
+      )['open_mysteries'].single['latest_clue']['action'],
+      'update_clue',
+    );
+    expect(
+      cli(
+        'inspect',
+        args: ['--at=v1.section-002:p0001', '--entity=c001'],
+      )['entities'],
+      isEmpty,
+    );
+    cli('inspect', args: ['--at=v1.section-002:p9999'], fails: true);
+    cli('export-chapter', name: 'three');
+    expect(
+      file('three/request.txt').readAsStringSync(),
+      contains('The watch continues.'),
+    );
+    final tail = _tail('It began.');
+    write('three/draft_answer.json', {
+      ..._blank(),
+      'new_entities': [
+        ['reader', 'character'],
+      ],
+      'names': [
+        ['name', 'reader', 'Alex', null, ...tail],
+      ],
+      'disambiguators': [
+        ['tag', 'reader', 'New arrival', ...tail],
+      ],
+      'scenes': [
+        [
+          'begin',
+          1,
+          'p0002',
+          'p0002',
+          ['reader'],
+          null,
+          'It began.',
+          'closed',
+          [],
+          ...tail,
+        ],
+      ],
+    });
+    expect(cli('audit-draft', name: 'three')['reconcile_count'], 0);
+    final three = cli('apply-chapter', name: 'three');
+    expect(three['id_map']['reader'], 'c002');
+    expect(three['revision'], 1);
+    final head = readObject(file('series/volumes/v2/volume_model.json'));
+    expect(head['sections'], hasLength(1));
+    expect(jsonEncode(head), isNot(contains('Lieutenant Ilse')));
+    cli('export-briefing', name: 'last');
+    write('last/answer.json', _briefing(three['id_map']['begin']));
+    cli('apply-briefing', name: 'last');
+    expect(cli('status')['next'], 'done');
+    expect(
+      cli('inspect', args: ['--at=v1.section-003'])['briefings'],
+      hasLength(1),
+    );
+    final replay = cli('replay');
+    expect(replay['replayed_sections'], 3);
+    expect(replay['verified_briefings'], 2);
+    expect(replay['verified_inputs'], 9);
+    final path = file(
+      'series/volumes/v1/provenance/${readObject(file("series/volumes/v1/volume_model.json"))["provenance_sha256"]}/draft_answer.json',
+    );
+    path.writeAsStringSync('{}');
+    expect(
+      cli('replay', fails: true)['error'],
+      contains('Provenance mismatch'),
+    );
+  });
+
+  test('binding rejects edited draft, request, visible IDs and stale base', () {
+    start();
+    final manifest = file('one/manifest.json');
+    final original = manifest.readAsStringSync();
+    write('one/manifest.json', {
+      ...readObject(manifest),
+      'visible_ids': ['c999'],
+    });
+    cli('apply-chapter', name: 'one', fails: true);
+    manifest.writeAsStringSync(original);
+    final request = file('one/request.txt');
+    final text = request.readAsStringSync();
+    request.writeAsStringSync('wrong request');
+    cli('apply-chapter', name: 'one', fails: true);
+    request.writeAsStringSync(text);
+    write('one/draft_answer.json', _blank());
+    cli('apply-chapter', name: 'one', fails: true);
+    write('one/draft_answer.json', _first());
+    expect(cli('status')['counters']['f'], 0);
+    expect(cli('export-chapter', name: 'one')['visible_ids'], isEmpty);
+    expect(cli('audit-draft', name: 'one')['packets'], isEmpty);
+    cli('apply-chapter', name: 'one');
+    expect(
+      cli('apply-chapter', name: 'one', fails: true)['error'],
+      contains('Stale base'),
+    );
+  });
+
+  test(
+    'orphan revision ignored, stale counters recovered from atomic commit',
+    () {
+      start();
+      final index = file('series/series.json');
+      final previous = index.readAsStringSync();
+      cli('apply-chapter', name: 'one');
+      final head = file('series/volumes/v1/volume_model.json');
+      final text = head.readAsStringSync();
+      head.deleteSync();
+      index.writeAsStringSync(previous);
+      expect(cli('status')['section_id'], 'v1.section-002');
+      head.writeAsStringSync(text);
+      expect(cli('status')['section_id'], 'v1.section-003');
+      expect(readObject(index)['counters']['f'], 5);
+      final catalog = file('series/catalog.json');
+      final cached = catalog.readAsStringSync();
+      catalog.writeAsStringSync('{}');
+      cli('rebuild');
+      expect(catalog.readAsStringSync(), cached);
+      catalog.deleteSync();
+      cli('status');
+      expect(catalog.readAsStringSync(), cached);
+      final stale = readObject(index);
+      stale['counters']['c'] = 999;
+      write('series/series.json', stale);
+      expect(cli('status')['counters']['c'], 1);
+      head.deleteSync();
+      expect(
+        cli('status', fails: true)['error'],
+        contains('Missing committed'),
+      );
+    },
+  );
+
+  test('corrupted paragraph file fails before commit', () {
+    start();
+    final input = Directory(
+      '$root/volumes/v1/inputs',
+    ).listSync().singleWhere((f) => f.path.contains('v1.section-002-')) as File;
+    input.writeAsStringSync('{}');
+    expect(
+      cli('apply-chapter', name: 'one', fails: true)['error'],
+      contains('SHA-256'),
+    );
+    cli('replay', fails: true);
+    expect(cli('status')['section_id'], 'v1.section-002');
+  });
+
+  test('series cannot reopen for writing while lock is held', () {
+    cli('init');
+    final store = SeriesStore(Directory(root));
+    store.run((session) {
+      expect(() => store.run((s) => s.status()), throwsStateError);
+    });
+    expect(cli('status')['next'], 'done');
+  });
+}
