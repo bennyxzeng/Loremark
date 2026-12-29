@@ -38,6 +38,7 @@ class SeriesProjection {
   final records = <String, Json>{};
   final history = <Json>[];
   final transitions = <Json>[];
+  final sceneLinks = <Json>[];
   String? _last;
   IdentityGroups? _groups;
 
@@ -75,6 +76,14 @@ class SeriesProjection {
       }
     }
 
+    if (section.containsKey('scene_links')) {
+      for (final link in rowsOf(section, 'scene_links')) {
+        if (through == null ||
+            paragraphNumber(link['visible_from_paragraph_id']) <= through) {
+          sceneLinks.add(link);
+        }
+      }
+    }
     collect('eras', (e) => e.eras);
     collect('records', (e) => e.facts);
     collect('transitions', (e) => e.changes);
@@ -142,6 +151,7 @@ class SeriesProjection {
     'records': records.values.toList(),
     'history': history,
     'transitions': transitions,
+    if (sceneLinks.isNotEmpty) 'scene_links': sceneLinks,
     'identity_groups': groups.toJson(),
   };
 }

@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'era_timeline.dart';
 import 'series_model.dart';
 import 'series_snapshot.dart';
 import 'series_validation.dart';
@@ -20,6 +21,7 @@ TimelineMerge mergeTimelineChapter({
   required Json draft,
   Set<String>? visibleIds,
   Set<String> keepOpen = const {},
+  List<Json> sceneLinks = const [],
 }) {
   final view = SeriesProjection();
   for (final section in sections) {
@@ -119,8 +121,31 @@ TimelineMerge mergeTimelineChapter({
     'entities': added,
     'records': facts,
     'transitions': changes,
+    if (sceneLinks.isNotEmpty)
+      'scene_links': _sceneLinks(
+        sceneLinks,
+        chapter.source,
+        facts,
+        fresh,
+        view,
+        visibleIds,
+      ),
   };
-  view.append(section, validate: true);
+  try {
+    view.append(section, validate: true);
+  } on TimelineReview catch (error) {
+    // Only a rejected preview needs to address a specific draft edge or
+    // transition. Never put local IDs in the immutable section.
+    for (final issue in error.issues) {
+      if (issue['kind'] == 'era_cycle' || issue['kind'] == 'era_conflict') {
+        final refs = {for (final e in ids.entries) e.value: e.key};
+        for (final k in ['earlier', 'later', 'change_id', 'target']) {
+          if (refs.containsKey(issue[k])) issue[k] = refs[issue[k]];
+        }
+      }
+    }
+    rethrow;
+  }
   chapter.checkOpenItems(section, ids, view.records, view.groups, keepOpen);
   return (section: section, snapshot: view.toJson(), idMap: ids);
 }
@@ -229,4 +254,53 @@ void _orderByVisibility(
 
   facts.sort(compare);
   changes.sort(compare);
+}
+
+/// A confirmed echo is a pointer, never a rewrite of the historical scene.
+/// The extra evidence can disclose the connection later than the new scene.
+List<Json> _sceneLinks(
+  List<Json> links,
+  ChapterSource source,
+  List<Json> facts,
+  Map<String, String> fresh,
+  SeriesProjection prior,
+  Set<String>? visible,
+) {
+  final seen = <(String, String)>{};
+  return links.map((link) {
+    checkFields(link, ['source_id', 'target_id', 'evidence']);
+    final from = fresh[link['source_id']];
+    final to = textOf(link['target_id'], 'target_id');
+    final scene = facts
+        .where((r) => r['id'] == from && r['type'] == 'scenes')
+        .singleOrNull;
+    final old =
+        prior.records[to] ??
+        prior.history
+            .where((r) => r['id'] == to && !SeriesRecord(r).current)
+            .singleOrNull;
+    if (scene == null ||
+        old?['type'] != 'scenes' ||
+        !(visible?.contains(to) ?? true) ||
+        !seen.add((from!, to))) {
+      throw const FormatException('Invalid scene association');
+    }
+    final evidence = source.evidence(link['evidence']);
+    final at = evidence
+        .map((e) => source.position(e['paragraph_id']))
+        .reduce(max);
+    require(
+      at >= source.position(scene['start_paragraph_id']),
+      'Premature association',
+    );
+    return <String, dynamic>{
+      'section_id': source.sectionId,
+      'source_id': from,
+      'target_id': to,
+      'evidence': evidence,
+      'visible_from_paragraph_id': paragraphId(
+        max(at, source.position(scene['visible_from_paragraph_id'])),
+      ),
+    };
+  }).toList();
 }

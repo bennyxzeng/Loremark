@@ -46,6 +46,7 @@ List<Json> _build(List<Json> chapters) {
             'paragraphs',
             'draft',
             'keep_open',
+            'scene_links',
           }.contains(k),
         )) {
       throw FormatException('Invalid timeline input at $id');
@@ -57,6 +58,9 @@ List<Json> _build(List<Json> chapters) {
         paragraphs: Map<String, String>.from(chapter['paragraphs']),
         draft: chapter['draft'],
         keepOpen: keep.cast<String>().toSet(),
+        sceneLinks: chapter.containsKey('scene_links')
+            ? rowsOf(chapter, 'scene_links')
+            : const [],
       );
       log.add(merged.section);
     } on TimelineReview catch (e) {

@@ -46,7 +46,7 @@ class EraTimeline {
     }
     for (final r in rows) {
       final id = r['era_id'] as String;
-      void connect(String from, String to) {
+      void connect(String from, String to, String direction) {
         if (!known(from) || !known(to)) {
           throw FormatException('Unrevealed era in $from < $to');
         }
@@ -54,6 +54,7 @@ class EraTimeline {
           throw TimelineReview([
             {
               'kind': 'era_cycle',
+              'direction': direction,
               'earlier': from,
               'later': to,
               'evidence': r['evidence'],
@@ -66,10 +67,10 @@ class EraTimeline {
 
       if (!known(id)) throw FormatException('Unrevealed era $id');
       for (final prev in r['after']) {
-        connect(prev, id);
+        connect(prev, id, 'after');
       }
       for (final next in r['before']) {
-        connect(id, next);
+        connect(id, next, 'before');
       }
     }
   }
@@ -98,6 +99,7 @@ class EraTimeline {
       throw TimelineReview([
         {
           'kind': 'era_conflict',
+          'change_id': change.json['id'],
           'target': old.id,
           'target_era_id': prior,
           'era_id': era,

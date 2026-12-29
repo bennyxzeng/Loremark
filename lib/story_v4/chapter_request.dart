@@ -13,20 +13,20 @@ class ChapterRequest {
     this.request,
     this.context,
     this.sectionId,
-    this._prefix,
-    this._paragraphs,
+    this.prefix,
+    this.paragraphs,
     this.metrics,
   );
   final String request, sectionId;
   final ChapterContext context;
   final Json metrics;
-  final List<Json> _prefix;
-  final Map<String, String> _paragraphs;
+  final List<Json> prefix;
+  final Map<String, String> paragraphs;
 
   TimelineMerge validate(Json answer) => mergeTimelineChapter(
-    sections: _prefix,
+    sections: prefix,
     sectionId: sectionId,
-    paragraphs: _paragraphs,
+    paragraphs: paragraphs,
     draft: decodeChapter(answer, sectionId),
     visibleIds: context.visibleIds,
   );

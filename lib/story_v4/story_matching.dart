@@ -190,11 +190,11 @@ class StoryMatches {
 }
 
 class StoryHit {
-  StoryHit(this.row, this.score, this.sources);
+  StoryHit(this.row, this.score, this.sources, this.terms);
   final Json row;
   String get id => row['id'];
   final double score;
-  final Set<String> sources;
+  final Set<String> sources, terms;
 }
 
 int _bestFirst(StoryHit a, StoryHit b) {
@@ -318,6 +318,7 @@ class _Terms {
         if (hook) 'hook',
         if (pair) 'co_participants',
       },
+      weights.keys.toSet(),
     );
   }
 }
