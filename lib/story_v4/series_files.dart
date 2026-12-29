@@ -33,3 +33,12 @@ void writeArchive(File file, Json archive) {
     lock.closeSync();
   }
 }
+
+/// Verify before projecting any part of an archive, including old requests.
+List<Json> checkedSections(Json file) {
+  require(file['schema_version'] == timelineVersion, 'Expected a V4 timeline');
+  final content = {...file};
+  final hash = content.remove('sha256');
+  require(hash == jsonHash(content), 'Timeline checksum mismatch');
+  return rowsOf(content, 'sections');
+}

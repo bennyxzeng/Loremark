@@ -107,11 +107,7 @@ Json runTimeline(List<String> args) {
     writeArchive(File(need('out')), {...archive, 'sha256': jsonHash(archive)});
     return {'ok': true, 'sections': log.length, 'archive': need('out')};
   }
-  final hash = file.remove('sha256');
-  if (hash != jsonHash(file)) {
-    throw const FormatException('Timeline checksum mismatch');
-  }
-  final log = rowsOf(file, 'sections');
+  final log = checkedSections(file);
   if (command == 'replay') {
     final rebuilt = _build(chapters);
     if (jsonEncode(log) != jsonEncode(rebuilt) ||

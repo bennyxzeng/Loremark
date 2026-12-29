@@ -1,6 +1,6 @@
-# V4 本地故事时间轴与人物卡
+# V4 本地故事时间轴、人物卡与章节背景
 
-本工具对应 10-1。用手写章节事件验证故事时间、段落可见性和人物卡。所有命令在本地运行，只接受 `schema_version: "4.0"` 的时间轴输入和归档。无需旧存档、模型或 EPUB。此处使用的具名 JSON 行供离线测试，模型输出协议、章节背景召回和卷末交接另行设计。
+`timeline.dart` 对应 10-1，用手写事件验证故事时间、段落可见性和人物卡。`series_bundle.dart` 对应 10-2，导出章前背景、完整初稿请求和回答格式，并用模拟回答试合并。所有命令在本地运行，只接受 `schema_version: "4.0"`，无需 V3 旧档、模型或 EPUB。
 
 ## 运行示例
 
@@ -40,3 +40,55 @@ flutter test --no-pub test/story_v4
 2. 第一段主线需要明确时期。首章只有一个新时期时可自动选定。后续章节默认继承上一章的章级 `era_id`。场次覆盖章默认，记录可覆盖场次。按引文所在段落匹配场次，存在相互矛盾的归属时应拆分或明确标注。回忆用 `temporal_context: "flashback"`，梦境和假设用 `"hypothetical"`。普通倒叙章节仍用 `"current"` 表示该时期确实发生的事。
 3. 每个身份组、状态格、说话人分别比较时期。同一时期按阅读位置推进，先后未明时保留多个值。明确的生死悬念直接写入 `vital_status`。确认脱险后再写存活。身份合并须有明文 `identity_links` 和 `reveal_paragraph_id`。
 4. 命令退出码 2 表示需要复核，查看输出的 `review`。成环边、逆序替换、弱证据覆盖和同段冲突需要修正输入。同章同一时期内，后段安危更新可能影响前段约定时，会列出 `related_open`。用有依据的 `resolve` 关闭场次或 `retract` 撤销目标、约定。确认保留时，把返回的 `key` 放入该章与 `draft` 同级的 `keep_open` 数组。修正后重新建档。程序不会因一人遇险直接关闭整场。
+
+## 10-2 章前请求与离线校验
+
+接着上例运行。这里从完整归档取第二卷 002 的原文，并且只用此前章节组装背景。模型输入看不到这一章的手写答案或之后的日志。
+
+```sh
+bundle=tool/story_v4/series_bundle.dart
+dart "$bundle" export --archive="$archive" --section=v2.section-002 --out="$work/rescue"
+dart "$bundle" check --archive="$archive" --section=v2.section-002 --out="$work/rescue" --answer=test/fixtures/story_v4/rescue_answer.json
+```
+
+- `request.txt` 是完整提示词、回答表头、紧凑背景与本章全部段落。示例的出场卡仍为远洋船长、下落不明。模拟回答中的梦境只进历史，第二段确认获救才把安危改回存活。
+- `schema.json` 是本章回答的 JSON Schema 2020-12。回答按固定列顺序写数组，示例见 [rescue_answer.json](../../test/fixtures/story_v4/rescue_answer.json)。表头、Schema 和解码器共用 [chapterColumns](../../lib/story_v4/compact_codec.dart)。按 [初稿说明](../../assets/story_v4/update_chapter_v4.txt) 记录实体、身份、状态、核心特征、关系和自然场次。生死悬念直接更新 `vital_status`。
+- `manifest.json` 仅供本地诊断。含实际可引用的 `visible_ids`、候选来源和评分、显示表或省略理由、失效提要依据、降载顺序、各表及完整请求的 UTF-8 字节。行大小不含分隔符，卡上标签属于卡的一部分，计算总量用 `selected_bytes`。不要把清单作为模型输入。
+- `export` 要求新的输出目录。文件含小说原文和档案，请用私有目录。`check` 用同一套参数重建请求并比对这三个文件，再根据重新算出的权限和原文试合并。校验通过返回章节日志校验值，需复核返回退出码 2，格式、权限或窗口错误返回 1。不会向原归档追加章节或调用模型。
+
+也可以用 `--chapter=NEXT.json` 代替 `--section`，直接给出下一章原文。首章可省略 `--archive`。例如在上面的四章之后读新一卷。
+
+```json
+{"schema_version":"4.0","section_id":"v3.section-001","paragraphs":{"p0001":"小岚收起了海图。"}}
+```
+
+### 提要和关键经历的输入
+
+`--memory=HANDOFFS.json` 可选。供离线测试手写已确认的引用，10-3 负责将来生成、验证和保存卷末交接。以下示例可用于读第二卷 001，第二卷后续章节中依据失效会撤掉整条提要。
+
+```json
+{
+  "schema_version": "4.0",
+  "handoffs": [{
+    "section_id": "v1.section-002",
+    "macro_situation": [],
+    "core_cast_anchors": [
+      {"text":"小岚是远洋船长。","supporting_record_ids":["f000005"]},
+      {"text":"风暴后小岚下落不明。","supporting_record_ids":["f000006"]}
+    ],
+    "active_commitments": [],
+    "key_experiences": []
+  }]
+}
+```
+
+只接受已读卷末位置的交接。提要取上一卷，按当前有效记录、场次关闭和身份变化筛选，依据留在本地。关键经历由 `{"entity_id":"c001","record_id":"f000123"}` 这样的指针组成。只为直接出场人物挑相关记录，每个身份组最多 3 条，已展示的场次或状态不重复发。尚未接入卷末标注、配角自动兜底、补充分析或模型复核。
+
+### 召回和大小控制
+
+1. 仅在章前快照建索引。全量列出已知时期，保留上一章场次，跨卷开头只带上一卷最后两场收尾戏。卷内列最近两章的状态变更和身份信息。明确点名的实体有完整出场卡和带时期的状态，间接提及和相似姓名只给名册。所属组织只追一步，不沿成员关系继续展开。
+2. [StoryIndex.search](../../lib/story_v4/story_matching.dart) 对已读场次摘要、钩子和关系用双字词块做 IDF 排序。姓名本身不计事件分，具体词、同场人物组合和钩子可提高排名。历史场次和单方事件关系各取最多 5 条，本卷近三章相关的未完场次、单方新关系单独考虑。命中的旧场次可带出对应的历史状态。词面完全不同的呼应仍可能漏掉。
+3. `--soft-bytes=45000` 是暂定的背景观察线，允许调整。超过时先把一般历史检索从 5 条减到 2 条并收起额外经历，再移除跨卷旧未完场次，最后收起单方次要关系。每步重算名册和权限。仅剩必要内容时允许超过软线。
+4. `--max-request-bytes=N` 可给完整请求另设硬上限。模型集成可通过 [chapterRequest](../../lib/story_v4/chapter_request.dart) 的 `fitsWindow` 按具体模型和预留输出判断完整输入。降载后仍放不下就停止导出，不截断正文。离线模式不估算真实 token 用量。
+
+用 `flutter test --no-pub --dart-define=SAVE_V4_CALIBRATION=true test/story_v4/context_calibration_test.dart` 复测 14 卷合成压力样本，逐卷数据写入本地 `.scratch/loremark-v3/context-v4-calibration.json`。

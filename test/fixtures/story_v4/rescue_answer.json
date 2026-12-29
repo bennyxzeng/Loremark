@@ -1,0 +1,21 @@
+{
+  "schema_version": "4.0",
+  "section_id": "v2.section-002",
+  "era_id": "e002",
+  "eras": [],
+  "new_entities": [],
+  "names": [],
+  "aliases": [],
+  "disambiguators": [],
+  "identity_links": [],
+  "scenes": [
+    ["dream",1,"p0001","p0001",["c001"],null,"小岚梦见自己当学徒。","closed",[],null,"hypothetical","explicit",null,[["p0001","梦里她仍是学徒"]]]
+  ],
+  "state_slots": [
+    ["old","c001","role_or_title","学徒",[],null,"current","explicit",null,[["p0001","她仍是学徒"]]],
+    ["rescued","c001","vital_status","存活",[],null,"current","explicit",null,[["p0002","小岚获救了"]]]
+  ],
+  "core_traits": [],
+  "relationships": [],
+  "transitions": []
+}
