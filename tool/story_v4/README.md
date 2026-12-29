@@ -1,6 +1,6 @@
 # V4 本地故事时间轴、人物卡与章节背景
 
-`timeline.dart` 用手写事件验证故事时间、段落可见性和人物卡。`series_bundle.dart` 导出章前背景和初稿请求，试合并模拟回答，并按卷导出和提交交接。所有命令在本地运行，只接受 `schema_version: "4.0"`，无需 V3 旧档、模型或 EPUB。
+`timeline.dart` 用手写事件验证故事时间、段落可见性和人物卡。`series_bundle.dart` 导出章前背景和初稿请求，试合并模拟回答，并按卷导出和提交交接。下文的 Dart 命令在本地运行，只接受 `schema_version: "4.0"`，无需 V3 旧档、模型或 EPUB。
 
 ## 运行示例
 
@@ -82,7 +82,7 @@ dart "$bundle" check --archive="$archive" --section=v2.section-002 --out="$work/
 }
 ```
 
-只接受已读卷末位置的交接。提要取上一卷，按当前有效记录、场次关闭和身份变化筛选，依据留在本地。普通章无需标注关键经历。只为直接出场人物挑选，每个身份组最多 3 条，已展示的场次或状态不重复发。尚未接入模型复核。
+只接受已读卷末位置的交接。提要取上一卷，按当前有效记录、场次关闭和身份变化筛选，依据留在本地。普通章无需标注关键经历。只为直接出场人物挑选，每个身份组最多 3 条，已展示的场次或状态不重复发。需要统一复核及提交时请使用下文 10-4 的 `advance`。
 
 ### 召回和大小控制
 
@@ -125,3 +125,65 @@ dart "$cli" replay --input="$archive" --memory="$work/m2.json"
 普通章优先选同场或词块相关的经历。未命中时，对仅有 1～3 场戏且本卷最近三章未出场的配角，最多带出两场旧戏。对有更多场戏的角色，暂以本卷和上一个已处理卷都未出场为久别，最多选两条已标经历。前情核心人物不强行补满。降载时这些额外经历可移除。上述回归判定是本地启发式规则，实际效果还需多卷样本核对。
 
 用 `flutter test --no-pub --dart-define=SAVE_V4_CALIBRATION=true test/story_v4/briefing_test.dart` 复测 14 卷合成场景。首卷建立档案，从第二卷起逐卷新增同名配角，交接字节写入 `.scratch/loremark-v3/briefing-v4-calibration.json`。正文中的同名候选仍可并列，旧提要里的重名不会带出所有人的状态卡。
+
+## 10-4 章节审计、一次复核和断点恢复
+
+### 手动运行
+
+接着上面的两卷交接示例执行。示例使用[修灯塔的原文](../../test/fixtures/story_v4/review_chapter.json)、[初稿](../../test/fixtures/story_v4/review_draft.json)和[复核回答](../../test/fixtures/story_v4/review_answer.json)，可以全程离线验证。
+
+```sh
+args=(--archive="$archive" --memory="$work/m2.json" --chapter="$fixtures/review_chapter.json" --out="$work/repair" --save="$work/extended.json")
+dart "$bundle" advance "${args[@]}"
+dart "$bundle" advance "${args[@]}" --answer="$fixtures/review_draft.json"
+dart "$bundle" advance "${args[@]}" --review="$fixtures/review_answer.json"
+dart "$bundle" advance "${args[@]}"
+dart "$cli" inspect --input="$work/extended.json" --memory="$work/m2.json" --at=v3.section-001:p0001 --entity=c001
+dart "$cli" inspect --input="$work/extended.json" --memory="$work/m2.json" --at=v3.section-001:p0002 --entity=c001
+dart "$cli" replay --input="$work/extended.json" --memory="$work/m2.json"
+dart "$cli" rebuild --input="$work/extended.json" --memory="$work/m2.json" --out="$work/rebuilt.json"
+cmp "$work/extended.json" "$work/rebuilt.json"
+```
+
+第一段，小岚答应修灯塔，这场戏仍为 `ongoing`。第二段执行了有原文依据的 `resolve`，原场次变为 `closed`。回退时看不到任务已完成。最后一次 `advance` 只核验已提交结果。示例回放 5 章和 2 份交接，新归档与原归档逐字节一致。
+
+实际操作时先准备只含 `schema_version`、`section_id`、`paragraphs` 的新章。首章可省略 `--archive` 和 `--memory`。以后只向已提交前缀追加，指定的交接必须通过 10-3 归档校验。每章用新的工作目录和输出文件。保留原文、基线、工作目录及完整命令参数，按返回的 `next` 继续。
+
+| next | 下一步 |
+| --- | --- |
+| `draft` | 发送工作目录的 `request.txt`，把原答交给 `--answer=FILE`。 |
+| `review` | 发送 `review/request.txt`，整包一次回答并交给 `--review=FILE`。 |
+| `paused` | 查看 `audit_plan.json` 的大缺口告警。人工核实后，可去掉 `--pause-on-large-gap` 再运行。 |
+| `done` | 新时间轴已发布，下一章可将此文件作为 `--archive`。 |
+
+每次回填可带上导出时返回的 `--stage-sha256=HASH`。恢复时原样重跑 `advance`，省略回答参数即可。程序在锁内重读原文和归档，重新计算请求、逐题权限、计划和最终稿。输入、基线、提示词、前序答复或已保存的计划发生变化都会停止。请求及权限见各阶段的 `request.txt` 和 `manifest.json`，原始字节和校验值见 `reply/`。拒收时保留现场，检查 `stopped.json`。不自动重试，也不把未通过的初稿提交。工作目录含原文，须私密保存。
+
+### 审计边界
+
+- 路径 A 只需初稿。A+ 把所有待裁决事项合在一次复核内。同一章最多两次调用，只发布一次新归档。卷末交接另计。初稿沿用 10-2 的表头，无需申请补充资料。
+- 复核只读各题授权段的并集。[回答约定](../../assets/story_v4/update_review_v4.txt)要求每题恰好一行。程序指定待处理的记录和动作，回答只能提供本题授权的本章引文、受限的中性改写或空参数。旧戏可通过 `associate` 留下场次之间的引用，`inspect` 返回的 `scene_links` 在本场结束且关联证据可见后才出现。旧档引文不能代替本章依据。
+- 死亡、身份合并、直接兑现或目标变更只核对同一或更晚时期、涉及相同主体的有效事项。名称与组织简称命中只发起比对。成环边和逆序变更先隔离，复核必须确认撤销。未决高风险冲突、无有效增量或超出 `--max-request-bytes` 会停止。
+- 冷库搜索在章前快照上逐场复用 10-2 的词块排序。筛除已展示、已出题和弱匹配，按旧记录去重，最多取两条。暂以至少 3 条新增高相关旧档、涉及至少 2 个本章场次和 2 个参与主体触发 `suspect_large_gap`。命中及过滤理由写入 `audit_plan.json`，不进入读者档案。阈值和简称、任务匹配规则仍需更多书目校准。
+- 当前防剧透检查覆盖新名字、别名、辨识标签和摘要中的晚出名称或后文词块。改写限于截止段及此前两段内的连续原文，回填后复验。10-5 的完整自由文本扫描、生死三档及语义复核仍需单独接入。当前没有整章重抽。
+- `final/chapter.json` 是可离线回放的已验章节。新章用 `review_version: 1` 固定复核规则，早期手写时间轴继续按原规则回放。归档只保留章节、追加日志和校验值。重建同时指定 `--memory` 会逐卷重验交接及其投影，交接仍单独保存。
+
+### 批处理
+
+[batch_v4.py](../../skills/loremark-batch/scripts/batch_v4.py) 使用相同的 `advance`。每次运行按阅读顺序传入同一卷的一个或多个 `--chapter`，需要时指定上一份 `--archive` 和 `--memory`。卷末用 10-3 单独交接。下列命令会发送原文给指定服务，只在已授权、核对账户与额度后使用。
+
+```sh
+batch=skills/loremark-batch/scripts/batch_v4.py
+python3 "$batch" run "$private_run" --chapter="$next" --archive="$archive" --memory="$work/m2.json" --provider=claude --subscription-checked --max-calls=1 --pause-on-large-gap
+python3 "$batch" resume "$private_run" --provider=claude --subscription-checked --max-calls=1
+```
+
+`--max-calls` 限制本次执行的新调用次数，初稿和复核分别计数。也支持 `codex`、`antigravity`，首次执行指定 `--model`。批处理固定输入、模型、运行参数和各阶段哈希，日志在 `journal.jsonl`，答复在 `calls/`，工作包在 `bundles/`，新归档在 `archives/`。收到额度告警后先检查用量，明确恢复时复用原答。调用结果未知时停止，恢复也不会重发。大缺口暂停后，检查该章计划，确认可继续时在恢复命令加 `--accept-large-gap=v3.section-001`，只放行指定章。
+
+以下回归命令不调用模型。
+
+```sh
+flutter test --no-pub test/story_v4
+python3 test/story_v4/batch_v4_test.py
+python3 test/story_v3/batch_v3_test.py
+dart analyze lib/story_v4 tool/story_v4 test/story_v4
+```

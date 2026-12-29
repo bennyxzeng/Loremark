@@ -5,7 +5,7 @@ description: Run or resume a Loremark EPUB Story Map through an explicitly reque
 
 # Loremark Batch
 
-Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
+Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. For an explicit V4 batch or a V4 work directory, use the [Series V4 workflow](#series-v4). Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
 
 ## Identify the run
 
@@ -27,6 +27,10 @@ Always pass `--provider`. For a new run or trial, set `model_args` in Bash or zs
 | `antigravity` | `model_args=(--model "$model" --effort "$effort")` using a compatible pair from `agy models` |
 
 Use the requested model and effort. If effort is unspecified, omit the effort flag to use the model suffix or the script default of `medium` for Codex and Antigravity. For missing provider or model information, check the current request and saved settings first. Resolve any remaining ambiguity before dispatch.
+
+## Series V4
+
+Use [the V4 guide](../../tool/story_v4/README.md) and `skills/loremark-batch/scripts/batch_v4.py` with prepared V4 chapter JSON files in reading order. Check the same provider and usage settings above. Scope each invocation with `--max-calls`, counting each draft and its optional single review. Keep the original inputs, prior timeline, handoffs and the complete private working directory for resume. Review `audit_plan.json` before accepting a large gap. Preserve failed calls and stop on uncertain outcomes. Volume handoffs use the separate V4 briefing commands.
 
 ## Series V3
 

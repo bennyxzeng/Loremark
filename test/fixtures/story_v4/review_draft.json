@@ -1,0 +1,19 @@
+{
+  "schema_version": "4.0",
+  "section_id": "v3.section-001",
+  "era_id": null,
+  "eras": [],
+  "new_entities": [],
+  "names": [],
+  "aliases": [],
+  "disambiguators": [],
+  "identity_links": [],
+  "scenes": [
+    ["promise",1,"p0001","p0001",["c001"],null,"小岚答应修复灯塔。","ongoing",["修复灯塔"],null,"current","explicit",null,[["p0001","小岚答应修复灯塔"]]],
+    ["finish",2,"p0002","p0002",["c001"],null,"小岚完成了修复灯塔的任务。","closed",[],null,"current","explicit",null,[["p0002","小岚完成了修复灯塔的任务"]]]
+  ],
+  "state_slots": [],
+  "core_traits": [],
+  "relationships": [],
+  "transitions": []
+}
