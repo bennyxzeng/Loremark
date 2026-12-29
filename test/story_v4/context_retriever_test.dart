@@ -82,6 +82,57 @@ void main() {
     }
     expect(read(second.id, '出门。').text, before.text);
     expect(read('v3.section-001', '出门。').text, isNot(contains('保管人')));
+    memory.single['macro_situation'] = [
+      note('石叔曾任保管人。', [a['scene1']!]),
+    ];
+    final named = read('v2.section-002', '出门。');
+    expect(jsonDecode(named.text)['roster'], [
+      [a['shi'], 'character', '石叔'],
+      [a['lan'], 'character', '小岚'],
+    ]);
+    expect(named.visibleIds, isNot(contains(a['namesshi'])));
+    expect(named.visibleIds, isNot(contains(a['scene1'])));
+  });
+
+  test('RL06 a hook restores a closed scene with a roster only, excluding withdrawn facts', () {
+    final first =
+        Chapter('v1.section-001', ['守塔人独自值班。', '钟响。', '天亮。'], era: 'port')
+          ..era('port', '旧港', 1)
+          ..person('guard', '守塔人', 1, tag: '藏有旧钥匙')
+          ..slot('guard', '巡查灯塔', 1, key: 'active_goal');
+    first.scene('guard', 1, 1, open: true)['hooks'] = ['晨星徽章'];
+    first.scene('guard', 2, 2)['hooks'] = ['水晶信封'];
+    first.scene('guard', 3, 3);
+    final a = first.commit(log).idMap;
+    final next = Chapter('v1.section-002', ['换班。'])
+      ..add('transitions', 1, {
+        'local_id': 'done',
+        'action': 'resolve',
+        'target_record_id': a['scene1'],
+        'description': '换班',
+      })
+      ..add('transitions', 1, {
+        'local_id': 'withdraw',
+        'action': 'retract',
+        'target_record_id': a['scene2'],
+        'description': '纠正',
+      });
+    next.commit(log);
+    final ctx = read('v1.section-003', '有人拿出晨星徽章和水晶信封。');
+    final data = jsonDecode(ctx.text);
+    expect(data['scenes'].single.sublist(7), [
+      '守塔人独自值班。',
+      'closed',
+      ['晨星徽章'],
+    ]);
+    expect(ctx.metrics['candidates'][a['scene1']]['sources'], contains('hook'));
+    expect(data['roster'], [
+      [a['guard'], 'character', '守塔人'],
+    ]);
+    expect(ctx.text, isNot(contains('巡查灯塔')));
+    expect(ctx.text, isNot(contains('旧钥匙')));
+    expect(ctx.visibleIds, isNot(contains(a['scene2'])));
+    expect(ctx.visibleIds, isNot(contains(a['s0'])));
   });
 
   test('RL02 two tiers, exact aliases, one organization step and no implicit name merges', () {

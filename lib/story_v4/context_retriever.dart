@@ -7,6 +7,9 @@ import 'series_snapshot.dart';
 import 'series_validation.dart';
 import 'story_matching.dart';
 
+/// An observation threshold, not the provider's model window.
+const defaultSoftBytes = 45000;
+
 typedef ChapterContext = ({String text, Set<String> visibleIds, Json metrics});
 int byteCount(String text) => utf8.encode(text).length;
 
@@ -17,7 +20,7 @@ ChapterContext chapterContext({
   required String sectionId,
   required Map<String, String> paragraphs,
   List<Json> handoffs = const [],
-  int? softBytes = 45000,
+  int? softBytes = defaultSoftBytes,
   bool Function(String background)? fits,
 }) {
   ChapterSource(sectionId, paragraphs);
@@ -117,6 +120,13 @@ class _Context {
       .take(3)
       .toList();
   final orgs = <String>{}, bridges = <String>{};
+  late final briefingNames = index.mentionedNames(
+    memory.briefing.map((entry) => entry.last),
+  );
+  late final withdrawn = {
+    for (final t in rowsOf(snapshot, 'transitions'))
+      if (t['action'] == 'retract') t['target_record_id'],
+  };
   final rows = <String, _Row>{};
   final sources = <String, Set<String>>{};
   final scores = <String, double>{};
@@ -153,6 +163,9 @@ class _Context {
           note(speaker, 'speaker');
         }
       }
+    }
+    for (final id in briefingNames) {
+      note(id, 'briefing_name');
     }
     for (final id in matches.hints) {
       note(id, 'name_candidate');
@@ -365,10 +378,6 @@ class _Context {
     );
     final start = paragraphNumber(scene['start_paragraph_id']);
     final end = paragraphNumber(scene['end_paragraph_id']);
-    final retracted = {
-      for (final t in rowsOf(snapshot, 'transitions'))
-        if (t['action'] == 'retract') t['target_record_id'],
-    };
     for (final row in index.history.values) {
       if (row['type'] != 'state_slots' ||
           row['section_id'] != scene['section_id'] ||
@@ -377,7 +386,7 @@ class _Context {
           !direct.contains(row['entity_id']) ||
           !people.contains(row['entity_id']) ||
           index.records.containsKey(row['id']) ||
-          retracted.contains(row['id'])) {
+          withdrawn.contains(row['id'])) {
         continue;
       }
       if (rowsOf(row, 'evidence').any((e) {
@@ -393,10 +402,6 @@ class _Context {
   // volume end is independent of ordinary chapter retrieval.
   void _experiences() {
     final counts = <String, int>{};
-    final withdrawn = {
-      for (final t in rowsOf(snapshot, 'transitions'))
-        if (t['action'] == 'retract') t['target_record_id'],
-    };
     for (final entry in memory.experiences.entries) {
       final who = entry.key;
       if (!direct.contains(who) || index.kinds[who] != 'character') continue;
@@ -433,17 +438,19 @@ class _Context {
     final removed = <_Trim>{};
     var result = _pack(removed);
     final original = byteCount(result.text);
+    var withinWindow = fits?.call(result.text) ?? true;
     for (final step in _Trim.values) {
-      if ((softBytes == null || byteCount(result.text) <= softBytes) &&
-          (fits == null || fits(result.text))) {
+      if (withinWindow &&
+          (softBytes == null || byteCount(result.text) <= softBytes)) {
         break;
       }
       if (!rows.values.any((r) => r.trim == step)) continue;
       removed.add(step);
       result = _pack(removed);
+      withinWindow = fits?.call(result.text) ?? true;
     }
     final size = byteCount(result.text);
-    if (fits != null && !fits(result.text)) {
+    if (!withinWindow) {
       throw FormatException(
         'Request exceeds input window after trimming optional rows (background $size bytes). No chapter text or required content was truncated.',
       );
@@ -497,6 +504,7 @@ class _Context {
     final selected = rows.values.where((r) => !removed.contains(r.trim));
     final refs = {
       ...matches.hints,
+      ...briefingNames,
       ...orgs,
       for (final row in selected) ...row.refs,
     };

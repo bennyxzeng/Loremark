@@ -54,6 +54,24 @@ class StoryIndex {
     for (final id in ids) ...groups[id] ?? {id},
   };
 
+  /// The briefing itself may mention a name. Its supporting records are
+  /// deliberately never used as seeds for lookup.
+  Set<String> mentionedNames(Iterable<String> texts) {
+    if (texts.isEmpty) return {};
+    final body = texts.map(normalizedName).join('\n');
+    return {
+      for (final entry in labels.entries)
+        if (entry.value.any((row) {
+          final name = normalizedName(row['value']);
+          return row['type'] != 'disambiguators' &&
+              name.isNotEmpty &&
+              !weakCharacterName(name) &&
+              body.contains(name);
+        }))
+          entry.key,
+    };
+  }
+
   /// Shared by pre-draft retrieval and local follow-up searches. Return the
   /// ranked candidates before applying the caller's recency and size limits.
   StoryMatches search(Iterable<String> paragraphs) {
@@ -81,7 +99,7 @@ class StoryIndex {
             key.runes.length == 1 &&
             (terms.repeatedActor(value) ||
                 RegExp(
-                  '(?:^|[^\\p{L}\\p{N}])${RegExp.escape(key)}(?=说|与|和|在|从|走|看|想|问|[，。！？：、]|\$)',
+                  '(?:^|的|[^\\p{L}\\p{N}])${RegExp.escape(key)}(?=说|与|和|在|从|走|看|想|问|回想|[，。！？：、]|\$)',
                   unicode: true,
                   multiLine: true,
                 ).hasMatch(raw));

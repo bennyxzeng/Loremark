@@ -53,4 +53,18 @@ void main() {
     expect(query.scenes, isEmpty);
     expect(early.search(['照片']).scenes.single.id, ids['scene1']);
   });
+
+  test(
+    'a one-character actor is distinct from the same letter within a word',
+    () {
+      final chapters = <Json>[];
+      (Chapter('v1.section-001', ['岚在码头。'], era: 'sea')
+            ..era('sea', '远洋', 1)
+            ..person('lan', '岚', 1))
+          .commit(chapters);
+      final cast = StoryIndex(seriesSnapshot(chapters));
+      expect(cast.search(['十二岁的岚回想起哥哥。']).direct, {'c001'});
+      expect(cast.search(['山岚在山谷中飘散。']).direct, isEmpty);
+    },
+  );
 }
