@@ -8,6 +8,11 @@ import 'series_model.dart';
 /// ambiguity and identity expansion must all be computed on the same prefix.
 class StoryIndex {
   StoryIndex(Json snapshot) {
+    require(
+      !snapshot.containsKey('schema_version') ||
+          snapshot['schema_version'] == timelineVersion,
+      'Expected a V4 projection',
+    );
     for (final e in rowsOf(snapshot, 'entities')) {
       kinds[e['id']] = e['kind'];
     }
@@ -23,10 +28,8 @@ class StoryIndex {
       if (const {'names', 'aliases', 'disambiguators'}.contains(r.type)) {
         (labels[r.subject] ??= []).add(row);
         if (r.type == 'names') names[r.subject] = row['value'];
-        if (r.type != 'disambiguators') {
-          final key = normalizedName(row['value']);
-          (owners[key] ??= {}).add(canonical(r.subject));
-        }
+        final key = normalizedName(row['value']);
+        (owners[key] ??= {}).add(canonical(r.subject));
       }
     }
     for (final row in rowsOf(snapshot, 'history')) {
@@ -55,6 +58,7 @@ class StoryIndex {
   /// ranked candidates before applying the caller's recency and size limits.
   StoryMatches search(Iterable<String> paragraphs) {
     final terms = ChapterTerms(paragraphs);
+    final raw = paragraphs.join('\n').toLowerCase();
     final direct = <String>{}, hints = <String>{};
     final mentions = <String>{};
     for (final entry in labels.entries) {
@@ -80,7 +84,7 @@ class StoryIndex {
                   '(?:^|[^\\p{L}\\p{N}])${RegExp.escape(key)}(?=说|与|和|在|从|走|看|想|问|[，。！？：、]|\$)',
                   unicode: true,
                   multiLine: true,
-                ).hasMatch(paragraphs.join('\n').toLowerCase()));
+                ).hasMatch(raw));
         if ((weak && !actor) || (owners[key]?.length ?? 0) > 1) {
           if (!weak || key.runes.length > 1 || actor) hints.add(id);
         } else {
@@ -152,7 +156,9 @@ int _bestFirst(StoryHit a, StoryHit b) {
 }
 
 final _words = RegExp(r'[\p{L}\p{N}]+', unicode: true);
-final _photos = RegExp('合照|合影|相片');
+// Small, language-level equivalences. They do not reference a work or ID.
+final _variants = {RegExp('合照|合影|相片'): '照片'};
+final _ages = RegExp(r'[一二三四五六七八九十百零两〇0-9]+岁');
 
 /// Binary term frequency. A repeated mention in a long chapter earns no
 /// extra votes. Exclude the names that seeded the search from the event text.
@@ -163,17 +169,40 @@ class _Terms {
         ..sort((a, b) => b.length.compareTo(a.length));
       _mentions = RegExp(longest.map(RegExp.escape).join('|'));
     }
-    query = _pairs(paragraphs);
+    query = {};
+    // A title is not an identity match. It can still help distinguish
+    // events when a rare word in the same scene appears nearby in the query.
+    for (final p in paragraphs) {
+      final pairs = _pairs([p]);
+      query.addAll(pairs);
+      for (final title in pairs.where(weakCharacterName)) {
+        final i = p.indexOf(title);
+        if (i < 0) continue;
+        (_nearTitle[title] ??= {}).addAll(
+          _pairs([
+            p.substring(max(0, i - 12), i),
+            p.substring(i + title.length, min(p.length, i + title.length + 12)),
+          ]),
+        );
+      }
+    }
+    _queryText = paragraphs.join('\n').toLowerCase();
   }
   RegExp? _mentions;
   late final Set<String> query;
+  final _nearTitle = <String, Set<String>>{};
+  late final String _queryText;
   final _frequency = <String, int>{};
   final _matches = <String, Set<String>>{};
 
   Set<String> _pairs(Iterable<String> texts) {
     final pairs = <String>{};
     for (final text in texts) {
-      var s = text.toLowerCase().replaceAll(_photos, '照片');
+      var s = text.toLowerCase();
+      for (final variant in _variants.entries) {
+        s = s.replaceAll(variant.key, variant.value);
+      }
+      pairs.addAll(_ages.allMatches(s).map((m) => m[0]!));
       if (_mentions case final pattern?) s = s.replaceAll(pattern, ' ');
       for (final word in _words.allMatches(s)) {
         pairs.addAll(namePairs(word[0]!));
@@ -195,19 +224,51 @@ class _Terms {
     final weights = <String, double>{};
     for (final term in _matches[row['id']]!) {
       final df = _frequency[term]!;
-      if (df > 1 && df * 4 > n) continue;
+      // As the archive grows, increasingly frequent pairs stop being
+      // event-specific. Keep hapaxes even in very small archives.
+      if (df > 1 && (df == n || (df >= 3 && df * df * df > n))) continue;
       weights[term] = log((n + 2) / (df + .5));
     }
     final hook =
         row['hooks'] is List &&
-        _pairs((row['hooks'] as List).cast<String>()).any(weights.containsKey);
-    final lexical = weights.values.fold(0.0, (a, b) => a + b);
+        (row['hooks'] as List).cast<String>().any(
+          (h) =>
+              _queryText.contains(h.toLowerCase()) &&
+              _pairs([h]).any(weights.containsKey),
+        );
+    // Bound scattered overlaps in a long chapter. A specific object with
+    // several spellings can also act as a hook without a literal repetition.
+    final specific = weights.keys.any(
+      (t) => _variants.containsValue(t) || _ages.hasMatch(t),
+    );
+    final nearby = _nearTitle.entries.any(
+      (entry) =>
+          _matches[row['id']]!.contains(entry.key) &&
+          weights.keys.any((t) => entry.value.contains(t)),
+    );
+    final ordered = weights.values.toList()..sort((a, b) => b.compareTo(a));
+    final lexical = ordered.indexed.fold(
+      0.0,
+      (sum, item) => sum + item.$2 / sqrt(item.$1 + 1),
+    );
     final bonus = log(n + 2);
     if (!pair && !hook && lexical < bonus / 2) return null;
-    return StoryHit(row, lexical + (hook ? bonus : 0) + (pair ? bonus : 0), {
-      if (weights.isNotEmpty) 'idf',
-      if (hook) 'hook',
-      if (pair) 'co_participants',
-    });
+    return StoryHit(
+      row,
+      lexical +
+          (specific || nearby
+              ? 2 * bonus
+              : hook
+              ? bonus
+              : 0) +
+          (pair ? bonus : 0),
+      {
+        if (specific) 'specific_term',
+        if (nearby) 'near_title',
+        if (weights.isNotEmpty) 'idf',
+        if (hook) 'hook',
+        if (pair) 'co_participants',
+      },
+    );
   }
 }
