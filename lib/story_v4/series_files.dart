@@ -1,0 +1,35 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+
+import 'series_model.dart';
+
+String jsonHash(Json value) =>
+    sha256.convert(utf8.encode(jsonEncode(value))).toString();
+
+Json readObject(File file) {
+  final value = jsonDecode(file.readAsStringSync());
+  if (value is Json) return value;
+  throw FormatException('Expected JSON object in ${file.path}');
+}
+
+/// Publish only complete archives. No mutation of existing source or log.
+void writeArchive(File file, Json archive) {
+  file.parent.createSync(recursive: true);
+  final lock = File('${file.path}.lock').openSync(mode: FileMode.append);
+  try {
+    lock.lockSync();
+    require(!file.existsSync(), 'Archive already exists at ${file.path}');
+    final dir = file.parent.createTempSync('.timeline-');
+    try {
+      File('${dir.path}/archive')
+        ..writeAsStringSync(jsonEncode(archive), flush: true)
+        ..renameSync(file.path);
+    } finally {
+      dir.deleteSync(recursive: true);
+    }
+  } finally {
+    lock.closeSync();
+  }
+}

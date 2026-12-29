@@ -1,0 +1,232 @@
+import 'dart:math';
+
+import 'series_model.dart';
+import 'series_snapshot.dart';
+import 'series_validation.dart';
+import 'timeline_chapter.dart';
+
+typedef TimelineMerge = ({
+  Json section,
+  Json snapshot,
+  Map<String, String> idMap,
+});
+
+/// All work happens on a private projection. The caller can append the
+/// returned section only after every reading boundary has passed validation.
+TimelineMerge mergeTimelineChapter({
+  required List<Json> sections,
+  required String sectionId,
+  required Map<String, String> paragraphs,
+  required Json draft,
+  Set<String>? visibleIds,
+  Set<String> keepOpen = const {},
+}) {
+  final view = SeriesProjection();
+  for (final section in sections) {
+    view.append(section);
+  }
+  final chapter = TimelineChapter(
+    view.timeline,
+    ChapterSource(sectionId, paragraphs),
+  );
+  final data = chapter.prepare(draft);
+  final ids = <String, String>{...chapter.ids};
+  final kinds = {
+    for (final e in view.entities.values)
+      e['id'] as String: e['kind'] as String,
+  };
+  final counts = {'f': view.history.length, 't': view.transitions.length};
+  for (final id in kinds.keys) {
+    counts[id[0]] = (counts[id[0]] ?? 0) + 1;
+  }
+  String allocate(String ref, String prefix) {
+    final n = counts[prefix] = (counts[prefix] ?? 0) + 1;
+    final width = prefix == 'f' || prefix == 't' ? 6 : 3;
+    return ids[ref] = prefix + n.toString().padLeft(width, '0');
+  }
+
+  final added = <Json>[];
+  final entities = <String, String>{};
+  for (final e in rowsOf(data, 'new_entities')) {
+    final kind = e['kind'] as String;
+    final ref = e['local_id'] as String;
+    final id = allocate(ref, entityPrefixes[kind]!);
+    entities[ref] = id;
+    kinds[id] = kind;
+    added.add({'id': id, 'kind': kind, 'section_id': sectionId});
+  }
+  for (final table in ['names', 'disambiguators']) {
+    final owners = rowsOf(data, table).map((r) => r['entity_id']).toSet();
+    require(owners.containsAll(entities.keys), 'New entity missing $table');
+  }
+  String entity(String ref) {
+    if (entities[ref] case final id?) return id;
+    require(
+      view.entities.containsKey(ref) && (visibleIds?.contains(ref) ?? true),
+      'Unknown or hidden entity $ref',
+    );
+    return ref;
+  }
+
+  final facts = <Json>[];
+  final changes = rowsOf(data, 'transitions');
+  for (final table in factFields.keys) {
+    for (final row in rowsOf(data, table)) {
+      row['section_id'] = sectionId;
+      for (final key in entityFields) {
+        if (row[key] case String ref) row[key] = entity(ref);
+      }
+      for (final key in entityLists) {
+        if (row[key] case List refs) {
+          row[key] = refs.cast<String>().map(entity).toList();
+        }
+      }
+      if (table == 'transitions') continue;
+      row['type'] = table;
+      checkOwners(row, kinds);
+      facts.add(row);
+    }
+  }
+  require(
+    facts.isNotEmpty || changes.isNotEmpty || chapter.eras.isNotEmpty,
+    'Empty chapter delta',
+  );
+  _orderByVisibility(facts, changes, view, chapter.starts);
+  final fresh = <String, String>{};
+  for (final row in facts) {
+    final local = row.remove('local_id') as String;
+    row['id'] = fresh[local] = allocate(local, 'f');
+  }
+  for (final row in changes) {
+    final target = row['target_record_id'] as String;
+    require(
+      fresh.containsKey(target) ||
+          (view.records.containsKey(target) &&
+              (visibleIds?.contains(target) ?? true)),
+      'Inactive or hidden target $target',
+    );
+    row['target_record_id'] = fresh[target] ?? target;
+    if (row['replacement_record_id'] case String ref) {
+      row['replacement_record_id'] = fresh[ref]!;
+    }
+    row['id'] = allocate(row.remove('local_id'), 't');
+  }
+  final section = <String, dynamic>{
+    'schema_version': timelineVersion,
+    'section_id': sectionId,
+    'era_id': chapter.eraId,
+    'eras': chapter.eras,
+    'entities': added,
+    'records': facts,
+    'transitions': changes,
+  };
+  view.append(section, validate: true);
+  chapter.checkOpenItems(section, ids, view.records, view.groups, keepOpen);
+  return (section: section, snapshot: view.toJson(), idMap: ids);
+}
+
+/// A fact cannot precede its era, its last citation, referenced people's
+/// introductions, a relevant identity reveal, or the other half of a change.
+void _orderByVisibility(
+  List<Json> facts,
+  List<Json> changes,
+  SeriesProjection view,
+  Map<String, int> starts,
+) {
+  final rows = [...facts, ...changes];
+  final order = {for (final (i, row) in rows.indexed) row: i};
+  final byId = {for (final r in facts) r['local_id']: r};
+  final points = <Json, int>{};
+  final dependencies = <Json, Set<Json>>{};
+  void after(Json row, Json? other) {
+    if (other != null && other != row) (dependencies[row] ??= {}).add(other);
+  }
+
+  final replacements = <String>{};
+  for (final change in changes) {
+    after(change, byId[change['target_record_id']]);
+    if (change['replacement_record_id'] case String ref) {
+      final replacement = byId[ref];
+      if (replacement == null || !replacements.add(ref)) {
+        throw FormatException('Unknown or reused replacement $ref');
+      }
+      after(change, replacement);
+      after(replacement, change);
+    }
+  }
+  final names = <String, Set<String>>{};
+  final introductions = <String, Json>{};
+  final renames = <String, Json>{};
+  final links = facts.where((row) => SeriesRecord(row).confirmedLink).toList();
+  for (final r in [...view.records.values, ...facts]) {
+    if (r['type'] == 'names' || r['type'] == 'aliases') {
+      (names[r['entity_id']] ??= {}).add(r['value']);
+    }
+    if (r['type'] == 'names' && r['local_id'] != null) {
+      final index = replacements.contains(r['local_id'])
+          ? renames
+          : introductions;
+      index[r['entity_id']] = r;
+    }
+  }
+  for (final row in rows) {
+    points[row] = [
+      starts[row['era_id']] ?? 0,
+      for (final e in rowsOf(row, 'evidence'))
+        paragraphNumber(e['paragraph_id']),
+      if (row['reveal_paragraph_id'] case String reveal)
+        paragraphNumber(reveal),
+      if (row['end_paragraph_id'] case String end) paragraphNumber(end),
+    ].reduce(max);
+    final target = row['target_record_id'];
+    final old = byId[target] ?? view.records[target];
+    final refs = {
+      ...referencedEntities(row),
+      if (old != null) ...referencedEntities(old),
+    };
+    for (final ref in refs) {
+      after(row, introductions[ref]);
+      if (row['type'] != 'names') after(row, renames[ref]);
+    }
+    // Preserve separate trajectories until a row actually joins the two
+    // identities or uses the other person's name.
+    for (final link in links) {
+      final a = link['source_id'], b = link['target_id'];
+      if (!refs.contains(a) && !refs.contains(b)) continue;
+      final other = names[refs.contains(a) ? b : a] ?? const <String>{};
+      final text = [
+        for (final key in ['value', 'label', 'description', 'summary'])
+          if (row[key] case String s) s,
+        if (row['hooks'] case List hooks) ...hooks.cast<String>(),
+        for (final e in rowsOf(row, 'evidence')) e['quote'] as String,
+      ];
+      if ((refs.contains(a) && refs.contains(b)) ||
+          text.any((s) => other.any(s.contains))) {
+        after(row, link);
+      }
+    }
+  }
+  // Monotone propagation handles joint reveals and two-way replacements.
+  var changed = true;
+  while (changed) {
+    changed = false;
+    for (final entry in dependencies.entries) {
+      for (final other in entry.value) {
+        if (points[entry.key]! < points[other]!) {
+          points[entry.key] = points[other]!;
+          changed = true;
+        }
+      }
+    }
+  }
+  for (final row in rows) {
+    row['visible_from_paragraph_id'] = paragraphId(points[row]!);
+  }
+  int compare(Json a, Json b) {
+    final diff = points[a]!.compareTo(points[b]!);
+    return diff == 0 ? order[a]!.compareTo(order[b]!) : diff;
+  }
+
+  facts.sort(compare);
+  changes.sort(compare);
+}
