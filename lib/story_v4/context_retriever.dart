@@ -425,14 +425,10 @@ class _Context {
         (appearances[owner] ??= []).add(scene['id']);
       }
     }
-    final core = index
-        .mentionedNames(
-          (memory.effective['core_cast_anchors'] ?? []).map<String>(
-            (r) => r['text'],
-          ),
-        )
-        .map(index.canonical)
-        .toSet();
+    final core = anchorOwners(
+      index,
+      memory.effective['core_cast_anchors'] ?? [],
+    ).map(index.canonical).toSet();
     final previousVolume = prior.reversed
         .map(volumeOf)
         .where((v) => v != volume)

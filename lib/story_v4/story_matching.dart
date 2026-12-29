@@ -54,8 +54,8 @@ class StoryIndex {
     for (final id in ids) ...groups[id] ?? {id},
   };
 
-  /// The briefing itself may mention a name. Its supporting records are
-  /// deliberately never used as seeds for lookup.
+  /// A briefing mention is not evidence for choosing between namesakes.
+  /// Only the new chapter itself can put all ambiguous candidates on screen.
   Set<String> mentionedNames(Iterable<String> texts) {
     if (texts.isEmpty) return {};
     final body = texts.map(normalizedName).join('\n');
@@ -66,6 +66,7 @@ class StoryIndex {
           return row['type'] != 'disambiguators' &&
               name.isNotEmpty &&
               !weakCharacterName(name) &&
+              owners[name]?.length == 1 &&
               body.contains(name);
         }))
           entry.key,

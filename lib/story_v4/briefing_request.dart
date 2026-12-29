@@ -128,13 +128,6 @@ class _Refresh {
         items.add({...item, if (invalid.isNotEmpty) 'invalid': invalid});
         for (final id in stringsOf(item['supporting_record_ids'], 'support')) {
           if (!bad.contains(id)) scope.supports.add(id);
-          // Don't expand the participants of an old scene. An old core
-          // state identifies its actual owner, even for one-letter names.
-          if (key == 'core_cast_anchors') {
-            if (index.history[id]?['entity_id'] case String owner) {
-              major.add(owner);
-            }
-          }
         }
         for (final ref in invalid.values.expand((ids) => ids)) {
           if (index.records[ref]?['type'] == 'state_slots') {
@@ -144,11 +137,7 @@ class _Refresh {
       }
       result[key] = items;
     }
-    major.addAll(
-      index.mentionedNames(
-        rowsOf(prior, 'core_cast_anchors').map<String>((item) => item['text']),
-      ),
-    );
+    major.addAll(anchorOwners(index, rowsOf(prior, 'core_cast_anchors')));
     return result;
   }
 

@@ -1,8 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loremark/story_v4/briefing_request.dart';
-import 'package:loremark/story_v4/chapter_memory.dart';
 import 'package:loremark/story_v4/context_retriever.dart';
 import 'package:loremark/story_v4/series_model.dart';
 
@@ -155,6 +155,12 @@ void main() {
       containsAll(['over_1800_runes', 'over_30_entries', 'over_3_supports']),
     );
     expect(req.validate(draft(3000, 1))['runes'], 3000);
+    req.validate(
+      answer(end, [
+        item('小岚悼念阵亡者。', [a['s0']!]),
+        item('小岚曾经平安归来。', [a['s0']!]),
+      ]),
+    );
     for (final bad in [
       draft(3001, 1),
       {...first, 'schema_version': '3.0'},
@@ -225,12 +231,82 @@ void main() {
     );
   });
 
+  test(
+    'M05 relationship changes and era order alone can invalidate support',
+    () {
+      final original =
+          Chapter('v1.section-004', ['小岚在山里当向导。', '小岚与守钟人约定守夜。'], era: 'hill')
+            ..era('hill', '山间', 1)
+            ..slot('c001', '向导', 1)
+            ..add('relationships', 2, {
+              'local_id': 'vow',
+              'source_id': 'c001',
+              'target_id': a['guest'],
+              'category': 'belief_or_pact',
+              'label': '守夜',
+              'description': '共同守夜',
+            });
+      final ids = original.commit(log).idMap;
+      final prior =
+          answer(original.id, [
+              item('山间向导。', [ids['s0']!]),
+            ])
+            ..['active_commitments'] = [
+              item('一起守夜。', [ids['vow']!]),
+              item('一起垂钓。', [a['scene3']!]),
+            ];
+      briefingRequest(sections: log, volume: 'v1').validate(prior);
+      final next =
+          Chapter('v2.section-001', ['山间工作在抵达港口之前。', '守夜之约取消。'], era: 'e001')
+            ..era('e002', null, 1, before: 'e001')
+            ..add('transitions', 2, {
+              'local_id': 'cancel',
+              'action': 'retract',
+              'target_record_id': ids['vow'],
+              'description': '取消守夜',
+            });
+      next.commit(log);
+      final req = briefingRequest(
+        sections: log,
+        volume: 'v2',
+        handoffs: [prior],
+      );
+      expect(
+        req.input['prior_briefing']['core_cast_anchors'].single['invalid'],
+        {
+          ids['s0']!: [a['s0']],
+        },
+      );
+      expect(req.request, contains('船长'));
+      expect(
+        () => req.validate({...prior, 'section_id': next.id}),
+        throwsFormatException,
+      );
+      final ctx = chapterContext(
+        sections: log,
+        sectionId: 'v2.section-002',
+        paragraphs: {p(1): '出门。'},
+        handoffs: [prior],
+      );
+      expect(jsonDecode(ctx.text)['prior_briefing'], [
+        ['active_commitments', '一起垂钓。'],
+      ]);
+    },
+  );
+
   test('M08 fourteen volumes keep prior closed scenes, old cast and prior prompts out of the refresh', () {
     final memory = <Json>[first];
     final sizes = <int>[];
+    final reports = <Json>[];
     for (var v = 2; v <= 14; v++) {
       final section = Chapter('v$v.section-001', ['小岚第$v次出海。', '游客$v点亮火把。'])
         ..person('visitor', '旅客$v', 2)
+        ..add('aliases', 2, {
+          'local_id': 'nickname',
+          'entity_id': 'visitor',
+          'value': '小岚',
+        })
+        ..slot('visitor', '旧差事$v。', 2)
         ..scene('c001', 1, 1)
         ..scene('visitor', 2, 2);
       final ids = section.commit(log).idMap;
@@ -241,8 +317,24 @@ void main() {
       );
       expect(req.input['scenes'], hasLength(2));
       expect(req.request, isNot(contains('深山隐士')));
+      reports.add({
+        'volume': v,
+        'request_bytes': byteCount(req.request),
+        'by_block': req.metrics['by_block'],
+        'core': req.input['cast']['core'].length,
+      });
       if (v > 2) {
         expect(req.request, isNot(contains('游客${v - 1}点亮火把')));
+        expect(req.request, isNot(contains('旧差事${v - 1}。')));
+        expect(req.input['cast']['core'], ['c001']);
+        expect(
+          () => req.validate(
+            answer(section.id, [
+              item('小岚平安无事。', [a['s0']!]),
+            ]),
+          ),
+          throwsFormatException,
+        );
         sizes.add(byteCount(req.request));
       }
       final result = answer(section.id, [
@@ -251,7 +343,11 @@ void main() {
       req.validate(result);
       memory.add(result);
     }
-    expect(sizes.last, lessThan(sizes.first + 80));
-    expect(briefingKeys, hasLength(3));
+    expect(sizes, everyElement(lessThan(sizes.first + 80)));
+    if (const bool.fromEnvironment('SAVE_V4_CALIBRATION')) {
+      final file = File('.scratch/loremark-v3/briefing-v4-calibration.json');
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(jsonEncode(reports));
+    }
   });
 }

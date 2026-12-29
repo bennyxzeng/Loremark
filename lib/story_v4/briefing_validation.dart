@@ -123,8 +123,8 @@ class BriefingScope {
     };
   }
 
-  // A narrow check for explicit present-tense contradictions. Keep quoted,
-  // uncertain, multi-person and incomparable-era claims for semantic review.
+  // A narrow check for explicit present-tense contradictions. Ambiguous
+  // subjects and incomparable eras need semantic review.
   void _checkStatus(String text, List<String> refs, String at) {
     final cited = <String>{
       for (final id in refs)
@@ -144,7 +144,11 @@ class BriefingScope {
               ))
             index.canonical(id),
       };
-      final owner = (named.isEmpty ? cited : named).singleOrNull;
+      // A shared callsign alone is ambiguous. A cited slot can identify
+      // one of its owners, but can't override a different, explicit name.
+      final owner = named.isEmpty
+          ? cited.singleOrNull
+          : named.singleOrNull ?? named.intersection(cited).singleOrNull;
       if (owner == null) continue;
       final statuses = index.records.values.where(
         (r) =>
@@ -168,7 +172,7 @@ final _qualified = RegExp(
   '曾经|当年|此前|过去|一度|原本|回忆|据说|传闻|是否|尚未|并未|未能|没有|不再|可能|如果|希望|以为|误以|否认|未确认|未证实|谣言',
 );
 final _missing = RegExp('安危未明|安危不明|下落不明|生死未卜|生死不明|失联|失踪');
-final _dead = RegExp('阵亡|死亡|牺牲|丧生|身亡|去世');
+final _dead = RegExp('(?:阵亡|死亡|牺牲|丧生|身亡|去世)(?!者|名单|人数|率|的|消息|风险|威胁)');
 final _safe = RegExp('平安|存活|安然无恙|安全脱险|已脱险|获救|还活着');
 String? _status(String text) {
   if (_missing.hasMatch(text)) return 'unknown';

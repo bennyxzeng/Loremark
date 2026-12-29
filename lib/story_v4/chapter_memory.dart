@@ -8,6 +8,15 @@ const briefingKeys = [
 ];
 String volumeOf(String section) => section.split('.').first;
 
+/// Owners of directly cited facts are known even for one-character names
+/// and shared callsigns. Don't promote a whole scene's cast to core actors.
+Set<String> anchorOwners(StoryIndex index, List<Json> anchors) => {
+  ...index.mentionedNames(anchors.map<String>((item) => item['text'])),
+  for (final item in anchors)
+    for (final ref in item['supporting_record_ids'] as List)
+      if (index.history[ref]?['entity_id'] case String owner) owner,
+};
+
 /// A speaker or a related entity isn't necessarily a participant.
 bool ownsExperience(StoryIndex index, String who, Json row) {
   if (index.kinds[who] != 'character') return false;
