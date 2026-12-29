@@ -1,0 +1,195 @@
+"""Real V4 Dart CLI, synthetic chapters and mocked single-turn clients."""
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/loremark-batch/scripts"))
+import batch_v4 as batch  # noqa: E402
+
+FIRST, SECOND = "v1.section-001", "v1.section-002"
+USAGE = {"usage": {"input_tokens": 9, "cache_read_input_tokens": 3, "output_tokens": 4}}
+
+
+def delta(section, **rows):
+    tables = {k: [] for k in ("eras", "new_entities", "names", "aliases", "disambiguators", "identity_links",
+                               "state_slots", "core_traits", "relationships", "scenes", "transitions")}
+    return json.dumps(dict(dict(tables, **rows), schema_version="4.0", section_id=section, era_id=None))
+
+
+def scene(n, who, text, hooks, status="closed"):
+    p = f"p{n:04}"
+    return [f"s{n}", n, p, p, [who], None, text, status, hooks, None, "current", "explicit", None, [[p, text]]]
+
+
+def initial(**rows):
+    base = dict(eras=[["sea", "海上", [], [], [["p0001", "小兰"]]]], new_entities=[["lan", "character"]],
+                names=[["name", "lan", "小兰", None, "explicit", None, [["p0001", "小兰"]]]],
+                disambiguators=[["tag", "lan", "水手", "explicit", None, [["p0001", "水手"]]]])
+    return delta(FIRST, **dict(base, **rows))
+
+
+PLAIN = initial()
+DISPUTE = initial(scenes=[scene(1, "lan", "小兰水手约好明天再见", [], "ongoing")],
+                  state_slots=[["dead", "lan", "vital_status", "死亡", [], None, "current", "explicit",
+                                None, [["p0002", "小兰去世"]]]])
+REVIEW = json.dumps({"decisions": [["i1", "resolve", [["p0002", "小兰去世"]]]]})
+
+
+class BatchV4Test(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.work = self.root / "work"
+        self.archive = self.work / "archives" / (FIRST + ".json")
+        self.bundle = self.work / "bundles" / FIRST
+        self.inputs = []
+        self.chapter(FIRST, ["小兰水手约好明天再见。", "小兰去世。"])
+        for obj, name in [(batch.claude_print, "preflight"), (batch.claude_print, "ask"),
+                          (batch.subscription_cli, "SubscriptionCLI")]:
+            handle = patch.object(obj, name)
+            self.addCleanup(handle.stop)
+            setattr(self, name, handle.start())
+
+    def chapter(self, section, paragraphs):
+        path = self.root / section
+        batch.save(path, {"schema_version": "4.0", "section_id": section,
+                          "paragraphs": {f"p{i:04}": text for i, text in enumerate(paragraphs, 1)}})
+        if path not in self.inputs:
+            self.inputs.append(path)
+
+    def cli(self, *extra, start=False, expected=0, limit=1, provider="claude"):
+        args = ["run" if start else "resume", str(self.work), "--provider", provider,
+                "--subscription-checked", "--max-calls", str(limit), *extra]
+        if start:
+            args.extend(f"--chapter={path}" for path in self.inputs)
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            code = batch.main(args)
+        self.assertEqual(code, expected, out.getvalue())
+        self.assertNotIn("小兰", out.getvalue())
+        return out.getvalue()
+
+    def test_one_review_limit_and_resume(self):
+        self.ask.side_effect = [(DISPUTE, USAGE), (REVIEW, USAGE)]
+        self.assertIn("Paused", self.cli(start=True))
+        self.assertFalse(self.archive.exists())
+        self.assertIn("Complete", self.cli())
+        self.assertIn("Complete", self.cli())
+        self.assertEqual(self.ask.call_count, 2)
+        self.assertIn("NEW_SECTION", self.ask.call_args_list[0].args[0])
+        self.assertNotIn("NEW_SECTION", self.ask.call_args_list[1].args[0])
+        journal = (self.work / "journal.jsonl").read_text()
+        self.assertNotIn("小兰", journal)
+        rows = [json.loads(line) for line in journal.splitlines()]
+        calls = [row for row in rows if row["event"] == "response"]
+        self.assertEqual([r["stage"] for r in calls], ["draft", "review"])
+        self.assertEqual([r["total_tokens"] for r in calls], [16, 16])
+        self.assertEqual(sum(r["event"] == "committed" for r in rows), 1)
+        self.assertEqual(len(batch.load(self.archive)["sections"]), 1)
+
+    def test_interrupt_after_either_response_and_after_dart_commit(self):
+        self.ask.side_effect = [(DISPUTE, USAGE), (REVIEW, USAGE)]
+        invoke = batch.dart
+
+        def interrupt(options, pause):
+            if "stage-sha256" in options:
+                raise KeyboardInterrupt
+            return invoke(options, pause)
+
+        with patch.object(batch, "dart", side_effect=interrupt):
+            self.cli(start=True, expected=130)
+
+        def after_review(options, pause):
+            if "review" in options:
+                raise KeyboardInterrupt
+            return invoke(options, pause)
+
+        with patch.object(batch, "dart", side_effect=after_review):
+            self.cli(expected=130)
+
+        def after_commit(options, pause):
+            status = invoke(options, pause)
+            if status["next"] == "done":
+                raise KeyboardInterrupt
+            return status
+
+        with patch.object(batch, "dart", side_effect=after_commit):
+            self.cli(expected=130)
+        self.assertTrue(self.archive.exists())
+        original = self.archive.read_bytes()
+        self.cli()
+        self.assertEqual(self.archive.read_bytes(), original)
+        self.assertEqual(self.ask.call_count, 2)
+
+    def test_quota_warning_keeps_answer_and_resume_never_bills_again(self):
+        self.ask.side_effect = batch.claude_print.UsageWarning(PLAIN, USAGE)
+        self.assertIn("warning", self.cli(start=True, expected=1))
+        self.assertFalse(self.archive.exists())
+        self.assertIn("Complete", self.cli())
+        self.ask.assert_called_once()
+
+    def test_uncertain_never_retries(self):
+        self.ask.side_effect = RuntimeError("timeout")
+        self.cli(start=True, expected=1)
+        self.assertIn("Unknown call outcome", self.cli(expected=1))
+        self.ask.assert_called_once()
+
+    def test_invalid_review_never_falls_back(self):
+        self.ask.side_effect = [(DISPUTE, USAGE), ("bad", USAGE)]
+        self.cli(start=True, expected=1, limit=2)
+        self.cli(expected=1)
+        self.assertEqual(self.ask.call_count, 2)
+        self.assertFalse(self.archive.exists())
+        self.assertEqual((self.bundle / "review/reply/answer.raw").read_bytes(), b"bad")
+
+    def test_reject_input_drift_and_reject_edited_permissions_before_review(self):
+        self.ask.return_value = DISPUTE, USAGE
+        self.cli(start=True)
+        source = self.inputs[0]
+        original = source.read_bytes()
+        source.write_bytes(original + b" ")
+        self.assertIn("Changed inputs", self.cli(expected=1))
+        source.write_bytes(original)
+        (self.bundle / "audit_plan.json").write_text("{}")
+        self.cli(expected=1)
+        self.ask.assert_called_once()
+
+    def test_changed_draft_receipt_prevents_a_paid_review(self):
+        self.ask.return_value = DISPUTE, USAGE
+        self.cli(start=True)
+        receipt = self.work / "calls" / FIRST / "draft" / "reply.json"
+        batch.save(receipt, dict(batch.load(receipt), text=PLAIN))
+        self.assertIn("Saved response", self.cli(expected=1))
+        self.ask.assert_called_once()
+
+    def test_gap_pauses_before_review_and_only_explicit_resume_continues(self):
+        old = ["小兰水手找到琥珀罗盘", "她又借了海鸥绘本", "后来捡到翡翠铃铛"]
+        terms = ["琥珀罗盘", "海鸥绘本", "翡翠铃铛"]
+        self.chapter(FIRST, old)
+        self.chapter("v1.section-002", ["小兰回家"])
+        self.chapter("v1.section-003", ["小兰打开箱子", "阿甘翻看旧物"])
+        a = initial(scenes=[scene(i, "lan", line, [terms[i - 1]]) for i, line in enumerate(old, 1)])
+        b = delta(SECOND, scenes=[scene(1, "c001", "小兰回家", [])])
+        c = delta("v1.section-003", new_entities=[["gan", "character"]],
+                  names=[["n", "gan", "阿甘", None, "explicit", None, [["p0002", "阿甘"]]]],
+                  disambiguators=[["t", "gan", "翻看旧物", "explicit", None, [["p0002", "翻看旧物"]]]],
+                  scenes=[scene(1, "c001", "小兰打开箱子", terms[:2]), scene(2, "gan", "阿甘翻看旧物", terms[2:])])
+        review = json.dumps({"decisions": [["i1", "keep", None], ["i2", "keep", None]]})
+        self.SubscriptionCLI.return_value.ask.side_effect = [(raw, USAGE) for raw in (a, b, c, review)]
+        self.assertIn("Paused at v1.section-003", self.cli("--model=test", "--pause-on-large-gap",
+                                                         start=True, provider="codex", limit=6))
+        self.assertEqual(self.SubscriptionCLI.return_value.ask.call_count, 3)
+        self.assertIn("Complete", self.cli("--accept-large-gap=v1.section-003", provider="codex"))
+        self.assertEqual(self.SubscriptionCLI.return_value.ask.call_count, 4)
+        self.ask.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
