@@ -1,0 +1,11 @@
+{
+  "schema_version": "4.0",
+  "section_id": "v1.section-002",
+  "macro_situation": [],
+  "core_cast_anchors": [
+    {"text":"[远洋] 小岚是船长。","supporting_record_ids":["f000005"]},
+    {"text":"[远洋] 风暴后小岚下落不明。","supporting_record_ids":["f000006"]}
+  ],
+  "active_commitments": [],
+  "key_experiences": [{"entity_id":"c001","record_id":"f000005"}]
+}

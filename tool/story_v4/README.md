@@ -1,6 +1,6 @@
 # V4 本地故事时间轴、人物卡与章节背景
 
-`timeline.dart` 对应 10-1，用手写事件验证故事时间、段落可见性和人物卡。`series_bundle.dart` 对应 10-2，导出章前背景、完整初稿请求和回答格式，并用模拟回答试合并。所有命令在本地运行，只接受 `schema_version: "4.0"`，无需 V3 旧档、模型或 EPUB。
+`timeline.dart` 用手写事件验证故事时间、段落可见性和人物卡。`series_bundle.dart` 导出章前背景和初稿请求，试合并模拟回答，并按卷导出和提交交接。所有命令在本地运行，只接受 `schema_version: "4.0"`，无需 V3 旧档、模型或 EPUB。
 
 ## 运行示例
 
@@ -64,7 +64,7 @@ dart "$bundle" check --archive="$archive" --section=v2.section-002 --out="$work/
 
 ### 提要和关键经历的输入
 
-`--memory=HANDOFFS.json` 可选。供离线测试手写已确认的引用，10-3 负责将来生成、验证和保存卷末交接。以下示例可用于读第二卷 001，第二卷后续章节中依据失效会撤掉整条提要。
+`--memory=HANDOFFS.json` 可选。建议使用下文 10-3 的交接归档。普通章导出与校验也兼容以下 10-2 手写夹具，按卷末请求校验后仅用于测试。以下示例可用于读第二卷 001，第二卷后续章节中依据失效会撤掉整条提要。
 
 ```json
 {
@@ -82,7 +82,7 @@ dart "$bundle" check --archive="$archive" --section=v2.section-002 --out="$work/
 }
 ```
 
-只接受已读卷末位置的交接。提要取上一卷，按当前有效记录、场次关闭和身份变化筛选，依据留在本地。关键经历由 `{"entity_id":"c001","record_id":"f000123"}` 这样的指针组成。只为直接出场人物挑相关记录，每个身份组最多 3 条，已展示的场次或状态不重复发。尚未接入卷末标注、配角自动兜底、补充分析或模型复核。
+只接受已读卷末位置的交接。提要取上一卷，按当前有效记录、场次关闭和身份变化筛选，依据留在本地。普通章无需标注关键经历。只为直接出场人物挑选，每个身份组最多 3 条，已展示的场次或状态不重复发。尚未接入模型复核。
 
 ### 召回和大小控制
 
@@ -92,3 +92,34 @@ dart "$bundle" check --archive="$archive" --section=v2.section-002 --out="$work/
 4. `--max-request-bytes=N` 可给完整请求另设硬上限。模型集成可通过 [chapterRequest](../../lib/story_v4/chapter_request.dart) 的 `fitsWindow` 按具体模型和预留输出判断完整输入。降载后仍放不下就停止导出，不截断正文。离线模式不估算真实 token 用量。
 
 用 `flutter test --no-pub --dart-define=SAVE_V4_CALIBRATION=true test/story_v4/context_calibration_test.dart` 复测 14 卷合成压力样本，逐卷数据写入本地 `.scratch/loremark-v3/context-v4-calibration.json`。
+
+## 10-3 卷末交接与长期记忆
+
+接着上例，用[第一卷](../../test/fixtures/story_v4/briefing_v1.json)和[第二卷](../../test/fixtures/story_v4/briefing_v2.json)的模拟回答走完两次交接。每份新归档都带上旧版本，不覆盖已有文件。以下操作不调用模型。
+
+```sh
+bundle=tool/story_v4/series_bundle.dart
+fixtures=test/fixtures/story_v4
+dart "$bundle" export-briefing --archive="$archive" --volume=v1 --out="$work/end1"
+dart "$bundle" commit-briefing --archive="$archive" --volume=v1 --out="$work/end1" --answer="$fixtures/briefing_v1.json" --save="$work/m1.json"
+dart "$bundle" export-briefing --archive="$archive" --volume=v2 --memory="$work/m1.json" --out="$work/end2"
+dart "$bundle" commit-briefing --archive="$archive" --volume=v2 --memory="$work/m1.json" --out="$work/end2" --answer="$fixtures/briefing_v2.json" --save="$work/m2.json"
+dart "$bundle" export --archive="$archive" --memory="$work/m2.json" --section=v2.section-002 --out="$work/before-rescue"
+dart "$cli" inspect --input="$archive" --memory="$work/m2.json" --at=v1.section-002:p0001 --entity=c001
+dart "$cli" inspect --input="$archive" --memory="$work/m2.json" --at=v1.section-002:p0002 --entity=c001
+dart "$cli" inspect --input="$archive" --memory="$work/m2.json" --at=v2.section-002:p0002
+dart "$cli" replay --input="$archive" --memory="$work/m2.json"
+```
+
+- 第一卷 002 第 1 段已知小岚是船长。第 2 段才读到卷末，人物卡上的 `key_experiences` 才显示这次任职。第二卷 002 章前仍显示下落不明。读完该章后，`effective_briefing` 里保留职务，安危改为已获救。用 `m1.json` 看同一位置，可以看到旧安危条已撤下。
+- 交接时指定已处理完的卷。程序以归档中该卷最后一章的最后一段为界。`coverage` 只列出实际处理的章，不能证明整本书已读完。`manifest.json` 记录原文、章节日志与前序交接的基线哈希、可引用 ID 和 UTF-8 字节。补读遗漏章节或修改已读原文后需从受影响的卷重建，追加后卷不影响已交接部分。
+- `request.txt` 和 `schema.json` 用于一次卷末整理。[提示词](../../assets/story_v4/update_briefing_v4.txt)后面只有上卷原提要、本卷增量、场次清单和主要角色状态卡。旧条目中的 `invalid` 将失效依据指向替代记录，空数组表示没有直接替代。历史场次和历次关键经历不会递归展开。
+- 三板块条目各带至少一个有效依据。正文按 Dart `runes` 合计不超过 3,000 字。超过 1,800 字、30 条或单条超过 3 个依据会记录在 `stats.observations`，不截断。关键经历只存人物和记录 ID，不计入字数。卷内由程序按段重建，任一依据失效就撤下整条，旧版本原样保留。
+- `commit-briefing` 用相同参数重建并核对导出内容。格式、权限、字数、基线或明显安危矛盾出错时立即退出，自动重试 0 次。导出目录保留请求，`rejected-*/answer.raw` 和 `error.json` 保留原答与原因。安危检查只识别部分明确措辞，不能代替语义复核。
+- `replay` 从原文和章稿重新合并，逐卷重建增量输入、校验回答，比较交接前后有效提要、依据、经历及时间轴快照的哈希。结果相同只表明回放一致。
+
+### 补标和配角回归
+
+补标的旧场次若未在上卷有效依据中列出，可在导出和提交时都给出 `--backfill=f000123,f000456`。这只授权用已读、有效的旧场次 ID 标记经历，不提供旧戏正文或新的提要依据。人物必须在本次请求里可见并参与过该场戏。标记的生效位置统一取本次卷末，原场次仍按原段落可见。
+
+普通章优先选同场或词块相关的经历。未命中时，对仅有 1～3 场戏且本卷最近三章未出场的配角，最多带出两场旧戏。对有更多场戏的角色，暂以本卷和上一个已处理卷都未出场为久别，最多选两条已标经历。前情核心人物不强行补满。降载时这些额外经历可移除。上述回归判定是本地启发式规则，实际效果还需多卷样本核对。

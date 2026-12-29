@@ -1,16 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:loremark/story_v4/briefing_store.dart';
 import 'package:loremark/story_v4/era_timeline.dart';
 import 'package:loremark/story_v4/series_files.dart';
 import 'package:loremark/story_v4/series_merge.dart';
 import 'package:loremark/story_v4/series_model.dart';
 import 'package:loremark/story_v4/series_snapshot.dart';
+import 'package:loremark/story_v4/story_matching.dart';
 
 const _usage = '''
 dart tool/story_v4/timeline.dart build --input=CHAPTERS.json --out=ARCHIVE.json
-dart tool/story_v4/timeline.dart inspect --input=ARCHIVE.json [--at=v1.section-002:p0002] [--entity=c001] [--history]
-dart tool/story_v4/timeline.dart replay --input=ARCHIVE.json
+dart tool/story_v4/timeline.dart inspect --input=ARCHIVE.json [--at=v1.section-002:p0002] [--entity=c001] [--history] [--memory=HANDOFFS.json]
+dart tool/story_v4/timeline.dart replay --input=ARCHIVE.json [--memory=HANDOFFS.json]
 ''';
 
 void main(List<String> args) {
@@ -71,8 +73,8 @@ Json runTimeline(List<String> args) {
   final command = args.first;
   final allowed = switch (command) {
     'build' => {'input', 'out'},
-    'inspect' => {'input', 'at', 'entity', 'history'},
-    'replay' => {'input'},
+    'inspect' => {'input', 'at', 'entity', 'history', 'memory'},
+    'replay' => {'input', 'memory'},
     _ => throw const FormatException(_usage),
   };
   final options = <String, String>{};
@@ -108,13 +110,26 @@ Json runTimeline(List<String> args) {
     return {'ok': true, 'sections': log.length, 'archive': need('out')};
   }
   final log = checkedSections(file);
+  final memoryFile = options.containsKey('memory')
+      ? readObject(File(need('memory')))
+      : null;
   if (command == 'replay') {
     final rebuilt = _build(chapters);
     if (jsonEncode(log) != jsonEncode(rebuilt) ||
         file['snapshot_sha256'] != jsonHash(seriesSnapshot(rebuilt))) {
       throw const FormatException('Timeline replay mismatch');
     }
-    return {'ok': true, 'replayed_sections': rebuilt.length};
+    return {
+      'ok': true,
+      'replayed_sections': rebuilt.length,
+      if (memoryFile != null)
+        'replayed_handoffs': checkedHandoffs(
+          memoryFile,
+          file,
+          rebuilt,
+          replay: true,
+        ).length,
+    };
   }
   final at = options['at'] ?? log.last['section_id'] as String;
   final parts = at.split(':');
@@ -132,6 +147,29 @@ Json runTimeline(List<String> args) {
   );
   final entity = options['entity'];
   final result = entity == null ? view : timelineCard(view, entity);
+  if (memoryFile != null) {
+    final handoffs = checkedHandoffs(memoryFile, file, log);
+    final memory = memoryAt(
+      view,
+      log,
+      handoffs,
+      id,
+      parts.length == 2 ? parts.last : null,
+    );
+    final index = StoryIndex(view);
+    if (entity == null) result['effective_briefing'] = memory.effective;
+    result['key_experiences'] = [
+      for (final group in memory.experiences.entries)
+        if (entity == null || group.key == index.canonical(entity))
+          for (final pointer in group.value.values)
+            {
+              ...pointer,
+              'record':
+                  index.records[pointer['record_id']] ??
+                  index.history[pointer['record_id']],
+            },
+    ];
+  }
   if (!options.containsKey('history')) result.remove('history');
   return {
     'ok': true,
