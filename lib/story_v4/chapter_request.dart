@@ -1,21 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'compact_codec.dart';
 import 'context_retriever.dart';
+import 'series_files.dart';
 import 'series_merge.dart';
 import 'series_model.dart';
-
-String _prompt() {
-  for (final root in [
-    Directory.current,
-    File.fromUri(Platform.script).parent.parent.parent,
-  ]) {
-    final asset = File('${root.path}/assets/story_v4/update_chapter_v4.txt');
-    if (asset.existsSync()) return asset.readAsStringSync().trim();
-  }
-  throw const FormatException('Missing V4 chapter prompt');
-}
 
 /// The only string intended for the model is [request]. Permissions and
 /// diagnostic data stay local. Rebuild before accepting an offline answer.
@@ -64,7 +53,7 @@ ChapterRequest chapterRequest({
   final ids = paragraphs.keys.toList()
     ..sort((a, b) => paragraphNumber(a).compareTo(paragraphNumber(b)));
   final source = {for (final id in ids) id: paragraphs[id]!};
-  final header = '${_prompt()}\n$chapterHeaders\nBACKGROUND\n';
+  final header = '${storyPrompt("chapter")}\n$chapterHeaders\nBACKGROUND\n';
   final body = 'NEW_SECTION $sectionId\n${jsonEncode(source)}\n';
   String assemble(String bg) => '$header$bg\n$body';
   bool fits(String bg) {

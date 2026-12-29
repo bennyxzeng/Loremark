@@ -5,6 +5,17 @@ import 'package:crypto/crypto.dart';
 
 import 'series_model.dart';
 
+String storyPrompt(String stage) {
+  for (final root in [
+    Directory.current,
+    File.fromUri(Platform.script).parent.parent.parent,
+  ]) {
+    final asset = File('${root.path}/assets/story_v4/update_${stage}_v4.txt');
+    if (asset.existsSync()) return asset.readAsStringSync().trim();
+  }
+  throw FormatException('Missing V4 $stage prompt');
+}
+
 String jsonHash(Json value) =>
     sha256.convert(utf8.encode(jsonEncode(value))).toString();
 
