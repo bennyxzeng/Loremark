@@ -22,6 +22,7 @@ TimelineMerge mergeTimelineChapter({
   Set<String>? visibleIds,
   Set<String> keepOpen = const {},
   List<Json> sceneLinks = const [],
+  bool unifiedReview = false,
 }) {
   final view = SeriesProjection();
   for (final section in sections) {
@@ -93,7 +94,7 @@ TimelineMerge mergeTimelineChapter({
     facts.isNotEmpty || changes.isNotEmpty || chapter.eras.isNotEmpty,
     'Empty chapter delta',
   );
-  _orderByVisibility(facts, changes, view, chapter.starts);
+  _orderByVisibility(facts, changes, view, chapter.starts, unifiedReview);
   final fresh = <String, String>{};
   for (final row in facts) {
     final local = row.remove('local_id') as String;
@@ -146,7 +147,14 @@ TimelineMerge mergeTimelineChapter({
     }
     rethrow;
   }
-  chapter.checkOpenItems(section, ids, view.records, view.groups, keepOpen);
+  chapter.checkOpenItems(
+    section,
+    ids,
+    view.records,
+    view.groups,
+    keepOpen,
+    unifiedReview: unifiedReview,
+  );
   return (section: section, snapshot: view.toJson(), idMap: ids);
 }
 
@@ -157,6 +165,7 @@ void _orderByVisibility(
   List<Json> changes,
   SeriesProjection view,
   Map<String, int> starts,
+  bool unifiedReview,
 ) {
   final rows = [...facts, ...changes];
   final order = {for (final (i, row) in rows.indexed) row: i};
@@ -218,7 +227,21 @@ void _orderByVisibility(
     for (final link in links) {
       final a = link['source_id'], b = link['target_id'];
       if (!refs.contains(a) && !refs.contains(b)) continue;
-      final other = names[refs.contains(a) ? b : a] ?? const <String>{};
+      final own = refs.contains(a) ? a : b;
+      final other = names[own == a ? b : a] ?? const <String>{};
+      // A shared callsign isn't a reveal. Preserve the separate early
+      // introduction if this identity already uses that name in its own
+      // right. A later alias cannot grant retrospective permission.
+      final primary = introductions[own];
+      final shared =
+          unifiedReview &&
+              primary != null &&
+              rowsOf(
+                primary,
+                'evidence',
+              ).every((e) => paragraphNumber(e['paragraph_id']) <= points[row]!)
+          ? primary['value']
+          : null;
       final text = [
         for (final key in ['value', 'label', 'description', 'summary'])
           if (row[key] case String s) s,
@@ -226,7 +249,9 @@ void _orderByVisibility(
         for (final e in rowsOf(row, 'evidence')) e['quote'] as String,
       ];
       if ((refs.contains(a) && refs.contains(b)) ||
-          text.any((s) => other.any(s.contains))) {
+          text.any(
+            (s) => other.any((name) => name != shared && s.contains(name)),
+          )) {
         after(row, link);
       }
     }

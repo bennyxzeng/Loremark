@@ -58,6 +58,13 @@ extension _Checks on ChapterAudit {
           _at(row),
           old['section_id'] == _source.sectionId ? _at(old) : 0,
         );
+        final together = [
+          for (final p in _source.paragraphs.entries)
+            if (paragraphNumber(p.key) >= at &&
+                p.value.contains(row['value']) &&
+                names.any(p.value.contains))
+              p.key,
+        ];
         _ask(
           {
             'kind': 'name_collision',
@@ -71,15 +78,15 @@ extension _Checks on ChapterAudit {
               target,
               for (final r in dossier) r['id'] as String,
             }.toList(),
-            'from': paragraphId(at),
+            // Don't grant a link at the first shared callsign when a
+            // distinct old name is only supplied together with it later.
+            'from': together.firstOrNull ?? paragraphId(at),
             'actions': ['keep', 'link'],
           },
           [
             ..._quotes(row),
             if (old['section_id'] == _source.sectionId) ..._quotes(old),
-            for (final p in _source.paragraphs.entries)
-              if (p.value.contains(row['value']) && names.any(p.value.contains))
-                p.key,
+            ...together,
           ],
         );
       }

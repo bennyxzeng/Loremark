@@ -143,6 +143,7 @@ class ChapterAudit {
     visibleIds: visible,
     keepOpen: keep,
     sceneLinks: links,
+    unifiedReview: true,
   );
 
   /// Quarantine only the exact disputed edge/change. Re-run the full

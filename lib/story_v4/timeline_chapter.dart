@@ -22,13 +22,17 @@ class TimelineChapter {
     Map<String, String> ids,
     Map<String, Json> active,
     IdentityGroups groups,
-    Set<String> keepOpen,
-  ) {
+    Set<String> keepOpen, {
+    required bool unifiedReview,
+  }) {
     final local = {for (final e in ids.entries) e.value: e.key};
     final pending = active.values
         .where(
           (r) =>
               r['resolved_by'] == null &&
+              (unifiedReview ||
+                  (r['section_id'] == source.sectionId &&
+                      r['slot'] != 'active_mission')) &&
               (SeriesRecord(r).ongoing ||
                   _goal(r) ||
                   r['category'] == 'belief_or_pact'),
@@ -37,6 +41,26 @@ class TimelineChapter {
     final issues = <Json>[];
     final unused = keepOpen.toSet();
     final checked = <String>{};
+    final links = active.values
+        .where((r) => SeriesRecord(r).confirmedLink)
+        .toList();
+    final newLinks = links
+        .where((r) => r['section_id'] == source.sectionId)
+        .toList();
+    // A late link can itself prompt review. It must never make an earlier
+    // death a valid witness against an identity not yet connected then.
+    IdentityGroups visibleGroups(int through) {
+      bool seen(Json r) =>
+          r['section_id'] != source.sectionId ||
+          source.position(r['visible_from_paragraph_id']) <= through;
+      if (!unifiedReview || newLinks.every(seen)) return groups;
+      final known = IdentityGroups();
+      for (final r in links.where(seen)) {
+        known.link(r['source_id'], r['target_id']);
+      }
+      return known;
+    }
+
     for (final row in rowsOf(section, 'records')) {
       final fact = SeriesRecord(row);
       if (!fact.current || !fact.explicit) continue;
@@ -48,21 +72,39 @@ class TimelineChapter {
           !fact.ongoing &&
           RegExp('兑现|履约|失约|毁约|取消|达成|完成|告终|结束|撤销|放弃|破裂|终止')
               .hasMatch(row['summary']);
-      if (!death && !fact.confirmedLink && !_goal(row) && !closure) continue;
-      final actors = _actors(row).map(groups.canonical).toSet();
+      // Unversioned, hand-authored 10-1 archives used any same-chapter
+      // explicit safety update and stored one keep key per witness.
+      if (unifiedReview) {
+        if (!death && !fact.confirmedLink && !_goal(row) && !closure) continue;
+      } else if (row['slot'] != 'vital_status') {
+        continue;
+      }
+      final known = visibleGroups(
+        source.position(row['visible_from_paragraph_id']),
+      );
+      final actors = _actors(row).map(known.canonical).toSet();
       final era = row['era_id'] ?? eraId;
       if (era == null) continue;
       for (final old in pending) {
         final id = old['id'] as String;
-        if (checked.contains(id) ||
+        final participants = unifiedReview
+            ? _actors(old)
+            : referencedEntities(old);
+        if ((unifiedReview && checked.contains(id)) ||
             (old['section_id'] == source.sectionId &&
                 source.position(old['visible_from_paragraph_id']) >=
                     source.position(row['visible_from_paragraph_id'])) ||
-            (old['era_id'] != era && !prior.earlier(old['era_id'], era)) ||
-            !_actors(old).map(groups.canonical).any(actors.contains)) {
+            (old['era_id'] != era &&
+                (!unifiedReview || !prior.earlier(old['era_id'], era))) ||
+            !participants.map(known.canonical).any(actors.contains)) {
           continue;
         }
-        if (!death && !fact.confirmedLink && !_relatedTask(old, row)) continue;
+        if (unifiedReview &&
+            !death &&
+            !fact.confirmedLink &&
+            !_relatedTask(old, row)) {
+          continue;
+        }
         checked.add(id);
         final key = '${local[id] ?? id}/${local[fact.id]}';
         if (unused.remove(key)) continue;

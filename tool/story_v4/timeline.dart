@@ -39,7 +39,9 @@ List<Json> _build(List<Json> chapters) {
   for (final chapter in chapters) {
     final id = chapter['section_id'] as String;
     final keep = chapter['keep_open'] ?? [];
-    if (keep is! List ||
+    if ((chapter.containsKey('review_version') &&
+            chapter['review_version'] != 1) ||
+        keep is! List ||
         keep.toSet().length != keep.length ||
         chapter.keys.any(
           (k) => !const {
@@ -48,6 +50,7 @@ List<Json> _build(List<Json> chapters) {
             'draft',
             'keep_open',
             'scene_links',
+            'review_version',
           }.contains(k),
         )) {
       throw FormatException('Invalid timeline input at $id');
@@ -59,6 +62,7 @@ List<Json> _build(List<Json> chapters) {
         paragraphs: Map<String, String>.from(chapter['paragraphs']),
         draft: chapter['draft'],
         keepOpen: keep.cast<String>().toSet(),
+        unifiedReview: chapter['review_version'] == 1,
         sceneLinks: chapter.containsKey('scene_links')
             ? rowsOf(chapter, 'scene_links')
             : const [],

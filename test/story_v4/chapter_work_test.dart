@@ -278,4 +278,30 @@ void main() {
     expect(() => advance(submit('review')), throwsFormatException);
     expect(file('new').existsSync(), false);
   });
+  test(
+    'C06 unversioned 10-1 keep keys still replay for a nonfatal safety change',
+    () {
+      chapter.draft['state_slots'].first['value'] = '下落不明';
+      final story = readObject(File('$fixtures/timeline.json'));
+      story['chapters'].add({
+        'section_id': chapter.id,
+        'paragraphs': chapter.paragraphs,
+        'draft': chapter.draft,
+        'keep_open': ['scene1/s0'],
+      });
+      write('hand', story);
+      runTimeline([
+        'build',
+        '--input=${file('hand').path}',
+        '--out=${file('old').path}',
+      ]);
+      expect(
+        runTimeline([
+          'replay',
+          '--input=${file('old').path}',
+        ])['replayed_sections'],
+        5,
+      );
+    },
+  );
 }

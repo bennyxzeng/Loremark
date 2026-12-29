@@ -223,6 +223,10 @@ void main() {
     final guard = a.issues.singleWhere((q) => q['kind'] == 'premature_text');
     expect(guard['paragraph_ids'], isNot(contains(p(4))));
     expect(
+      a.issues.singleWhere((q) => q['kind'] == 'name_collision')['from'],
+      p(8),
+    );
+    expect(
       () => a.finish(
         decide(a, (q) => q == guard ? ['rewrite_neutral', '阿澈的同伴'] : keep(q)),
       ),
@@ -264,6 +268,10 @@ void main() {
       paragraphId: p(6),
     );
     expect(before['identity_groups'], isEmpty);
+    expect(
+      rowsOf(before, 'records').where((r) => r['value'] == '另一位水手'),
+      hasLength(1),
+    );
     expect(jsonEncode(before), isNot(contains('阿澈')));
     expect(result.merged.snapshot['identity_groups'], [
       ['c001', 'c002'],
@@ -350,4 +358,66 @@ void main() {
     expect(a.issues.map((q) => q['kind']), ['related_open', 'related_open']);
     expect(a.finish(decide(a, keep)).chapter['keep_open'], hasLength(2));
   });
+  test('C04 a later identity cannot authorize closing the other party’s scene early', () {
+    next = Chapter(next.id, ['来客留下口信。', '来客去世。', '白帆与来客是同一人。'])
+      ..person('bird', '来客', 1)
+      ..slot('bird', '死亡', 2, key: 'vital_status')
+      ..add('identity_links', 3, {
+        'local_id': 'reveal',
+        'source_id': 'bird',
+        'target_id': 'c001',
+        'reveal_paragraph_id': p(3),
+      });
+    final a = audit();
+    expect(a.issues.single['key'], '${ids["scene4"]}/reveal');
+    expect(
+      () => a.finish(
+        decide(
+          a,
+          (_) => [
+            'resolve',
+            [
+              [p(2), '去世'],
+            ],
+          ],
+        ),
+      ),
+      throwsFormatException,
+    );
+    final merged = a
+        .finish(
+          decide(
+            a,
+            (_) => [
+              'resolve',
+              [
+                [p(3), '同一人'],
+              ],
+            ],
+          ),
+        )
+        .merged;
+    expect(
+      merged.section['transitions'].single['visible_from_paragraph_id'],
+      p(3),
+    );
+  });
+
+  test(
+    'C03 conflicting transition from an earlier era cannot erase a later scene',
+    () {
+      next = Chapter(next.id, ['白帆在出海以前生活在山里。'], era: 'child')
+        ..era('child', '童年', 1, before: 'e001')
+        ..slot('c001', '学徒', 1)
+        ..add('transitions', 1, {
+          'local_id': 'wrong',
+          'action': 'resolve',
+          'target_record_id': ids['scene4'],
+          'description': '误判',
+        });
+      final a = audit();
+      expect(a.issues.single['kind'], 'era_conflict');
+      expect(a.finish(decide(a, keep)).merged.section['transitions'], isEmpty);
+    },
+  );
 }

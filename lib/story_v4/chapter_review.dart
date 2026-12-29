@@ -112,6 +112,7 @@ extension _Review on ChapterAudit {
     return (
       chapter: <String, dynamic>{
         'section_id': _source.sectionId,
+        'review_version': 1,
         'paragraphs': _source.paragraphs,
         'draft': draft,
         if (keep.isNotEmpty) 'keep_open': keep.toList(),
