@@ -16,8 +16,8 @@ String storyPrompt(String stage) {
   throw FormatException('Missing V4 $stage prompt');
 }
 
-String jsonHash(Json value) =>
-    sha256.convert(utf8.encode(jsonEncode(value))).toString();
+String bytesHash(List<int> bytes) => sha256.convert(bytes).toString();
+String jsonHash(Json value) => bytesHash(utf8.encode(jsonEncode(value)));
 
 Json readObject(File file) {
   final value = jsonDecode(file.readAsStringSync());
@@ -25,23 +25,31 @@ Json readObject(File file) {
   throw FormatException('Expected JSON object in ${file.path}');
 }
 
-/// Publish only complete archives. No mutation of existing source or log.
-void writeArchive(File file, Json archive) {
+T withFileLock<T>(File file, T Function() action) {
   file.parent.createSync(recursive: true);
   final lock = File('${file.path}.lock').openSync(mode: FileMode.append);
   try {
     lock.lockSync();
-    require(!file.existsSync(), 'Archive already exists at ${file.path}');
-    final dir = file.parent.createTempSync('.timeline-');
-    try {
-      File('${dir.path}/archive')
-        ..writeAsStringSync(jsonEncode(archive), flush: true)
-        ..renameSync(file.path);
-    } finally {
-      dir.deleteSync(recursive: true);
-    }
+    return action();
   } finally {
     lock.closeSync();
+  }
+}
+
+/// Publish only complete archives. No mutation of existing source or log.
+void writeArchive(File file, Json archive) =>
+    withFileLock(file, () => publishArchive(file, archive));
+
+/// Call while holding the destination lock, after rebuilding every input.
+void publishArchive(File file, Json archive) {
+  require(!file.existsSync(), 'Archive already exists at ${file.path}');
+  final dir = file.parent.createTempSync('.timeline-');
+  try {
+    File('${dir.path}/archive')
+      ..writeAsStringSync(jsonEncode(archive), flush: true)
+      ..renameSync(file.path);
+  } finally {
+    dir.deleteSync(recursive: true);
   }
 }
 

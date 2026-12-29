@@ -2,14 +2,22 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:loremark/story_v4/briefing_store.dart';
+import 'package:loremark/story_v4/chapter_audit.dart';
+import 'package:loremark/story_v4/chapter_memory.dart';
 import 'package:loremark/story_v4/chapter_request.dart';
 import 'package:loremark/story_v4/compact_codec.dart';
 import 'package:loremark/story_v4/context_retriever.dart';
 import 'package:loremark/story_v4/era_timeline.dart';
 import 'package:loremark/story_v4/series_files.dart';
 import 'package:loremark/story_v4/series_model.dart';
+import 'package:loremark/story_v4/series_validation.dart';
+
+part 'chapter_work.dart';
 
 const _usage = '''
+dart tool/story_v4/series_bundle.dart advance --out=DIR --chapter=NEXT.json --save=NEW.json
+  [--archive=ARCHIVE.json] [--memory=HANDOFFS.json] [--soft-bytes=N] [--max-request-bytes=N]
+  [--answer=DRAFT.json | --review=REVIEW.json] [--stage-sha256=HASH] [--pause-on-large-gap]
 dart tool/story_v4/series_bundle.dart export|check --out=DIR
   (--archive=ARCHIVE.json --section=v2.section-001 | [--archive=ARCHIVE.json] --chapter=NEXT.json)
   [--memory=HANDOFFS.json] [--soft-bytes=45000] [--max-request-bytes=N]
@@ -36,13 +44,20 @@ void main(List<String> args) {
 }
 
 Json runBundle(List<String> args) {
+  final advance = args.first == 'advance';
   final check = args.first == 'check';
   final commit = args.first == 'commit-briefing';
   final briefing = commit || args.first == 'export-briefing';
-  require(check || args.first == 'export' || briefing, _usage);
+  require(advance || check || args.first == 'export' || briefing, _usage);
   final options = <String, String>{};
   for (final arg in args.skip(1)) {
-    final m = RegExp(r'^--([a-z-]+)=(.+)$').firstMatch(arg);
+    if (advance &&
+        arg == '--pause-on-large-gap' &&
+        !options.containsKey('pause-on-large-gap')) {
+      options['pause-on-large-gap'] = 'true';
+      continue;
+    }
+    final m = RegExp(r'^--([a-z0-9-]+)=(.+)$').firstMatch(arg);
     if (m == null ||
         !{
           'archive',
@@ -52,13 +67,14 @@ Json runBundle(List<String> args) {
             'volume',
             'backfill',
           ] else ...[
-            'section',
+            if (!advance) 'section',
             'chapter',
             'soft-bytes',
             'max-request-bytes',
           ],
-          if (check || commit) 'answer',
-          if (commit) 'save',
+          if (check || commit || advance) 'answer',
+          if (commit || advance) 'save',
+          if (advance) ...['review', 'stage-sha256'],
         }.contains(m[1]) ||
         options.containsKey(m[1])) {
       throw FormatException('Invalid argument $arg\n$_usage');
@@ -68,6 +84,13 @@ Json runBundle(List<String> args) {
   String need(String key) =>
       options[key] ?? (throw FormatException('Missing --$key'));
   final dir = Directory(need('out'));
+  if (advance) {
+    final save = File(need('save'));
+    return withFileLock(
+      File(dir.path),
+      () => withFileLock(save, () => _advance(options, dir, save)),
+    );
+  }
   if (briefing) {
     final volume = need('volume');
     final archive = File(need('archive'));

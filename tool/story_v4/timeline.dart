@@ -13,6 +13,7 @@ const _usage = '''
 dart tool/story_v4/timeline.dart build --input=CHAPTERS.json --out=ARCHIVE.json
 dart tool/story_v4/timeline.dart inspect --input=ARCHIVE.json [--at=v1.section-002:p0002] [--entity=c001] [--history] [--memory=HANDOFFS.json]
 dart tool/story_v4/timeline.dart replay --input=ARCHIVE.json [--memory=HANDOFFS.json]
+dart tool/story_v4/timeline.dart rebuild --input=ARCHIVE.json --out=NEW.json [--memory=HANDOFFS.json]
 ''';
 
 void main(List<String> args) {
@@ -79,6 +80,7 @@ Json runTimeline(List<String> args) {
     'build' => {'input', 'out'},
     'inspect' => {'input', 'at', 'entity', 'history', 'memory'},
     'replay' => {'input', 'memory'},
+    'rebuild' => {'input', 'memory', 'out'},
     _ => throw const FormatException(_usage),
   };
   final options = <String, String>{};
@@ -117,13 +119,13 @@ Json runTimeline(List<String> args) {
   final memoryFile = options.containsKey('memory')
       ? readObject(File(need('memory')))
       : null;
-  if (command == 'replay') {
+  if (command == 'replay' || command == 'rebuild') {
     final rebuilt = _build(chapters);
     if (jsonEncode(log) != jsonEncode(rebuilt) ||
         file['snapshot_sha256'] != jsonHash(seriesSnapshot(rebuilt))) {
       throw const FormatException('Timeline replay mismatch');
     }
-    return {
+    final report = <String, dynamic>{
       'ok': true,
       'replayed_sections': rebuilt.length,
       if (memoryFile != null)
@@ -134,6 +136,17 @@ Json runTimeline(List<String> args) {
           replay: true,
         ).length,
     };
+    if (command == 'rebuild') {
+      final output = <String, dynamic>{
+        'schema_version': timelineVersion,
+        'chapters': chapters,
+        'sections': rebuilt,
+        'snapshot_sha256': jsonHash(seriesSnapshot(rebuilt)),
+      };
+      writeArchive(File(need('out')), {...output, 'sha256': jsonHash(output)});
+      report['archive'] = need('out');
+    }
+    return report;
   }
   final at = options['at'] ?? log.last['section_id'] as String;
   final parts = at.split(':');

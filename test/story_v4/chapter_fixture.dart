@@ -1,3 +1,4 @@
+import 'package:loremark/story_v4/compact_codec.dart';
 import 'package:loremark/story_v4/series_merge.dart';
 import 'package:loremark/story_v4/series_model.dart';
 
@@ -101,3 +102,23 @@ class Chapter {
     return result;
   }
 }
+
+Json compact(Chapter c) => {
+  'schema_version': timelineVersion,
+  'section_id': c.id,
+  'era_id': c.draft['era_id'],
+  for (final table in chapterColumns.entries)
+    table.key: [
+      for (final row in c.draft[table.key] ?? [])
+        [
+          for (final key in table.value)
+            row[key] ??
+                (switch (key) {
+                  'after' || 'before' || 'related_entity_ids' => [],
+                  'temporal_context' => 'current',
+                  'assertion' => 'explicit',
+                  _ => null,
+                }),
+        ],
+    ],
+};
