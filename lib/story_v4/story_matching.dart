@@ -74,10 +74,13 @@ class StoryIndex {
 
   /// Shared by pre-draft retrieval and local follow-up searches. Return the
   /// ranked candidates before applying the caller's recency and size limits.
-  StoryMatches search(Iterable<String> paragraphs) {
+  StoryMatches search(
+    Iterable<String> paragraphs, {
+    Iterable<String> milestones = const [],
+  }) {
     final terms = ChapterTerms(paragraphs);
     final raw = paragraphs.join('\n').toLowerCase();
-    final direct = <String>{}, hints = <String>{};
+    final direct = <String>{}, hints = <String>{}, ambiguous = <String>{};
     final mentions = <String>{};
     for (final entry in labels.entries) {
       final id = entry.key;
@@ -103,7 +106,9 @@ class StoryIndex {
                   unicode: true,
                   multiLine: true,
                 ).hasMatch(raw));
-        if ((weak && !actor) || (owners[key]?.length ?? 0) > 1) {
+        final shared = (owners[key]?.length ?? 0) > 1;
+        if (shared && !weak) ambiguous.add(id);
+        if ((weak && !actor) || shared) {
           if (!weak || key.runes.length > 1 || actor) hints.add(id);
         } else {
           direct.add(id);
@@ -114,11 +119,33 @@ class StoryIndex {
 
     final present = expand(direct);
     final matched = StoryMatches(present, hints.difference(present));
+    matched.ambiguous.addAll(ambiguous.intersection(matched.hints));
     final people = present
         .where((i) => kinds[i] == 'character')
         .map(canonical)
         .toSet();
     final corpus = _Terms(paragraphs, mentions);
+    // Keep optional state milestones out of the scene ranking corpus.
+    final states = _Terms(paragraphs, mentions);
+    final candidates = [
+      for (final id in milestones.toSet())
+        if (history[id] case final row?
+            when row['type'] == 'state_slots' &&
+                present.contains(row['entity_id']))
+          row,
+    ];
+    for (final row in candidates) {
+      states.add(row, [row['value']]);
+    }
+    for (final row in candidates) {
+      final pair = (row['related_entity_ids'] as List).any(
+        (other) =>
+            present.contains(other) &&
+            canonical(other) != canonical(row['entity_id']),
+      );
+      final hit = states.score(row, pair: pair);
+      if (hit != null) matched.states.add(hit);
+    }
     for (final row in scenes) {
       corpus.add(row, [row['summary'], ...List<String>.from(row['hooks'])]);
     }
@@ -155,7 +182,10 @@ class StoryIndex {
 class StoryMatches {
   StoryMatches(this.direct, this.hints);
   final Set<String> direct, hints;
-  final scenes = <StoryHit>[], relationships = <StoryHit>[];
+  final ambiguous = <String>{};
+  final scenes = <StoryHit>[],
+      relationships = <StoryHit>[],
+      states = <StoryHit>[];
 }
 
 class StoryHit {

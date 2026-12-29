@@ -40,7 +40,10 @@ ChapterContext chapterContext({
   );
   final builder = _Context(
     index,
-    index.search(paragraphs.values),
+    index.search(
+      paragraphs.values,
+      milestones: memory.experiences.values.expand((m) => m.keys),
+    ),
     memory,
     snapshot,
     prior,
@@ -170,7 +173,11 @@ class _Context {
     for (final id in matches.hints) {
       note(id, 'name_candidate');
     }
-    for (final hit in [...matches.scenes, ...matches.relationships]) {
+    for (final hit in [
+      ...matches.scenes,
+      ...matches.relationships,
+      ...matches.states,
+    ]) {
       scores[hit.id] = hit.score;
       for (final source in hit.sources) {
         note(hit.id, source);
@@ -398,38 +405,88 @@ class _Context {
     }
   }
 
-  // Only consume existing pointers. Selecting and writing milestones at
-  // volume end is independent of ordinary chapter retrieval.
   void _experiences() {
-    final counts = <String, int>{};
-    for (final entry in memory.experiences.entries) {
-      final who = entry.key;
-      if (!direct.contains(who) || index.kinds[who] != 'character') continue;
-      final owner = index.canonical(who);
-      final refs = entry.value.toList().reversed.toList()
-        ..sort((a, b) => (scores[b] ?? 0).compareTo(scores[a] ?? 0));
-      for (final id in refs) {
+    final people = direct
+        .where((id) => index.kinds[id] == 'character')
+        .map(index.canonical)
+        .toSet();
+    if (people.isEmpty) return;
+    final appearances = <String, List<String>>{};
+    for (final scene in index.scenes) {
+      if (!const {'current', 'flashback'}.contains(scene['temporal_context'])) {
+        continue;
+      }
+      for (final owner
+          in (scene['participant_ids'] as List)
+              .cast<String>()
+              .map(index.canonical)
+              .toSet()
+              .intersection(people)) {
+        (appearances[owner] ??= []).add(scene['id']);
+      }
+    }
+    final core = index
+        .mentionedNames(
+          (memory.effective['core_cast_anchors'] ?? []).map<String>(
+            (r) => r['text'],
+          ),
+        )
+        .map(index.canonical)
+        .toSet();
+    final previousVolume = prior.reversed
+        .map(volumeOf)
+        .where((v) => v != volume)
+        .firstOrNull;
+    for (final owner in people) {
+      final marks = memory.experiences[owner] ?? {};
+      final past = appearances[owner] ?? [];
+      final ranked = marks.keys.toList()
+        ..sort((a, b) {
+          final diff = (scores[b] ?? 0).compareTo(scores[a] ?? 0);
+          return diff != 0 ? diff : b.compareTo(a);
+        });
+      var count = 0;
+      void show(String id, String reason) {
+        if (rows.containsKey(id) || count >= 3) return;
         final row = index.records[id] ?? index.history[id]!;
-        note(id, 'key_experience');
-        if (rows.containsKey(id)) continue;
-        if (withdrawn.contains(id) ||
-            (counts[owner] ?? 0) >= 3 ||
-            (row['type'] == 'scenes' && !scores.containsKey(id)) ||
-            (row['type'] == 'state_slots' &&
-                !(row['related_entity_ids'] as List).any(direct.contains)) ||
-            !const {'scenes', 'state_slots'}.contains(row['type'])) {
-          omitted.putIfAbsent(id, () => 'experience_not_selected');
-          continue;
-        }
-        counts[owner] = (counts[owner] ?? 0) + 1;
         omitted.remove(id);
         add(
           row,
-          'key_experience',
+          reason,
           table: 'key_experiences',
-          experience: who,
+          experience: marks[id]?['entity_id'] ?? owner,
           trim: _Trim.weakHistory,
         );
+        count++;
+      }
+
+      for (final id in ranked) {
+        note(id, 'key_experience');
+        if (scores.containsKey(id)) show(id, 'key_experience');
+        if (!rows.containsKey(id)) {
+          omitted.putIfAbsent(id, () => 'experience_not_selected');
+        }
+      }
+      // A direct return after an absence. Never fill unused slots for a
+      // regular character merely because they have a long list of marks.
+      if (count > 0 || ranked.any(rows.containsKey) || core.contains(owner)) {
+        continue;
+      }
+      if (past.isNotEmpty && past.length <= 3) {
+        final last = index.history[past.last]!['section_id'];
+        if (recent.contains(last)) continue;
+        for (final id in {...ranked, ...past.reversed}.take(2)) {
+          show(id, 'minor_return');
+        }
+      } else if (ranked.isNotEmpty && previousVolume != null) {
+        final recentAppearance = [...past, ...ranked].any((id) {
+          final v = volumeOf(index.history[id]!['section_id']);
+          return v == volume || v == previousVolume;
+        });
+        if (recentAppearance) continue;
+        for (final id in ranked.take(2)) {
+          show(id, 'returning_cast');
+        }
       }
     }
   }
@@ -549,12 +606,29 @@ class _Context {
                 l['type'] == 'disambiguators' && l['assertion'] == 'explicit',
           )
           .firstOrNull;
+      // Disambiguate a shared name or alias without granting permission
+      // to edit a candidate's state, or following its affiliation.
+      final units = matches.ambiguous.contains(id)
+          ? [
+              for (final row in index.records.values)
+                if (row['slot'] == 'affiliation' &&
+                    SeriesRecord(row).explicit &&
+                    index.canonical(row['entity_id']) == index.canonical(id))
+                  "[${row['era_id']}] ${row['value']}",
+            ]
+          : const <String>[];
+      final hints = [
+        if ((duplicates.contains(name) || matches.ambiguous.contains(id)) &&
+            tag != null &&
+            tag['value'] != name)
+          tag['value'],
+        ...units,
+      ];
       packet.add('roster', id, [
         id,
         index.kinds[id],
         name,
-        if (duplicates.contains(name) && tag != null && tag['value'] != name)
-          tag['value'],
+        if (hints.isNotEmpty) hints.join(' / '),
       ]);
     }
     for (final row in selected) {

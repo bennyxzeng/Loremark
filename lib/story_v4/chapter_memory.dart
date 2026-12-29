@@ -8,27 +8,45 @@ const briefingKeys = [
 ];
 String volumeOf(String section) => section.split('.').first;
 
-/// Read side only. A handoff takes effect at the end of its source volume.
-/// The writer, validation of model output and permanent storage belong to 10-3.
+/// A speaker or a related entity isn't necessarily a participant.
+bool ownsExperience(StoryIndex index, String who, Json row) {
+  if (index.kinds[who] != 'character') return false;
+  final members = index.expand([who]);
+  return switch (row['type']) {
+    'scenes' => (row['participant_ids'] as List).any(members.contains),
+    'state_slots' => members.contains(row['entity_id']),
+    _ => false,
+  };
+}
+
+/// A handoff takes effect only after the last paragraph of its source volume.
+/// Chapter requests never include the volume currently being read.
 class ChapterMemory {
   final briefing = <List<String>>[];
+  final effective = <String, List<Json>>{};
   final stale = <String, List<String>>{};
-  final experiences = <String, Set<String>>{};
+  final experiences = <String, Map<String, Json>>{};
+  Json? previous;
 
   ChapterMemory(
     StoryIndex index,
     List<String> prior,
     String sectionId,
     List<Json> handoffs,
-    List<Json> transitions,
-  ) {
+    List<Json> transitions, {
+    bool atVolumeEnd = false,
+  }) {
     if (handoffs.isEmpty) return;
     final ends = <String, String>{
       for (final section in prior)
-        if (volumeOf(section) != volumeOf(sectionId))
+        if (atVolumeEnd || volumeOf(section) != volumeOf(sectionId))
           volumeOf(section): section,
     };
     final accepted = <String, Json>{};
+    final withdrawn = {
+      for (final change in transitions)
+        if (change['action'] == 'retract') change['target_record_id'],
+    };
     for (final handoff in handoffs) {
       final at = textOf(handoff['section_id'], 'handoff.section_id');
       if (ends[volumeOf(at)] != at) continue;
@@ -41,15 +59,24 @@ class ChapterMemory {
         final row = index.history[ref];
         if (row == null ||
             compareSeriesSections(row['section_id'], at) > 0 ||
-            !referencedEntities(row).contains(id)) {
+            withdrawn.contains(ref) ||
+            (row['type'] == 'scenes' && !index.records.containsKey(ref)) ||
+            !ownsExperience(index, id, row)) {
           continue;
         }
-        (experiences[id] ??= {}).add(ref);
+        (experiences[index.canonical(id)] ??= {}).putIfAbsent(
+          ref,
+          () => {
+            ...pointer,
+            'visible_from': handoff['visible_from'] ?? at,
+            'era_id': row['era_id'],
+          },
+        );
       }
     }
     // Never fall back to an older briefing if the previous volume has none.
     final at = ends.values.lastOrNull;
-    final latest = accepted[at];
+    final latest = previous = accepted[at];
     if (latest == null || at == null) return;
     bool later(Json row) => compareSeriesSections(row['section_id'], at) > 0;
     final retired = <String>{};
@@ -79,12 +106,14 @@ class ChapterMemory {
         final invalid = refs.where((id) {
           final row = index.records[id];
           return row == null ||
+              row['resolved_by'] != null ||
               later(row) ||
               retired.contains(id) ||
               referencedEntities(row).any(affected.contains);
         }).toList();
         if (invalid.isEmpty) {
           briefing.add([key, textOf(item['text'], 'briefing text')]);
+          (effective[key] ??= []).add(item);
         } else {
           stale['$key/$i'] = invalid;
         }
