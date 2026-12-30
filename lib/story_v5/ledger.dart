@@ -173,8 +173,8 @@ class Ledger {
 
 /// An added name on an existing ID asserts an identity even with no link.
 /// Until the writer's entire passage is read, show only the first literal
-/// label of each new ID and explicit, anchored links. All other labels and
-/// generated prose can depend on the last paragraph of the request.
+/// label of each new ID and explicit, anchored links. Even the kind of
+/// entity named by a label may be revealed only in the last paragraph.
 class ReadingView {
   final names = <Json>[],
       links = <Json>[],
@@ -191,7 +191,9 @@ class ReadingView {
     for (final row in rowsOf(entry, 'names')) {
       if (through != null && paragraphNumber(row['at']) > through) continue;
       if (known != null && !known.add(row['ref'])) continue;
-      names.add({'section': section, ...row});
+      final label = {'section': section, ...row};
+      if (partial) label.remove('kind');
+      names.add(label);
     }
     for (final row in rowsOf(entry, 'links')) {
       if (through != null && paragraphNumber(row['at']) > through) continue;

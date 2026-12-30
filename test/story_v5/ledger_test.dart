@@ -50,6 +50,43 @@ Json draft() => {
 };
 
 void main() {
+  test('the same literal can be a person, place or group until revealed', () {
+    final snapshots = <String>{};
+    for (final kind in kinds) {
+      final p = Passage('v1.section-002', {
+        'p0001': '纸上只写了北辰。',
+        'p0002': '他不明白那是什么。',
+        'p0003': '北辰指的是$kind。',
+      });
+      final log = Ledger()
+        ..append(p, {
+          'names': [
+            {'ref': 'n1', 'kind': kind, 'at': 'p0001', 'name': '北辰'},
+          ],
+          'links': [],
+          'scenes': [
+            {
+              'mode': '主线',
+              'period': '冬',
+              'end': 'p0003',
+              'summary': '谜底是$kind。',
+              'present': [],
+            },
+          ],
+          'changes': [],
+        }, {});
+      final before = ReadingView.at(log.entries, p.section, 'p0002');
+      snapshots.add(jsonEncode(before.snapshot(entity: 'E1')));
+      expect(before.names.single['name'], '北辰');
+      expect(before.names.single, isNot(contains('kind')));
+      expect(
+        ReadingView.at(log.entries, p.section, p.last).names.single['kind'],
+        kind,
+      );
+    }
+    expect(snapshots, hasLength(1));
+  });
+
   test('qualified paragraph IDs are local only to the exact input section', () {
     final answer = draft();
     for (final key in answer.keys) {
