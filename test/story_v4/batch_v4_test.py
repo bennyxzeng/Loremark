@@ -94,6 +94,26 @@ class BatchV4Test(unittest.TestCase):
         self.assertEqual(sum(r["event"] == "committed" for r in rows), 1)
         self.assertEqual(len(batch.load(self.archive)["sections"]), 1)
 
+    def test_five_appointments_are_a_local_warning_without_an_extra_call(self):
+        clubs = ["学生会", "茶道部", "合唱团", "航模组", "摄影社"]
+        self.chapter(FIRST, ["小兰水手加入了" + "、".join(clubs)])
+        draft = json.loads(PLAIN)
+        for i, club in enumerate(clubs):
+            ref, quote = f"club{i}", [["p0001", club]]
+            draft["new_entities"].append([ref, "organization"])
+            draft["names"].append([f"name{i}", ref, club, None, "explicit", None, quote])
+            draft["disambiguators"].append([f"tag{i}", ref, club, "explicit", None, quote])
+            draft["relationships"].append([f"job{i}", "lan", ref, "hierarchy", "成员", "加入组织",
+                                            [], None, "current", "explicit", None, quote])
+        self.ask.return_value = json.dumps(draft), USAGE
+        self.assertIn("Complete", self.cli("--pause-on-large-gap", start=True))
+        self.ask.assert_called_once()
+        plan = batch.load(self.bundle / "audit_plan.json")
+        self.assertEqual(plan["path"], "A")
+        self.assertEqual(plan["warnings"], [{"kind": "hierarchy_over_four", "entity_id": "c001",
+                                             "count": 5, "paragraph_id": "p0001"}])
+        self.assertNotIn("hierarchy_over_four", self.archive.read_text())
+
     def test_spoiler_shares_one_packet_and_rejected_rewrite_stops_without_retry(self):
         body = ["路过。"] * 420
         body[377], body[378] = "小兰制止驾驶员争辩。", "驾驶员叫马塞尔。"

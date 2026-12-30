@@ -24,6 +24,7 @@ TimelineMerge mergeTimelineChapter({
   Set<String>? visibleIds,
   Set<String> keepOpen = const {},
   List<Json> sceneLinks = const [],
+  List<Json> distinctPairs = const [],
   int reviewVersion = 0,
   bool replay = false,
   Set<String> droppedTags = const {},
@@ -131,6 +132,10 @@ TimelineMerge mergeTimelineChapter({
     }
     row['id'] = allocate(row.remove('local_id'), 't');
   }
+  require(
+    distinctPairs.isEmpty || reviewVersion >= 3,
+    'Unreviewed distinct pairs',
+  );
   final section = <String, dynamic>{
     'schema_version': timelineVersion,
     'section_id': sectionId,
@@ -139,6 +144,16 @@ TimelineMerge mergeTimelineChapter({
     'entities': added,
     'records': facts,
     'transitions': changes,
+    if (distinctPairs.isNotEmpty)
+      'distinct_pairs': _distinctPairs(
+        distinctPairs,
+        chapter.source,
+        facts,
+        fresh,
+        view,
+        visibleIds,
+        kinds,
+      ),
     if (sceneLinks.isNotEmpty)
       'scene_links': _sceneLinks(
         sceneLinks,
@@ -172,6 +187,15 @@ TimelineMerge mergeTimelineChapter({
       }
     }
     rethrow;
+  }
+  if (distinctPairs.isNotEmpty) {
+    for (final pair in rowsOf(section, 'distinct_pairs')) {
+      require(
+        view.groups.canonical(pair['source_id']) !=
+            view.groups.canonical(pair['target_id']),
+        'Conflicting keep and link decisions',
+      );
+    }
   }
   chapter.checkOpenItems(
     section,
@@ -394,4 +418,57 @@ List<Json> _sceneLinks(
       ),
     };
   }).toList();
+}
+
+/// Keep uses the two reviewed label references, never caller-chosen
+/// provisional entity numbers. A simultaneous remap can renumber both.
+List<Json> _distinctPairs(
+  List<Json> pairs,
+  ChapterSource source,
+  List<Json> facts,
+  Map<String, String> fresh,
+  SeriesProjection prior,
+  Set<String>? visible,
+  Map<String, String> kinds,
+) {
+  final labels = {
+    for (final r in facts)
+      if (r['type'] == 'names' || r['type'] == 'aliases') r['id']: r,
+  };
+  final seen = <(String, String)>{};
+  final result = <Json>[];
+  for (final pair in pairs) {
+    checkFields(pair, [
+      'source_label',
+      'target_label',
+      'visible_from_paragraph_id',
+    ]);
+    final at = source.position(pair['visible_from_paragraph_id']);
+    String owner(String field, {bool localOnly = false}) {
+      final ref = textOf(pair[field], field);
+      final row =
+          labels[fresh[ref]] ??
+          (!localOnly && (visible?.contains(ref) ?? true)
+              ? prior.records[ref]
+              : null);
+      if (row == null ||
+          !const {'names', 'aliases'}.contains(row['type']) ||
+          (row['section_id'] == source.sectionId &&
+              source.position(row['visible_from_paragraph_id']) > at)) {
+        throw FormatException('Invalid or premature distinct label $ref');
+      }
+      return row['entity_id'];
+    }
+
+    final a = owner('source_label', localOnly: true), b = owner('target_label');
+    require(a != b && kinds[a] == kinds[b], 'Invalid distinct pair');
+    if (!seen.add(entityPair(a, b))) continue;
+    result.add({
+      'section_id': source.sectionId,
+      'source_id': a,
+      'target_id': b,
+      'visible_from_paragraph_id': paragraphId(at),
+    });
+  }
+  return result;
 }

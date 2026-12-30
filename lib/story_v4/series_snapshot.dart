@@ -43,6 +43,7 @@ class SeriesProjection {
   final history = <Json>[];
   final transitions = <Json>[];
   final sceneLinks = <Json>[];
+  final distinctPairs = <Json>[];
   String? _last;
   IdentityGroups? _groups;
 
@@ -85,14 +86,18 @@ class SeriesProjection {
       }
     }
 
-    if (section.containsKey('scene_links')) {
-      for (final link in rowsOf(section, 'scene_links')) {
+    void collectLinks(String key, List<Json> output) {
+      if (!section.containsKey(key)) return;
+      for (final link in rowsOf(section, key)) {
         if (through == null ||
             paragraphNumber(link['visible_from_paragraph_id']) <= through) {
-          sceneLinks.add(link);
+          output.add(link);
         }
       }
     }
+
+    collectLinks('scene_links', sceneLinks);
+    collectLinks('distinct_pairs', distinctPairs);
     collect('eras', (e) => e.eras);
     collect('records', (e) => e.facts);
     collect('transitions', (e) => e.changes);
@@ -219,6 +224,7 @@ class SeriesProjection {
     'history': history,
     'transitions': transitions,
     if (sceneLinks.isNotEmpty) 'scene_links': sceneLinks,
+    if (distinctPairs.isNotEmpty) 'distinct_pairs': distinctPairs,
     'identity_groups': groups.toJson(),
   };
 }

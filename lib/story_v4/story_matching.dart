@@ -30,6 +30,16 @@ class StoryIndex {
         groups[id] = ids;
       }
     }
+    if (snapshot.containsKey('distinct_pairs')) {
+      for (final pair in rowsOf(snapshot, 'distinct_pairs')) {
+        distinct.add(
+          entityPair(
+            canonical(pair['source_id']),
+            canonical(pair['target_id']),
+          ),
+        );
+      }
+    }
     for (final row in rowsOf(snapshot, 'records')) {
       final r = SeriesRecord(row);
       records[r.id] = row;
@@ -56,6 +66,7 @@ class StoryIndex {
     }
   }
 
+  final distinct = <(String, String)>{};
   final _shortNames = _ShortNames();
   final kinds = <String, String>{}, names = <String, String>{};
   final groups = <String, Set<String>>{}, owners = <String, Set<String>>{};
@@ -122,7 +133,8 @@ class StoryIndex {
   }) {
     final terms = ChapterTerms(paragraphs);
     final query = _NameQuery(terms, paragraphs);
-    final direct = <String>{}, hints = <String>{}, ambiguous = <String>{};
+    final direct = <String>{}, hints = <String>{};
+    final ambiguous = <String, Set<String>>{};
     final mentions = <String>{};
     for (final entry in labels.entries) {
       final id = entry.key;
@@ -147,7 +159,7 @@ class StoryIndex {
           continue;
         }
         if ((owners[key]?.length ?? 0) > 1) {
-          ambiguous.add(id);
+          (ambiguous[id] ??= {}).add(row['value']);
           hints.add(id);
         } else {
           direct.add(id);
@@ -158,7 +170,9 @@ class StoryIndex {
 
     final present = expand(direct);
     final matched = StoryMatches(present, hints.difference(present));
-    matched.ambiguous.addAll(ambiguous.intersection(matched.hints));
+    for (final id in matched.hints) {
+      if (ambiguous[id] case final names?) matched.ambiguous[id] = names;
+    }
     final people = present
         .where((i) => kinds[i] == 'character')
         .map(canonical)
@@ -222,7 +236,7 @@ class StoryIndex {
 class StoryMatches {
   StoryMatches(this.direct, this.hints);
   final Set<String> direct, hints;
-  final ambiguous = <String>{};
+  final ambiguous = <String, Set<String>>{};
   final scenes = <StoryHit>[],
       relationships = <StoryHit>[],
       states = <StoryHit>[];

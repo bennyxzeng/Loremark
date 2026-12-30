@@ -156,9 +156,10 @@ class ChapterAudit {
     Json draft,
     Set<String> keep,
     Set<String> visible,
-    List<Json> links, [
+    List<Json> links, {
     Set<String> droppedTags = const {},
-  ]) => mergeTimelineChapter(
+    List<Json> distinctPairs = const [],
+  }) => mergeTimelineChapter(
     sections: _input.prefix,
     sectionId: _source.sectionId,
     paragraphs: _source.paragraphs,
@@ -166,6 +167,7 @@ class ChapterAudit {
     visibleIds: visible,
     keepOpen: keep,
     sceneLinks: links,
+    distinctPairs: distinctPairs,
     reviewVersion: currentReviewVersion,
     droppedTags: droppedTags,
   );

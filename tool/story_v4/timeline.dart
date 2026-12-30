@@ -55,6 +55,7 @@ List<Json> _build(List<Json> chapters, {bool replay = false}) {
             'draft',
             'keep_open',
             'scene_links',
+            'distinct_pairs',
             'review_version',
             'dropped_tags',
           }.contains(k),
@@ -74,6 +75,9 @@ List<Json> _build(List<Json> chapters, {bool replay = false}) {
           chapter['dropped_tags'] ?? [],
           'dropped_tags',
         ).toSet(),
+        distinctPairs: chapter.containsKey('distinct_pairs')
+            ? rowsOf(chapter, 'distinct_pairs')
+            : const [],
         sceneLinks: chapter.containsKey('scene_links')
             ? rowsOf(chapter, 'scene_links')
             : const [],

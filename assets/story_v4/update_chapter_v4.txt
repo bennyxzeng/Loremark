@@ -2,7 +2,7 @@
 
 【读背景】
 eras 每行是 [时期ID,短标签,已经确定在它之前的时期ID数组]。default_era 是上章默认时期。编号大小不代表年代。prior_briefing 为 [板块,有效提要]。
-cards 为 [实体ID,类别,[[names/aliases/disambiguators,记录ID,文字,可选限定]…]]。roster 为 [实体ID,类别,主名,可选同名提示]。同名、泛称或相似译名只能提示候选，不能据此合并。只引用背景明确给出的 ID，不能猜测省略的记录编号。
+cards 为 [实体ID,类别,[[names/aliases/disambiguators,记录ID,文字,可选限定]…]]。roster 为 [实体ID,类别,主名,可选同名提示]。同代号候选可并列显示时期、所属、辨识标签与生死。单字、泛称、重名、简称或编号相似只能提示候选，不能据此合并。核实组织或地点简称后沿用旧 ID 并记 aliases，不同编号须分开。只引用背景明确给出的 ID，不能猜测省略的记录编号。
 下列背景事实行以 [记录ID,卷/章,时期ID] 开头，其余列依次如下。末尾可附 [inferred/reported,说话人或null] 和非 current 的时间标记，默认 explicit、current。
 recent_scenes / scenes　起段、止段、参与者数组、地点或null、摘要、ongoing/closed、钩子数组
 recent_states / state_slots / historical_states　主体、状态格、值、关联实体数组

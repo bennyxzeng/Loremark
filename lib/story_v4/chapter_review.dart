@@ -52,6 +52,8 @@ extension _Review on ChapterAudit {
     final keep = <String>{};
     final visible = _input.context.visibleIds.toSet();
     final links = <Json>[];
+    final distinct = <Json>[];
+    final remaps = <String, String>{};
     final used = _trial.idMap.keys.toSet();
     final droppedTags = <String>{};
     final checkedText = <String>{};
@@ -68,6 +70,21 @@ extension _Review on ChapterAudit {
           action == 'drop_change') {
         require(payload == null, 'Unexpected payload for $action');
         if (q['kind'] == 'related_open') keep.add(q['key']);
+        if (q['kind'] == 'name_collision') {
+          visible.add(q['other']['id']);
+          // Keep has no separate citation. Wait for the last paragraph
+          // the reviewer could have used to distinguish these two labels.
+          final through = (q['paragraph_ids'] as List)
+              .map(_source.position)
+              .reduce(max);
+          distinct.add({
+            'source_label': q['candidate']['id'],
+            'target_label': q['other']['id'],
+            'visible_from_paragraph_id': paragraphId(
+              max(through, _source.position(q['from'])),
+            ),
+          });
+        }
         if (q['kind'] == 'premature_text') {
           require(q['forbidden'].isEmpty, 'Cannot keep forbidden text');
           checkedText.add(q['target']);
@@ -160,6 +177,31 @@ extension _Review on ChapterAudit {
             'assertion': 'explicit',
             'evidence': payload.last,
           });
+        case 'remap':
+          final source = q['source'] as String;
+          final label = q['candidate'] as Json;
+          require(
+            at == _at(label) &&
+                evidence.any(
+                  (e) =>
+                      _source.position(e['paragraph_id']) == at &&
+                      (e['quote'] as String).contains(label['value']),
+                ),
+            'Remap must cite the proposed name at its introduction',
+          );
+          require(
+            !remaps.containsKey(source) &&
+                !remaps.containsKey(target) &&
+                !remaps.containsValue(source),
+            'Conflicting remaps',
+          );
+          remaps[source] = target;
+          rowsOf(draft, 'aliases').add({
+            'local_id': label['id'],
+            'entity_id': target,
+            'value': label['value'],
+            'evidence': payload,
+          });
         case 'link':
           visible.add(q['source']);
           rowsOf(draft, 'identity_links').add({
@@ -192,7 +234,18 @@ extension _Review on ChapterAudit {
     }
     // Recompute all reading boundaries. A new, unadjudicated conflict is a
     // stop, never a third call or fallback to the original draft.
-    final merged = _merge(draft, keep, visible, links, droppedTags);
+    if (remaps.isNotEmpty) {
+      _remapEntities(draft, remaps);
+      droppedTags.removeAll(remaps.keys);
+    }
+    final merged = _merge(
+      draft,
+      keep,
+      visible,
+      links,
+      droppedTags: droppedTags,
+      distinctPairs: distinct,
+    );
     final refs = {for (final e in merged.idMap.entries) e.value: e.key};
     String ref(Json r) => refs[r['id']] ?? r['id'];
     // Removing a scene must not silently turn a memory into a current
@@ -205,6 +258,7 @@ extension _Review on ChapterAudit {
       require(
         prior['temporal_context'] == row['temporal_context'] &&
             prior['era_id'] == row['era_id'] &&
+            (remaps.isEmpty || _at(prior) <= _at(row)) &&
             (!checkedText.contains(id) || _at(prior) == _at(row)),
         'Review changed the time or scope of $id',
       );
@@ -238,8 +292,34 @@ extension _Review on ChapterAudit {
         'draft': draft,
         if (keep.isNotEmpty) 'keep_open': keep.toList(),
         if (links.isNotEmpty) 'scene_links': links,
+        if (distinct.isNotEmpty) 'distinct_pairs': distinct,
       },
       merged: merged,
     );
+  }
+}
+
+/// Only a newly proposed organization or location can be folded into a
+/// known dossier. Keep the established primary name and recognition tag.
+/// Rewrite typed entity references, never record IDs, quotes or prose.
+void _remapEntities(Json draft, Map<String, String> remaps) {
+  rowsOf(
+    draft,
+    'new_entities',
+  ).removeWhere((r) => remaps.containsKey(r['local_id']));
+  for (final table in ['names', 'disambiguators']) {
+    rowsOf(draft, table).removeWhere((r) => remaps.containsKey(r['entity_id']));
+  }
+  for (final table in factFields.keys) {
+    for (final row in rowsOf(draft, table)) {
+      for (final key in entityFields) {
+        if (remaps[row[key]] case final target?) row[key] = target;
+      }
+      for (final key in entityLists) {
+        if (row[key] case List ids) {
+          row[key] = {for (final id in ids) remaps[id] ?? id}.toList();
+        }
+      }
+    }
   }
 }

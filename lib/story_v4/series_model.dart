@@ -132,6 +132,9 @@ extension type SeriesTransition(Json json) {
   String? get replacement => json['replacement_record_id'];
 }
 
+(String, String) entityPair(String a, String b) =>
+    a.compareTo(b) <= 0 ? (a, b) : (b, a);
+
 /// Rebuild from the links visible at the requested reading boundary.
 class IdentityGroups {
   final _parent = <String, String>{};

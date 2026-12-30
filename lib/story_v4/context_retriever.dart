@@ -588,21 +588,19 @@ class _Context {
           .firstOrNull;
       // Disambiguate a shared name or alias without granting permission
       // to edit a candidate's state, or following its affiliation.
-      final units = matches.ambiguous.contains(id)
-          ? [
-              for (final row in index.records.values)
-                if (row['slot'] == 'affiliation' &&
-                    SeriesRecord(row).explicit &&
-                    index.canonical(row['entity_id']) == index.canonical(id))
-                  "[${row['era_id']}] ${row['value']}",
-            ]
-          : const <String>[];
+      final shared = matches.ambiguous[id];
       final hints = [
-        if ((duplicates.contains(name) || matches.ambiguous.contains(id)) &&
+        if (shared != null) ...shared.where((value) => value != name),
+        if ((duplicates.contains(name) || shared != null) &&
             tag != null &&
             tag['value'] != name)
           tag['value'],
-        ...units,
+        if (shared != null)
+          for (final row in index.records.values)
+            if (const {'affiliation', 'vital_status'}.contains(row['slot']) &&
+                SeriesRecord(row).explicit &&
+                index.canonical(row['entity_id']) == index.canonical(id))
+              "[${row['era_id']}] ${row['value']}",
       ];
       packet.add('roster', id, [
         id,

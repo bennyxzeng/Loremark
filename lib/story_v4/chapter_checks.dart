@@ -16,12 +16,26 @@ extension _Checks on ChapterAudit {
         final x = current.canonical(who), y = current.canonical(other);
         if (x == y ||
             kind != current.kinds[other] ||
+            current.distinct.contains(entityPair(x, y)) ||
             !current.collides(row, old) ||
-            !seen.add(x.compareTo(y) < 0 ? (x, y) : (y, x))) {
+            !seen.add(entityPair(x, y))) {
           continue;
         }
+        final at = max(
+          _at(row),
+          old['section_id'] == _source.sectionId ? _at(old) : 0,
+        );
+        bool profile(Json r) =>
+            r['type'] == 'disambiguators' ||
+            _label(r) ||
+            const {'affiliation', 'vital_status'}.contains(r['slot']);
         final dossier = [
-          ..._before.labels[other] ?? <Json>[],
+          for (final r in _before.records.values)
+            if (profile(r) &&
+                _before.canonical(r['entity_id']) == _before.canonical(other))
+              r,
+          for (final r in _records)
+            if (profile(r) && r['entity_id'] == other && _at(r) <= at) r,
           ..._before.scenes.reversed
               .where((r) => referencedEntities(r).contains(other))
               .take(1),
@@ -31,10 +45,11 @@ extension _Checks on ChapterAudit {
           for (final r in [...dossier, old])
             if (_label(r) && r['value'] != row['value']) r['value'] as String,
         };
-        final at = max(
-          _at(row),
-          old['section_id'] == _source.sectionId ? _at(old) : 0,
-        );
+        final candidateProfile = [
+          for (final r in _records)
+            if (profile(r) && r != row && r['entity_id'] == who && _at(r) <= at)
+              r,
+        ];
         final together = [
           for (final p in _source.paragraphs.entries)
             if (paragraphNumber(p.key) >= at &&
@@ -42,6 +57,14 @@ extension _Checks on ChapterAudit {
                 names.any(p.value.contains))
               p.key,
         ];
+        final from = together.firstOrNull ?? paragraphId(at);
+        final canRemap =
+            kind != 'character' &&
+            row['type'] == 'names' &&
+            !_before.kinds.containsKey(who) &&
+            _source.position(from) == _at(row) &&
+            current.canonical(who) == who &&
+            !current.groups.containsKey(who);
         _ask(
           {
             'kind': 'name_collision',
@@ -49,16 +72,18 @@ extension _Checks on ChapterAudit {
             'target': target,
             'candidate': _view(row),
             'other': _view(old),
+            'candidate_profile': candidateProfile.map(_view).toList(),
             'dossier': dossier.map(_view).toList(),
             'visible_ids': {
               source,
               target,
-              for (final r in dossier) r['id'] as String,
+              for (final r in [row, old, ...dossier, ...candidateProfile])
+                _ref(r['id']),
             }.toList(),
             // Don't grant a link at the first shared callsign when a
             // distinct old name is only supplied together with it later.
-            'from': together.firstOrNull ?? paragraphId(at),
-            'actions': ['keep', 'link'],
+            'from': from,
+            'actions': ['keep', 'link', if (canRemap) 'remap'],
           },
           [
             ..._quotes(row),
