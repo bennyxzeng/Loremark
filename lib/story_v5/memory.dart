@@ -49,8 +49,10 @@ class StoryMemory {
   final _termsByScene = <Set<(int, int)>>[];
   final _frequency = <int, int>{};
   List<String> _tail = [];
+  int _lastChangeStart = 0;
 
   void remember(Json entry) {
+    _lastChangeStart = _view.updates.length;
     _view.include(entry);
     for (final row in rowsOf(entry, 'scenes')) {
       final text = (row['summary'] as String).toLowerCase();
@@ -100,9 +102,20 @@ class StoryMemory {
       if (!tail.add(line)) break;
     }
     final focus = <String, double>{...hits};
+    void promote(String ref, double score) {
+      final id = key(ref);
+      focus[id] = max(score, focus[id] ?? 0);
+    }
+
+    // A newly assigned unit or an absent relative can be central to the
+    // next passage without being physically present or named in full again.
+    for (final row in _view.updates.skip(_lastChangeStart)) {
+      promote(row['who'], 3);
+      if (row['other'] != null) promote(row['other'], 3);
+    }
     void includeCast(Json row, double score) {
-      for (final actor in (row['present'] as List).cast<String>().map(key)) {
-        focus[actor] = max(score, focus[actor] ?? 0);
+      for (final actor in (row['present'] as List).cast<String>()) {
+        promote(actor, score);
       }
     }
 

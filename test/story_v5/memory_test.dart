@@ -10,6 +10,45 @@ import '../../tool/story_v5/engine.dart';
 import 'ledger_test.dart' show sample, draft;
 
 void main() {
+  test('both ends of the last change survive a crowded roster', () {
+    final memory = StoryMemory()
+      ..remember({
+        'section': 'v1.section-001',
+        'paragraphs': {'p0001': '今晨林安被调到西山天文台。'},
+        'names': [
+          {'kind': '人物', 'ref': 'E1', 'name': '林安', 'at': 'p0001'},
+          {'kind': '组织', 'ref': 'E2', 'name': '西山天文台', 'at': 'p0001'},
+          for (var i = 3; i < 30; i++)
+            {'kind': '人物', 'ref': 'E$i', 'name': '旅客$i', 'at': 'p0001'},
+        ],
+        'links': [],
+        'scenes': [],
+        'changes': [
+          {
+            'at': 'p0001',
+            'who': 'E1',
+            'other': 'E2',
+            'kind': '身份职责',
+            'basis': '事实',
+            'period': '今晨',
+            'mode': '主线',
+            'text': '林安被调到西山天文台。',
+          },
+        ],
+      });
+    final query = Passage('v1.section-002', {
+      'p0001':
+          '她和天文台的同事正在接待${[for (var i = 3; i < 30; i++) '旅客$i'].join('、')}。',
+    });
+    final bg = memory.recall(query);
+    expect(bg.visible, containsAll(['E1', 'E2']));
+    expect(jsonDecode(bg.text)['历次变化（按相关性，非现状）'].single.sublist(3, 5), [
+      'E1',
+      'E2',
+    ]);
+    expect(bytes(bg.text), lessThanOrEqualTo(backgroundLimit));
+  });
+
   test(
     'a rare short clue recalls an anonymous actor ahead of stock phrases',
     () {
