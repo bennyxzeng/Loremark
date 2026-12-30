@@ -142,7 +142,8 @@ class BatchV5Test(unittest.TestCase):
 
     def test_misspelled_source_chapter_is_not_silently_skipped(self):
         path = self.inputs / "v10.section-002.json"
-        for name in ("v10.sectoin-002.json", "v10.section-002.JSON", "part.json"):
+        for name in ("v10.sectoin-002.json", "v10.section-002.JSON", "part.json", "v10.section-002.json.txt",
+                     "v10.section-002", "v10.section-002.josn", "v10.section-002.json.lock"):
             temp = path.rename(self.inputs / name)
             self.assertIn("Invalid chapter file name", self.cli(expected=1))
             self.assertFalse((self.work / "batch.json").exists())
@@ -154,6 +155,19 @@ class BatchV5Test(unittest.TestCase):
         (self.inputs / "v3section-001.json").touch()
         self.assertIn("Invalid chapter file name", self.cli(expected=1))
         self.assertEqual(self.ask.call_count, 1)
+
+    def test_base_resolves_parent_but_never_follows_an_archive_symlink(self):
+        original = self.root / "story.json"
+        batch.save(original, {"entries": []})
+        alias = self.root / "linked.json"
+        alias.symlink_to(original)
+        self.assertIn("symlink", self.cli(base=alias, expected=1))
+        self.assertIn("regular", self.cli(base=self.inputs, expected=1))
+        self.OpenAI.assert_not_called()
+        self.assertIn("Paused", self.cli(calls=1, base=self.inputs / ".." / original.name))
+        self.assertIn("Complete", self.cli(base=original))
+        self.assertEqual((self.work / "base.json").read_bytes(), original.read_bytes())
+        self.assertEqual(self.ask.call_count, 2)
 
     def test_finder_metadata_does_not_block_setup_resume_or_replay(self):
         self.work.mkdir()

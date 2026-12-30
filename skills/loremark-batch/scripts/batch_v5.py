@@ -73,9 +73,16 @@ def inventory(directory):
     files = []
     # A misspelled chapter must not silently disappear from the pinned book.
     # Prefix exports may also contain .json.lock files.
-    chapters = (p for p in directory.iterdir() if p.suffix.lower() == ".json")
+    def chapter(path):
+        if path.name.endswith(".json.lock") and path.with_suffix("").is_file():
+            return False
+        return path.suffix.lower() == ".json" or bool(re.match(r"v[0-9]+\.section-", path.name, re.I))
+
+    chapters = (p for p in directory.iterdir() if chapter(p))
     for path in sorted(chapters, key=position):
-        raw = safe(path).read_bytes()
+        if not safe(path).is_file():
+            raise ValueError("Expected a regular chapter file.")
+        raw = path.read_bytes()
         if single_object(raw.decode()).get("section_id") != path.stem:
             raise ValueError("Chapter file name and section_id differ.")
         files.append(dict(name=path.name, sha256=digest(raw)))
@@ -98,7 +105,12 @@ def pin_batch(args):
         original = args.inputs.resolve(strict=True)
         config = dict(version=5, provider=args.provider, model=args.model, effort=args.effort)
         if args.base:
-            prefix = safe(args.base.absolute()).read_bytes()
+            # Resolve the parent like --inputs, including .. and macOS /tmp.
+            # The archive itself must still be a regular, non-symlinked file.
+            archive = safe(args.base.parent.resolve(strict=True) / args.base.name)
+            if not archive.is_file():
+                raise ValueError("Expected a regular --base archive.")
+            prefix = archive.read_bytes()
             config["base_sha256"] = digest(prefix)
         chapters = inventory(original)
         if not manifest.exists():
