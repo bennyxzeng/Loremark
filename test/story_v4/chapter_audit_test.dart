@@ -57,7 +57,7 @@ void main() {
     sectionId: next.id,
     paragraphs: next.paragraphs,
   );
-  ChapterAudit audit() => auditChapter(request(), compact(next));
+  ChapterAudit audit() => auditChapter(request(), answerOf(next));
   test(
     'V02 restore only a unique literal quote in the cited draft paragraph',
     () {
@@ -107,11 +107,8 @@ void main() {
     next.draft['scenes'].last['hooks'] = [words[1]];
   }
 
-  Json decide(ChapterAudit a, Object? Function(Json) choose) => {
-    'decisions': [
-      for (final q in a.issues) [q['id'], ...choose(q) as List],
-    ],
-  };
+  Json decide(ChapterAudit a, List Function(Json) choose) =>
+      reviewOf(a.issues, choose);
   List keep(Json q) => [
     switch (q['kind']) {
       'era_cycle' => 'drop_edge',
@@ -310,15 +307,15 @@ void main() {
     disputes();
     final a = audit();
     for (final raw in [
-      compact(next)..remove('aliases'),
-      compact(next)..['scenes'][0][4] = ['c999'],
-      compact(next)..['scenes'][0].last.first[1] = '不存在',
+      answerOf(next)..remove('aliases'),
+      answerOf(next)..['scenes'][0]['participant_ids'] = ['c999'],
+      answerOf(next)..['scenes'][0]['evidence'][0]['quote'] = '不存在',
     ]) {
       expect(() => auditChapter(request(), raw), throwsFormatException);
     }
     for (final bad in [
       decide(a, keep)..['decisions'].removeLast(),
-      decide(a, keep)..['decisions'].add(['i1', 'keep', null]),
+      decide(a, keep)..['decisions'].add(decision('i1', 'keep')),
       decide(a, keep)..['edits'] = ['f000001'],
       decide(
         a,
@@ -331,15 +328,14 @@ void main() {
               ]
             : keep(q),
       ),
-      decide(
-        a,
-        (q) => q['source'] == 'short'
-            ? [
-                'link',
-                {'target_id': 'c001'},
-              ]
-            : keep(q),
-      ),
+      decide(a, keep)..['decisions'].first['evidence'] = {'target_id': 'c001'},
+      decide(a, keep)..['decisions'].first['target_id'] = 'c001',
+      decide(a, keep)..['decisions'].first['text'] = '保留',
+      decide(a, keep)..['decisions'].first.remove('text'),
+      decide(a, keep)
+        ..['decisions'].first['evidence'] = cite([
+          [p(8), '白帆'],
+        ]),
       decide(a, (q) => q['kind'] == 'era_cycle' ? ['keep', null] : keep(q)),
     ]) {
       expect(() => a.finish(bad), throwsFormatException);

@@ -3,33 +3,26 @@ part of 'chapter_audit.dart';
 /// The only operands supplied by the reviewer are a quote from the
 /// question's scope, or a neutral text replacement. IDs come from code.
 extension _Review on ChapterAudit {
-  // A string is an extract. A composed neutral phrase needs separate
-  // literal support from this question. Return that support so the stored
-  // evidence still backs the rewritten text.
+  // Without citations the text is an extract. A composed neutral phrase needs
+  // separate literal support from this question. Return that support so the
+  // stored evidence still backs the rewritten text.
   ({String text, List<List<String>>? evidence}) _neutralText(
     Json q,
     Json target,
-    dynamic payload,
+    Decision decision,
   ) {
     final allowed = (q['paragraph_ids'] as List).cast<String>();
-    if (payload is List && payload.length == 2) {
-      final text = textOf(payload.first, 'neutral text');
-      final evidence = _source.evidence(payload.last);
+    final text = textOf(decision.text, 'neutral text');
+    if (decision.evidence.isNotEmpty) {
+      final evidence = _source.evidence(decision.evidence);
       final words = wordPairs(text).toSet();
       require(
         evidence.every((e) => allowed.contains(e['paragraph_id'])) &&
             evidence.any((e) => wordPairs(e['quote']).any(words.contains)),
         'Unsupported neutral rewrite',
       );
-      return (
-        text: text,
-        evidence: [
-          for (final e in evidence)
-            [e['paragraph_id'] as String, e['quote'] as String],
-        ],
-      );
+      return (text: text, evidence: decision.evidence);
     }
-    final text = textOf(payload, 'neutral text');
     final hits = [
       for (final p in allowed)
         if (_source.paragraphs[p]!.contains(text)) p,
@@ -53,24 +46,12 @@ extension _Review on ChapterAudit {
   }
 
   CheckedChapter _apply(Json? answer) {
-    final decisions = <String, List>{};
+    var decisions = <String, Decision>{};
     if (_issues.isEmpty) {
       require(answer == null, 'Unexpected review for A');
     } else {
-      if (answer == null ||
-          answer.length != 1 ||
-          answer['decisions'] is! List) {
-        throw const FormatException('Expected exactly one review object');
-      }
-      for (final row in answer['decisions']) {
-        if (row is! List ||
-            row.length != 3 ||
-            row.first is! String ||
-            decisions.containsKey(row.first)) {
-          throw const FormatException('Invalid or repeated review decision');
-        }
-        decisions[row.first] = row;
-      }
+      if (answer == null) throw const FormatException('Missing review for A+');
+      decisions = decodeReview(answer);
       require(decisions.length == _issues.length, 'Incomplete or extra review');
     }
     final draft = jsonDecode(jsonEncode(_draft)) as Json;
@@ -85,15 +66,22 @@ extension _Review on ChapterAudit {
     final confirmed = <(String, String)>{};
     final keptUnknown = <(String, String)>{};
     for (final q in _issues) {
-      final row = decisions[q['id']];
-      if (row == null || !q['actions'].contains(row[1])) {
+      final decision = decisions[q['id']];
+      if (decision == null || !q['actions'].contains(decision.action)) {
         throw FormatException("Invalid decision for ${q['id']}");
       }
-      final action = row[1], payload = row[2];
+      final (:action, :text, evidence: cites) = decision;
+      require(
+        action == 'rewrite_neutral' ||
+            (action == 'update_vital'
+                ? const {'存活', '死亡'}.contains(text)
+                : text == null),
+        'Unexpected text for $action',
+      );
       if (action == 'keep' ||
           action == 'drop_edge' ||
           action == 'drop_change') {
-        require(payload == null, 'Unexpected payload for $action');
+        require(cites.isEmpty, 'Unexpected evidence for $action');
         if (q['kind'] == 'related_open') keep.add(q['key']);
         if (q['kind'] == 'name_collision') {
           visible.add(q['other']['id']);
@@ -128,7 +116,7 @@ extension _Review on ChapterAudit {
               : r['local_id'] == q['target'],
         );
         if (action == 'drop') {
-          require(payload == null, 'Unexpected payload for drop');
+          require(cites.isEmpty, 'Unexpected evidence for drop');
           rows.remove(target);
           if (table == 'disambiguators' &&
               rowsOf(
@@ -143,7 +131,7 @@ extension _Review on ChapterAudit {
             }
           }
         } else {
-          final rewritten = _neutralText(q, target, payload);
+          final rewritten = _neutralText(q, target, decision);
           require(
             !(q['forbidden'] as List).cast<String>().any(
               rewritten.text.contains,
@@ -172,16 +160,7 @@ extension _Review on ChapterAudit {
         }
         continue;
       }
-      final update = action == 'update_vital';
-      if (update) {
-        require(
-          payload is List &&
-              payload.length == 2 &&
-              const {'存活', '死亡'}.contains(payload.first),
-          'Invalid vital update',
-        );
-      }
-      final evidence = _source.evidence(update ? payload.last : payload);
+      final evidence = _source.evidence(cites);
       final at = evidence
           .map((e) => _source.position(e['paragraph_id']))
           .reduce(max);
@@ -210,10 +189,10 @@ extension _Review on ChapterAudit {
             'local_id': id,
             'entity_id': target,
             'slot': 'vital_status',
-            'value': payload.first,
+            'value': text,
             'era_id': q['scene']['era_id'],
             'assertion': 'explicit',
-            'evidence': payload.last,
+            'evidence': cites,
           });
         case 'remap':
           final source = q['source'] as String;
@@ -238,7 +217,7 @@ extension _Review on ChapterAudit {
             'local_id': label['id'],
             'entity_id': target,
             'value': label['value'],
-            'evidence': payload,
+            'evidence': cites,
           });
         case 'link':
           visible.add(q['source']);
@@ -247,7 +226,7 @@ extension _Review on ChapterAudit {
             'source_id': q['source'],
             'target_id': target,
             'reveal_paragraph_id': paragraphId(at),
-            'evidence': payload,
+            'evidence': cites,
           });
         case 'resolve' || 'retract':
           final witness = q['witness'] as Json;
@@ -258,13 +237,13 @@ extension _Review on ChapterAudit {
             'target_record_id': target,
             'era_id': ?witness['era_id'],
             'description': action == 'resolve' ? '场次结束' : '事项撤回',
-            'evidence': payload,
+            'evidence': cites,
           });
         case 'associate':
           links.add({
             'source_id': q['source'],
             'target_id': target,
-            'evidence': payload,
+            'evidence': cites,
           });
         default:
           throw const FormatException('Unsupported action');

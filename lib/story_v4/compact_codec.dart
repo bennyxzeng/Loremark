@@ -1,8 +1,11 @@
+import 'answer_schema.dart';
 import 'series_model.dart';
 import 'series_validation.dart';
 
-/// Keep the schema, model-facing header and decoder on exactly the same
-/// positional contract. Named rows are checked by the timeline merge.
+/// Keep the schema, model-facing field list and decoder on exactly the same
+/// contract. Only the background sent to the model uses positional rows. The
+/// answer names every field, so a provider can enforce it and a skipped cell
+/// can't shift its neighbours. Values are checked by the timeline merge.
 final chapterColumns = <String, List<String>>{
   'eras': ['era_id', 'label', 'after', 'before', 'evidence'],
   'new_entities': ['local_id', 'kind'],
@@ -19,137 +22,71 @@ final chapterColumns = <String, List<String>>{
     ],
 };
 
-String get chapterHeaders => chapterColumns.entries
-    .map((e) => '${e.key}=[${e.value.join(",")}]')
-    .join('\n');
-
-const _text = {'type': 'string', 'minLength': 1};
-const _nullable = {
-  'type': ['string', 'null'],
-  'minLength': 1,
-};
-const _paragraph = {'type': 'string', 'pattern': r'^p[0-9]{4,}$'};
-Json _tuple(List<Json> cells) => {
-  'type': 'array',
-  'prefixItems': cells,
-  'items': false,
-  'minItems': cells.length,
-};
+String get chapterHeaders => [
+  for (final e in chapterColumns.entries) '${e.key}=[{${e.value.join(",")}}]',
+  'evidence=[{paragraph_id,quote}]',
+].join('\n');
 
 Json _column(String table, String key) => switch (key) {
-  'era_id' when table != 'eras' => _nullable,
-  'label' when table == 'eras' => _nullable,
-  'location_id' || 'attributed_to_id' || 'replacement_record_id' => _nullable,
-  'reveal_paragraph_id' when table == 'names' => {
-    ..._paragraph,
-    'type': ['string', 'null'],
-  },
-  'reveal_paragraph_id' ||
-  'start_paragraph_id' ||
-  'end_paragraph_id' => _paragraph,
-  'scene_order' => {'type': 'integer', 'minimum': 1},
-  'kind' => {'enum': entityPrefixes.keys.toList()},
-  'slot' => {'enum': stateKeys.values.expand((s) => s).toSet().toList()},
-  'carryover_status' => {
-    'enum': ['closed', 'ongoing'],
-  },
-  'category' => {
-    'enum': ['kinship', 'hierarchy', 'bond_or_stance', 'belief_or_pact'],
-  },
-  'assertion' when table == 'identity_links' || table == 'names' => {
-    'const': 'explicit',
-  },
-  'assertion' => {
-    'enum': ['explicit', 'inferred', 'reported'],
-  },
-  'temporal_context' => {
-    'enum': ['current', 'flashback', 'hypothetical', 'future', 'unknown'],
-  },
-  'action' => {
-    'enum': ['retract', 'supersede', 'resolve'],
-  },
+  'era_id' when table != 'eras' => nullableText,
+  'label' when table == 'eras' => nullableText,
+  'reveal_paragraph_id' when table == 'names' => nullableText,
+  'location_id' ||
+  'attributed_to_id' ||
+  'replacement_record_id' => nullableText,
+  'scene_order' => {'type': 'integer'},
+  'kind' => choiceSchema(entityPrefixes.keys),
+  'slot' => choiceSchema(stateKeys.values.expand((s) => s).toSet()),
+  'carryover_status' => choiceSchema(['closed', 'ongoing']),
+  'category' => choiceSchema([
+    'kinship',
+    'hierarchy',
+    'bond_or_stance',
+    'belief_or_pact',
+  ]),
+  'assertion' when table == 'identity_links' || table == 'names' =>
+    choiceSchema(['explicit']),
+  'assertion' => choiceSchema(['explicit', 'inferred', 'reported']),
+  'temporal_context' => choiceSchema([
+    'current',
+    'flashback',
+    'hypothetical',
+    'future',
+    'unknown',
+  ]),
+  'action' => choiceSchema(['retract', 'supersede', 'resolve']),
   'after' ||
   'before' ||
   'hooks' ||
   'participant_ids' ||
-  'related_entity_ids' => {
-    'type': 'array',
-    'items': _text,
-    'uniqueItems': true,
-    if (key == 'hooks') 'maxItems': 2,
-  },
-  'evidence' => {
-    'type': 'array',
-    'minItems': 1,
-    'maxItems': 2,
-    'items': _tuple([
-      _paragraph,
-      {..._text, 'maxLength': 300},
-    ]),
-  },
-  _ => _text,
+  'related_entity_ids' => listSchema(textSchema),
+  'evidence' => citationSchema,
+  _ => textSchema,
 };
 
-Json _stateCondition(List<String> fields) {
-  Json cells(Json rules) => {
-    'prefixItems': [
-      for (final key in fields) rules[key] ?? <String, dynamic>{},
-    ],
-  };
-  return {
-    'if': cells({
-      'slot': {'const': 'vital_status'},
-    }),
-    'then': {
-      ...cells({
-        'value': {'pattern': vitalPattern},
+/// The section is checked by [decodeChapter], not fixed in the schema.
+final chapterSchema = objectSchema({
+  'schema_version': choiceSchema([timelineVersion]),
+  'section_id': textSchema,
+  'era_id': nullableText,
+  for (final entry in chapterColumns.entries)
+    entry.key: listSchema(
+      objectSchema({
+        for (final key in entry.value) key: _column(entry.key, key),
       }),
-      'if': cells({
-        'value': {'pattern': '^死亡'},
-      }),
-      'then': cells({
-        'assertion': {'const': 'explicit'},
-      }),
-    },
-  };
-}
-
-Json chapterSchema(String sectionId) => {
-  r'$schema': 'https://json-schema.org/draft/2020-12/schema',
-  'type': 'object',
-  'additionalProperties': false,
-  'required': [
-    'schema_version',
-    'section_id',
-    'era_id',
-    ...chapterColumns.keys,
-  ],
-  'properties': {
-    'schema_version': {'const': timelineVersion},
-    'section_id': {'const': sectionId},
-    'era_id': _nullable,
-    for (final entry in chapterColumns.entries)
-      entry.key: {
-        'type': 'array',
-        'items': {
-          ..._tuple([for (final key in entry.value) _column(entry.key, key)]),
-          if (entry.key == 'state_slots') ..._stateCondition(entry.value),
-        },
-      },
-  },
-};
+    ),
+});
 
 Json decodeChapter(Json answer, String sectionId) {
-  checkFields(answer, [
+  answerObject(answer, [
     'schema_version',
     'section_id',
     'era_id',
     ...chapterColumns.keys,
-  ]);
+  ], sectionId);
   require(
     answer['schema_version'] == timelineVersion &&
-        answer['section_id'] == sectionId &&
-        answer.containsKey('era_id'),
+        answer['section_id'] == sectionId,
     'Expected a V4 draft for $sectionId',
   );
   final result = <String, dynamic>{'era_id': answer['era_id']};
@@ -158,22 +95,27 @@ Json decodeChapter(Json answer, String sectionId) {
     final data = answer[table];
     if (data is! List) throw FormatException('Expected a table at $table');
     final rows = <Json>[];
-    for (final row in data) {
-      if (row is! List || row.length != fields.length) {
-        throw FormatException('Expected ${fields.length} cells at $table');
-      }
-      final decoded = Map<String, dynamic>.fromIterables(fields, row);
+    for (final (i, item) in data.indexed) {
+      final at = '$table[$i]';
+      final row = answerObject(item, fields, at);
+      final decoded = <String, dynamic>{};
       for (final key in fields) {
-        final cell = decoded[key];
-        if (cell == null && _column(table, key)['type'] is! List) {
-          throw FormatException('Unexpected null in $table.$key');
+        final cell = row[key];
+        if (cell == null) {
+          // A null stands for an omitted optional field in the named log.
+          require(
+            identical(_column(table, key), nullableText),
+            'Unexpected null in $at.$key',
+          );
+          continue;
         }
         if (key == 'scene_order' && cell is! int) {
           throw const FormatException('Invalid scene order');
         }
+        decoded[key] = key == 'evidence'
+            ? decodeCitations(cell, '$at.evidence')
+            : cell;
       }
-      // Positional nulls stand for omitted optional fields in the named log.
-      decoded.removeWhere((key, value) => value == null);
       rows.add(decoded);
     }
     result[table] = rows;

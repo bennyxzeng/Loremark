@@ -84,7 +84,7 @@ void main() {
           softBytes: 1,
         );
         expect(tight.context.visibleIds, containsAll(ctx.visibleIds));
-        final audit = auditChapter(tight, compact(probe));
+        final audit = auditChapter(tight, answerOf(probe));
         final trimming = audit.plan['trimming'];
         expect(trimming['removed'], contains(scene));
         expect(trimming['recalled'], contains(scene));
@@ -96,11 +96,7 @@ void main() {
               q['target'],
         ]);
         expect(trimming['recalled_count'], lessThanOrEqualTo(2));
-        audit.finish({
-          'decisions': [
-            for (final q in audit.issues) [q['id'], 'keep', null],
-          ],
-        });
+        audit.finish(reviewOf(audit.issues, (_) => ['keep', null]));
         reports.add({
           'volumes': v,
           'old_scenes': v * 24,

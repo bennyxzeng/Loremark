@@ -2,10 +2,10 @@
 typedef Json = Map<String, dynamic>;
 
 // The era is a separate column. A cause may qualify a status, never
-// introduce a fourth main value. Share the pattern with the JSON schema.
-const vitalPattern =
-    r'^(存活|死亡|未知)(?:（(?!\s*）)[^（）()\r\n]+）|\((?!\s*\))[^（）()\r\n]+\))?$';
-final _vital = RegExp(vitalPattern);
+// introduce a fourth main value.
+final _vital = RegExp(
+  r'^(存活|死亡|未知)(?:（(?!\s*）)[^（）()\r\n]+）|\((?!\s*\))[^（）()\r\n]+\))?$',
+);
 String? vitalStatus(String value) => _vital.firstMatch(value)?[1];
 
 // Only when reading a previously committed prefix. Fresh drafts must use

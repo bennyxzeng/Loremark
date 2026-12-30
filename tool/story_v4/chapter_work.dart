@@ -87,7 +87,7 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
     'stage': 'draft',
     'visible_ids': request.context.visibleIds.toList()..sort(),
     'metrics': request.metrics,
-  }, schema: chapterSchema(id));
+  }, chapterSchema);
   draftStage.exportOrVerify();
   final output = <String, dynamic>{
     'ok': true,
@@ -168,7 +168,7 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
                 k: q[k],
             },
         ],
-      });
+      }, reviewSchema);
       require(
         reviewDir.existsSync() || (!processed && reviewPath == null),
         'Missing review export',
@@ -308,12 +308,13 @@ void _verifyOrPublish(File file, Json content) {
 }
 
 class _Stage {
-  _Stage(this.dir, this.request, this.manifest, {this.schema});
+  _Stage(this.dir, this.request, this.manifest, this.schema);
   final Directory dir;
   final String request;
   final Json manifest;
-  final Json? schema;
+  final Json schema;
   late final requestHash = bytesHash(utf8.encode(request));
+  late final schemaHash = jsonHash(schema);
   late final hash = jsonHash({
     ...manifest,
     'request_sha256': requestHash,
@@ -326,13 +327,14 @@ class _Stage {
     'next': manifest['stage'],
     'stage_sha256': hash,
     'request_sha256': requestHash,
+    'schema_sha256': schemaHash,
     'request_bytes': byteCount(request),
   };
 
   void exportOrVerify() {
     final files = {
       'request.txt': request,
-      if (schema != null) 'schema.json': jsonEncode(schema),
+      'schema.json': jsonEncode(schema),
       'manifest.json': jsonEncode({...manifest, ...pending}),
     };
     if (dir.existsSync()) {

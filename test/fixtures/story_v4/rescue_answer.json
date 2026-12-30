@@ -9,11 +9,11 @@
   "disambiguators": [],
   "identity_links": [],
   "scenes": [
-    ["dream",1,"p0001","p0001",["c001"],null,"小岚梦见自己当学徒。","closed",[],null,"hypothetical","explicit",null,[["p0001","梦里她仍是学徒"]]]
+    {"local_id":"dream","scene_order":1,"start_paragraph_id":"p0001","end_paragraph_id":"p0001","participant_ids":["c001"],"location_id":null,"summary":"小岚梦见自己当学徒。","carryover_status":"closed","hooks":[],"era_id":null,"temporal_context":"hypothetical","assertion":"explicit","attributed_to_id":null,"evidence":[{"paragraph_id":"p0001","quote":"梦里她仍是学徒"}]}
   ],
   "state_slots": [
-    ["old","c001","role_or_title","学徒",[],null,"current","explicit",null,[["p0001","她仍是学徒"]]],
-    ["rescued","c001","vital_status","存活",[],null,"current","explicit",null,[["p0002","小岚获救了"]]]
+    {"local_id":"old","entity_id":"c001","slot":"role_or_title","value":"学徒","related_entity_ids":[],"era_id":null,"temporal_context":"current","assertion":"explicit","attributed_to_id":null,"evidence":[{"paragraph_id":"p0001","quote":"她仍是学徒"}]},
+    {"local_id":"rescued","entity_id":"c001","slot":"vital_status","value":"存活","related_entity_ids":[],"era_id":null,"temporal_context":"current","assertion":"explicit","attributed_to_id":null,"evidence":[{"paragraph_id":"p0002","quote":"小岚获救了"}]}
   ],
   "core_traits": [],
   "relationships": [],

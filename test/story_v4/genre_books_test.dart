@@ -21,18 +21,12 @@ class _Book {
     paragraphs: chapter.paragraphs,
   );
   ChapterAudit inspect(Chapter chapter) =>
-      auditChapter(request(chapter), compact(chapter));
+      auditChapter(request(chapter), answerOf(chapter));
   void append(Chapter chapter, [List Function(Json q)? choose]) {
     final audit = inspect(chapter);
     if (choose == null) expect(audit.issues, isEmpty);
     final checked = audit.finish(
-      choose == null
-          ? null
-          : {
-              'decisions': [
-                for (final q in audit.issues) [q['id'], ...choose(q)],
-              ],
-            },
+      choose == null ? null : reviewOf(audit.issues, choose),
     );
     log.add(checked.merged.section);
   }

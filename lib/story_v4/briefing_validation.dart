@@ -1,48 +1,24 @@
+import 'answer_schema.dart';
 import 'chapter_memory.dart';
 import 'series_model.dart';
 import 'series_validation.dart';
 import 'story_matching.dart';
 
-const _recordId = {'type': 'string', 'pattern': r'^f[0-9]{6,}$'};
-const _entry = {
-  'type': 'object',
-  'additionalProperties': false,
-  'required': ['text', 'supporting_record_ids'],
-  'properties': {
-    'text': {'type': 'string', 'minLength': 1},
-    'supporting_record_ids': {
-      'type': 'array',
-      'items': _recordId,
-      'uniqueItems': true,
-      'minItems': 1,
-    },
-  },
-};
-
-Json briefingSchema(String sectionId) => {
-  r'$schema': 'https://json-schema.org/draft/2020-12/schema',
-  'type': 'object',
-  'additionalProperties': false,
-  'required': ['schema_version', 'section_id', ...briefingKeys],
-  'properties': {
-    'schema_version': {'const': timelineVersion},
-    'section_id': {'const': sectionId},
-    for (final key in briefingKeys) key: {'type': 'array', 'items': _entry},
-    'key_experiences': {
-      'type': 'array',
-      'uniqueItems': true,
-      'items': {
-        'type': 'object',
-        'additionalProperties': false,
-        'required': ['entity_id', 'record_id'],
-        'properties': {
-          'entity_id': {'type': 'string', 'pattern': r'^c[0-9]{3,}$'},
-          'record_id': _recordId,
-        },
-      },
-    },
-  },
-};
+/// The section is checked by [BriefingScope], not fixed in the schema.
+final briefingSchema = objectSchema({
+  'schema_version': choiceSchema([timelineVersion]),
+  'section_id': textSchema,
+  for (final key in briefingKeys)
+    key: listSchema(
+      objectSchema({
+        'text': textSchema,
+        'supporting_record_ids': listSchema(textSchema),
+      }),
+    ),
+  'key_experiences': listSchema(
+    objectSchema({'entity_id': textSchema, 'record_id': textSchema}),
+  ),
+});
 
 class BriefingScope {
   BriefingScope(this.index, [this.previous = const {}]);

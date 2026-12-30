@@ -15,12 +15,41 @@ import batch_v4 as batch  # noqa: E402
 
 FIRST, SECOND = "v1.section-001", "v1.section-002"
 USAGE = {"usage": {"input_tokens": 9, "cache_read_input_tokens": 3, "output_tokens": 4}}
+FIELDS = {table: fields.split() for table, fields in dict(
+    eras="era_id label after before evidence",
+    new_entities="local_id kind",
+    names="local_id entity_id value reveal_paragraph_id assertion attributed_to_id evidence",
+    aliases="local_id entity_id value assertion attributed_to_id evidence",
+    disambiguators="local_id entity_id value assertion attributed_to_id evidence",
+    identity_links="local_id source_id target_id reveal_paragraph_id assertion attributed_to_id evidence",
+    scenes="local_id scene_order start_paragraph_id end_paragraph_id participant_ids location_id summary "
+           "carryover_status hooks era_id temporal_context assertion attributed_to_id evidence",
+    state_slots="local_id entity_id slot value related_entity_ids era_id temporal_context assertion "
+                "attributed_to_id evidence",
+    core_traits="local_id entity_id value era_id temporal_context assertion attributed_to_id evidence",
+    relationships="local_id source_id target_id category label description related_entity_ids era_id "
+                  "temporal_context assertion attributed_to_id evidence",
+    transitions="local_id action target_record_id replacement_record_id description era_id assertion "
+                "attributed_to_id evidence").items()}
+
+
+def cite(pairs):
+    return [dict(paragraph_id=p, quote=quote) for p, quote in pairs]
+
+
+def named(table, cells):
+    row = dict(zip(FIELDS[table], cells, strict=True))
+    return dict(row, evidence=cite(row["evidence"])) if "evidence" in row else row
 
 
 def delta(section, **rows):
-    tables = {k: [] for k in ("eras", "new_entities", "names", "aliases", "disambiguators", "identity_links",
-                               "state_slots", "core_traits", "relationships", "scenes", "transitions")}
-    return json.dumps(dict(dict(tables, **rows), schema_version="4.0", section_id=section, era_id=None))
+    tables = {table: [named(table, row) for row in rows.get(table, [])] for table in FIELDS}
+    return json.dumps(dict(tables, schema_version="4.0", section_id=section, era_id=None))
+
+
+def review(*decisions):
+    return json.dumps({"decisions": [dict(id=f"i{i}", action=action, text=text, evidence=cite(pairs))
+                                     for i, (action, text, pairs) in enumerate(decisions, 1)]})
 
 
 def scene(n, who, text, hooks, status="closed"):
@@ -39,7 +68,7 @@ PLAIN = initial()
 DISPUTE = initial(scenes=[scene(1, "lan", "小兰水手约好明天再见", [], "ongoing")],
                   state_slots=[["dead", "lan", "vital_status", "死亡", [], None, "current", "explicit",
                                 None, [["p0002", "小兰去世"]]]])
-REVIEW = json.dumps({"decisions": [["i1", "resolve", [["p0002", "小兰去世"]]]]})
+REVIEW = review(("resolve", None, [["p0002", "小兰去世"]]))
 
 
 class BatchV4Test(unittest.TestCase):
@@ -86,6 +115,8 @@ class BatchV4Test(unittest.TestCase):
         self.assertEqual(self.ask.call_count, 2)
         self.assertIn("NEW_SECTION", self.ask.call_args_list[0].args[0])
         self.assertNotIn("NEW_SECTION", self.ask.call_args_list[1].args[0])
+        for call, folder in zip(self.ask.call_args_list, (self.bundle, self.bundle / "review"), strict=True):
+            self.assertEqual(call.kwargs["schema"], (folder / "schema.json").read_text())
         journal = (self.work / "journal.jsonl").read_text()
         self.assertNotIn("小兰", journal)
         rows = [json.loads(line) for line in journal.splitlines()]
@@ -217,11 +248,11 @@ class BatchV4Test(unittest.TestCase):
         draft = json.loads(PLAIN)
         for i, club in enumerate(clubs):
             ref, quote = f"club{i}", [["p0001", club]]
-            draft["new_entities"].append([ref, "organization"])
-            draft["names"].append([f"name{i}", ref, club, None, "explicit", None, quote])
-            draft["disambiguators"].append([f"tag{i}", ref, club, "explicit", None, quote])
-            draft["relationships"].append([f"job{i}", "lan", ref, "hierarchy", "成员", "加入组织",
-                                            [], None, "current", "explicit", None, quote])
+            draft["new_entities"].append(named("new_entities", [ref, "organization"]))
+            draft["names"].append(named("names", [f"name{i}", ref, club, None, "explicit", None, quote]))
+            draft["disambiguators"].append(named("disambiguators", [f"tag{i}", ref, club, "explicit", None, quote]))
+            draft["relationships"].append(named("relationships", [
+                f"job{i}", "lan", ref, "hierarchy", "成员", "加入组织", [], None, "current", "explicit", None, quote]))
         self.ask.return_value = json.dumps(draft), USAGE
         self.assertIn("Complete", self.cli("--pause-on-large-gap", start=True))
         self.ask.assert_called_once()
@@ -245,8 +276,8 @@ class BatchV4Test(unittest.TestCase):
                      None, "current", "explicit", None, [["p0413", "约定回港"]]]],
             state_slots=[["dead", "lan", "vital_status", "死亡", [], None, "current", "explicit",
                           None, [["p0420", "小兰去世"]]]])
-        review = json.dumps({"decisions": [["i1", "keep", None], ["i2", "rewrite_neutral", "马塞尔"]]})
-        self.ask.side_effect = [(draft, USAGE), (review, USAGE)]
+        answer = review(("keep", None, []), ("rewrite_neutral", "马塞尔", []))
+        self.ask.side_effect = [(draft, USAGE), (answer, USAGE)]
         self.cli(start=True, expected=1, limit=2)
         packet = json.loads(self.ask.call_args_list[1].args[0].split("\nREVIEW\n")[1])
         normal, guard = packet["questions"]
@@ -258,7 +289,7 @@ class BatchV4Test(unittest.TestCase):
         self.assertNotIn("马塞尔", guard["roster"])
         self.assertIn("马塞尔", guard["forbidden"])
         self.assertEqual(batch.load(self.bundle / "stopped.json")["automatic_retries"], 0)
-        self.assertEqual((self.bundle / "review/reply/answer.raw").read_text(), review)
+        self.assertEqual((self.bundle / "review/reply/answer.raw").read_text(), answer)
         self.cli(expected=1)
         self.assertEqual(self.ask.call_count, 2)
         self.assertFalse(self.archive.exists())
@@ -310,7 +341,7 @@ class BatchV4Test(unittest.TestCase):
         self.ask.assert_called_once()
 
     def test_v05_changed_draft_call_while_review_in_flight_stops_before_commit(self):
-        def transport(prompt, *, model, effort, timeout):
+        def transport(prompt, *, model, effort, timeout, schema):
             if "NEW_SECTION" in prompt:
                 return DISPUTE, USAGE
             receipt = self.work / "calls" / FIRST / "draft/reply.json"
@@ -348,6 +379,31 @@ class BatchV4Test(unittest.TestCase):
         self.cli(expected=1)
         self.ask.assert_called_once()
 
+    def test_skipped_field_is_saved_named_and_never_retried(self):
+        draft = json.loads(initial(core_traits=[["t", "lan", "水手", None, "current", "explicit", None,
+                                                  [["p0001", "水手"]]]]))
+        del draft["core_traits"][0]["era_id"]
+        self.ask.return_value = json.dumps(draft), USAGE
+        self.cli(start=True, expected=1)
+        self.assertIn("Missing fields (era_id) at core_traits[0]", batch.load(self.bundle / "stopped.json")["error"])
+        self.assertEqual(json.loads((self.bundle / "reply/answer.raw").read_text()), draft)
+        self.cli(expected=1)
+        self.ask.assert_called_once()
+
+    def test_modified_schema_is_never_sent(self):
+        with patch.object(batch.Batch, "turn", return_value=None):
+            self.cli(start=True)
+        original = batch.dart
+
+        def tamper(options, pause):
+            status = original(options, pause)
+            (self.bundle / "schema.json").write_text("{}")
+            return status
+
+        with patch.object(batch, "dart", side_effect=tamper):
+            self.assertIn("Modified request or schema", self.cli(expected=1))
+        self.ask.assert_not_called()
+
     def test_changed_draft_receipt_prevents_a_paid_review(self):
         self.ask.return_value = DISPUTE, USAGE
         self.cli(start=True)
@@ -368,8 +424,8 @@ class BatchV4Test(unittest.TestCase):
                   names=[["n", "gan", "阿甘", None, "explicit", None, [["p0002", "阿甘"]]]],
                   disambiguators=[["t", "gan", "翻看旧物", "explicit", None, [["p0002", "翻看旧物"]]]],
                   scenes=[scene(1, "c001", "小兰打开箱子", terms[:2]), scene(2, "gan", "阿甘翻看旧物", terms[2:])])
-        review = json.dumps({"decisions": [["i1", "keep", None], ["i2", "keep", None]]})
-        self.SubscriptionCLI.return_value.ask.side_effect = [(raw, USAGE) for raw in (a, b, c, review)]
+        answer = review(("keep", None, []), ("keep", None, []))
+        self.SubscriptionCLI.return_value.ask.side_effect = [(raw, USAGE) for raw in (a, b, c, answer)]
         self.assertIn("Paused at v1.section-003", self.cli("--model=test", "--pause-on-large-gap",
                                                          start=True, provider="codex", limit=6))
         self.assertEqual(self.SubscriptionCLI.return_value.ask.call_count, 3)

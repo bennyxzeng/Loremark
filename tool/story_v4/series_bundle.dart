@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:loremark/story_v4/answer_schema.dart';
 import 'package:loremark/story_v4/briefing_store.dart';
+import 'package:loremark/story_v4/briefing_validation.dart';
 import 'package:loremark/story_v4/chapter_audit.dart';
 import 'package:loremark/story_v4/chapter_memory.dart';
 import 'package:loremark/story_v4/chapter_request.dart';
@@ -209,7 +211,7 @@ Json runBundle(List<String> args) {
           .check('briefing', byteCount(plan.request.request));
       final files = {
         'request.txt': plan.request.request,
-        'schema.json': jsonEncode(plan.request.schema),
+        'schema.json': jsonEncode(briefingSchema),
         'manifest.json': jsonEncode({...plan.manifest, 'window': window}),
       };
       if (raw == null) {
@@ -310,7 +312,7 @@ Json runBundle(List<String> args) {
   };
   final files = {
     'request.txt': req.request,
-    'schema.json': jsonEncode(chapterSchema(id)),
+    'schema.json': jsonEncode(chapterSchema),
     'manifest.json': jsonEncode(manifest),
   };
   if (check) {

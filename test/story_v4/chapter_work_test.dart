@@ -21,7 +21,7 @@ void main() {
   Json advance([List<String> extra = const []]) =>
       runBundle([...args, ...extra]);
   List<String> submit([String key = 'answer']) => ['--$key=${file(key).path}'];
-  Json answer() => compact(chapter);
+  Json answer() => answerOf(chapter);
   setUp(() {
     temp = Directory.systemTemp.createTempSync('chapter-work ');
     runTimeline([
@@ -54,13 +54,9 @@ void main() {
     write('answer', answer());
     write('review', {
       'decisions': [
-        [
-          'i1',
-          'resolve',
-          [
-            [p(2), '去世'],
-          ],
-        ],
+        decision('i1', 'resolve', [
+          [p(2), '去世'],
+        ]),
       ],
     });
     args = [
@@ -166,10 +162,7 @@ void main() {
     advance();
     advance(submit());
     write('review', {
-      'decisions': [
-        ['i1', 'keep', null],
-        ['i1', 'keep', null],
-      ],
+      'decisions': [decision('i1', 'keep'), decision('i1', 'keep')],
     });
     expect(() => advance(submit('review')), throwsFormatException);
     expect(
@@ -225,7 +218,7 @@ void main() {
         'section_id': c.id,
         'paragraphs': c.paragraphs,
       });
-      write('answer', compact(c));
+      write('answer', answerOf(c));
       args = [
         'advance',
         if (i > 0) '--archive=${file("base$i").path}',
@@ -246,13 +239,9 @@ void main() {
         );
         write('review', {
           'decisions': [
-            [
-              'i1',
-              'associate',
-              [
-                [p(2), '那一本'],
-              ],
-            ],
+            decision('i1', 'associate', [
+              [p(2), '那一本'],
+            ]),
           ],
         });
         expect(advance(submit('review'))['next'], 'done');
@@ -273,8 +262,9 @@ void main() {
   test('C05 duplicate object keys cannot hide an invalid decision table', () {
     advance();
     advance(submit());
-    file('review')
-        .writeAsStringSync('{"decisions":[],"decisions":[["i1","keep",null]]}');
+    file('review').writeAsStringSync(
+      '{"decisions":[],"decisions":[{"id":"i1","action":"keep","text":null,"evidence":[]}]}',
+    );
     expect(() => advance(submit('review')), throwsFormatException);
     expect(file('new').existsSync(), false);
   });

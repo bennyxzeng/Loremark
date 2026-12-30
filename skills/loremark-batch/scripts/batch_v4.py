@@ -153,8 +153,9 @@ class Batch:
         stage = status["next"]
         section = status["section_id"]
         request = safe(folder / "request.txt").read_bytes()
-        if digest(request) != status["request_sha256"]:
-            raise ValueError("Modified request.")
+        schema = safe(folder / "schema.json").read_bytes()
+        if digest(request) != status["request_sha256"] or digest(schema) != status["schema_sha256"]:
+            raise ValueError("Modified request or schema.")
         fields = {key: status[key] for key in ("section_id", "stage_sha256", "request_sha256", "request_bytes",
                                               "section_bytes", "background_bytes")}
         fields["review_request_bytes"] = status.get("review_bytes", 0)
@@ -202,7 +203,7 @@ class Batch:
             started = time.monotonic()
             warning = None
             try:
-                text, metadata = self.ask(request.decode(), timeout=self.args.timeout)
+                text, metadata = self.ask(request.decode(), timeout=self.args.timeout, schema=schema.decode())
                 check_length(metadata, text)
             except OutputLimit as error:
                 save(call / "truncated.raw", error.answer.encode())

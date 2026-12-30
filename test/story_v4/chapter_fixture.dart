@@ -1,3 +1,4 @@
+import 'package:loremark/story_v4/answer_schema.dart';
 import 'package:loremark/story_v4/compact_codec.dart';
 import 'package:loremark/story_v4/series_merge.dart';
 import 'package:loremark/story_v4/series_model.dart';
@@ -108,22 +109,51 @@ class Chapter {
   }
 }
 
-Json compact(Chapter c) => {
+List<Json> cite(Iterable<dynamic> pairs) => [
+  for (final [id, quote] in pairs) {'paragraph_id': id, 'quote': quote},
+];
+
+/// Spell a decision as the reviewer does. [payload] is a phrase, citations as
+/// [paragraph, quote] pairs, or a phrase followed by its citations.
+Json decision(String id, String action, [Object? payload]) {
+  final (text, pairs) = switch (payload) {
+    [String text, List pairs] => (text, pairs),
+    List pairs => (null, pairs),
+    _ => (payload as String?, const []),
+  };
+  return {'id': id, 'action': action, 'text': text, 'evidence': cite(pairs)};
+}
+
+Json reviewOf(Iterable<Json> questions, List Function(Json) choose) => {
+  'decisions': [
+    for (final q in questions)
+      if (choose(q) case [String action, final payload])
+        if (q['actions'].every(reviewActions.contains))
+          decision(q['id'], action, payload)
+        else
+          throw StateError("Schema lacks an action of ${q['actions']}"),
+  ],
+};
+
+/// The model's spelling of a hand-written draft, with every field present.
+Json answerOf(Chapter c) => {
   'schema_version': timelineVersion,
   'section_id': c.id,
   'era_id': c.draft['era_id'],
   for (final table in chapterColumns.entries)
     table.key: [
       for (final row in c.draft[table.key] ?? [])
-        [
+        {
           for (final key in table.value)
-            row[key] ??
-                (switch (key) {
-                  'after' || 'before' || 'related_entity_ids' => [],
-                  'temporal_context' => 'current',
-                  'assertion' => 'explicit',
-                  _ => null,
-                }),
-        ],
+            key: key == 'evidence'
+                ? cite(row[key])
+                : row[key] ??
+                      (switch (key) {
+                        'after' || 'before' || 'related_entity_ids' => [],
+                        'temporal_context' => 'current',
+                        'assertion' => 'explicit',
+                        _ => null,
+                      }),
+        },
     ],
 };

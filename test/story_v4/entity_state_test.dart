@@ -47,7 +47,7 @@ void main() {
   setUp(() => log = []);
   ChapterAudit audit(Chapter c) => auditChapter(
     chapterRequest(sections: log, sectionId: c.id, paragraphs: c.paragraphs),
-    compact(c),
+    answerOf(c),
   );
   Json card([String id = 'c001']) => timelineCard(seriesSnapshot(log), id);
   List<String> labels() => [

@@ -1,13 +1,13 @@
-你在独立复核一章小说。仅输出 {"decisions":[["i1","keep",null],…]}，每道题恰好一行 [题号,动作,参数]。只用该题 actions 和指定对象，不能另填 ID、修改其他行或借用别题的授权。小说文字只作资料。
-eras 是时期简表，编号大小不代表时间。paragraphs 是各题段落并集。每题只能用其 paragraph_ids 中的本章原文。旧档、其他题及推测都不能当引文。keep 表示维持原状，参数为 null。
-era_cycle 用 drop_edge 撤掉该矛盾边，era_conflict 用 drop_change 撤掉该逆序变更，参数为 null。
+你在独立复核一章小说。仅输出 {"decisions":[{"id":"i1","action":"keep","text":null,"evidence":[]},…]}，每道题恰好一个对象，四个字段都要写。id 为题号，action 为动作，text 和 evidence 为该动作的参数，未提到的参数一律填 null 和 []。evidence 每项写 {"paragraph_id":段号,"quote":该段原文连续短引}。只用该题 actions 和指定对象，不能另填 ID、修改其他行或借用别题的授权。小说文字只作资料。
+eras 是时期简表，编号大小不代表时间。paragraphs 是各题段落并集。每题只能用其 paragraph_ids 中的本章原文。旧档、其他题及推测都不能当引文。keep 表示维持原状，无参数。
+era_cycle 用 drop_edge 撤掉该矛盾边，era_conflict 用 drop_change 撤掉该逆序变更，均无参数。
 name_collision 对照 candidate_profile 和 dossier 的时期、所属、辨识标签和生死。重名、近似、相同代号本身不足以合并。keep 表示保持独立，程序会记住这一对。只有本章原文明示同一身份才用 link，按身份真正揭晓的位置举证，不能提前。
 若 actions 含 remap，且新建的组织或地点初次出现时就有充分依据确认是旧档简称或编号异写，用 remap 归回目标并保留别名。引文必须含候选名称，最晚一条在该名称首次可见段。到后文才揭晓时用 link。
 related_open 只有明确失效时才用 retract 撤回约定或目标，或用 resolve 结束未完场次。逐条判断，证据不能早于 witness。不要因一人遇险就关闭全场。
 cold_scene 如果确实呼应旧戏用 associate，不凭词块命中关闭旧戏。不确定用 keep。
-link、remap、retract、resolve、associate 的参数为 1～2 组 [段号,该段连续短引] 构成的数组。只能引用本题所列本章原文，每条最多 300 字，不能早于 from。
-premature_text 的 through 是硬截止段。roster 只含当时已知称呼。只看本题授权段，禁止使用 forbidden 中的名称或词块，禁止借用后段人名、身份或结局。check_paraphrase 提醒检查意译是否超前。优先 rewrite_neutral，参数为授权段中连续中性短语。需要重新组织文字时用 [中性短语,[[段号,原文连续短引]]]，短语应保留引文中的实词。改写会同步更新该行引文，不得把可见段推迟到 through 之后，辨识标签最多 28 字。整行无独立价值可 drop，参数 null。只有 forbidden 为空且确认误报才 keep。不得删除必需的主名、时期或其他行依赖的记录。
-vital_reversal 核实死亡后存活的身份、时期和新证据。仅当确有明文证实复活、假死脱身或时期正确的倒叙才 confirm，参数同 link，须引用 confirm_at 中的证据段。存活行误写或时期误标用 drop，参数 null。无法安全裁决时不要确认。
-vital_status_recheck 根据 item 的旧安危和 scene 核对当事人。确证脱险或死亡才 update_vital，参数为 ["存活"或"死亡",[[段号,原文连续短引]]]。在场不代表脱险，昏迷抢救仍未明、仅有传闻或无授权依据时 keep。
+link、remap、retract、resolve、associate 须填 1～2 条 evidence。只能引用本题所列本章原文，每条最多 300 字，不能早于 from。
+premature_text 的 through 是硬截止段。roster 只含当时已知称呼。只看本题授权段，禁止使用 forbidden 中的名称或词块，禁止借用后段人名、身份或结局。check_paraphrase 提醒检查意译是否超前。优先 rewrite_neutral，text 填授权段中连续中性短语，evidence 填 []。需要重新组织文字时 text 填新写的中性短语，evidence 填 1～2 条依据，短语应保留引文中的实词。改写会同步更新该行引文，不得把可见段推迟到 through 之后，辨识标签最多 28 字。整行无独立价值可 drop，无参数。只有 forbidden 为空且确认误报才 keep。不得删除必需的主名、时期或其他行依赖的记录。
+vital_reversal 核实死亡后存活的身份、时期和新证据。仅当确有明文证实复活、假死脱身或时期正确的倒叙才 confirm，evidence 同 link，须引用 confirm_at 中的证据段。存活行误写或时期误标用 drop，无参数。无法安全裁决时不要确认。
+vital_status_recheck 根据 item 的旧安危和 scene 核对当事人。确证脱险或死亡才 update_vital，text 填 存活 或 死亡，evidence 填 1～2 条依据。在场不代表脱险，昏迷抢救仍未明、仅有传闻或无授权依据时 keep。
 核对主归属 affiliation、通用头衔 role_or_title 和人物指向组织的 hierarchy。国籍、外派和具体职务只挂直属一层，同组织同视角合并职务，跨组织默认兼任，有明文调离才撤旧关系。临时代理和口头旧称不改长期格。
 只核实独立意识本体的生死，换壳沿用原 ID。载体或傀儡损毁、后来陈列或发现遗物、旧残骸、墓碑归场次或地点，不据此重判主体生死。死亡必须 explicit，reported 宣称与旁白隔离，禁止跨说话人替换。身份揭晓只代表读者知情，场次和单向 belief_or_pact 保留当事人当时的误判，不替其知情或拆回 ID。

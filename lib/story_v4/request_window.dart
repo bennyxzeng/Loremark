@@ -1,3 +1,8 @@
+import 'dart:convert';
+
+import 'answer_schema.dart';
+import 'briefing_validation.dart';
+import 'compact_codec.dart';
 import 'series_model.dart';
 
 /// A local operating budget for the selected provider/model. No advertised
@@ -43,10 +48,21 @@ class RequestWindow {
     return (tokens - reserve(stage)) * (100 - bufferPercent) ~/ 100;
   }
 
-  int estimate(int bytes) => (bytes * tokensPerByte).ceil();
+  // The schema goes out next to the prompt and takes the same input space.
+  static final _schemaBytes = {
+    for (final e in {
+      'draft': chapterSchema,
+      'review': reviewSchema,
+      'briefing': briefingSchema,
+    }.entries)
+      e.key: utf8.encode(jsonEncode(e.value)).length,
+  };
+
+  int estimate(String stage, int bytes) =>
+      ((bytes + _schemaBytes[stage]!) * tokensPerByte).ceil();
 
   bool fits(String stage, int bytes) =>
-      estimate(bytes) <= limit(stage) &&
+      estimate(stage, bytes) <= limit(stage) &&
       (maxBytes == null || bytes <= maxBytes!);
 
   Json check(
@@ -56,7 +72,7 @@ class RequestWindow {
     int background = 0,
     int questions = 0,
   }) {
-    final input = estimate(bytes), safe = limit(stage);
+    final input = estimate(stage, bytes), safe = limit(stage);
     final warnings = <String>[];
     if (stage == 'draft') {
       if (section > 150000 || input * 10 >= safe * 9) {

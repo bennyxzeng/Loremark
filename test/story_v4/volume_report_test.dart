@@ -46,7 +46,7 @@ void main() {
       '--$arg=${write('answer', raw).path}',
       if (bill != null) '--usage=${write('usage', bill.counts).path}',
     ]);
-    var status = answer('answer', compact(c));
+    var status = answer('answer', answerOf(c));
     if (review != null) {
       expect(status['next'], 'review');
       status = answer('review', review);
@@ -138,9 +138,7 @@ void main() {
       soft: 1,
       bill: const Tokens(30000, 10000, 2000, 12000),
       review: {
-        'decisions': [
-          ['i1', 'keep', null],
-        ],
+        'decisions': [decision('i1', 'keep')],
       },
     );
     expect(status['tokens']['total_tokens'], 108000);

@@ -14,14 +14,11 @@ const vital = 'vital_status';
 const next = 'v2.section-001';
 ChapterAudit audit(Chapter c, [List<Json> log = const []]) => auditChapter(
   chapterRequest(sections: log, sectionId: c.id, paragraphs: c.paragraphs),
-  compact(c),
+  answerOf(c),
 );
 
-Json decisions(ChapterAudit audit, List Function(Json) decide) => {
-  'decisions': [
-    for (final q in audit.issues) [q['id'], ...decide(q)],
-  ],
-};
+Json decisions(ChapterAudit audit, List Function(Json) decide) =>
+    reviewOf(audit.issues, decide);
 
 List<Json> base({String? status}) {
   final old = Chapter('v1.section-001', ['小岚与阿哲登船。', '港口失去了消息。'])

@@ -18,11 +18,9 @@ void main() {
   setUp(() => log = []);
   ChapterRequest request(Chapter c) =>
       chapterRequest(sections: log, sectionId: c.id, paragraphs: c.paragraphs);
-  ChapterAudit audit(Chapter c) => auditChapter(request(c), compact(c));
+  ChapterAudit audit(Chapter c) => auditChapter(request(c), answerOf(c));
   Json decide(String action, [Object? payload]) => {
-    'decisions': [
-      ['i1', action, payload],
-    ],
+    'decisions': [decision('i1', action, payload)],
   };
 
   test('E04 only a scoped remap converts the proposed short name and references into an alias', () {
@@ -127,14 +125,10 @@ void main() {
       expect(a.issues.map((q) => q['target']), ['g001', 'g002']);
       final checked = a.finish({
         'decisions': [
-          [
-            'i1',
-            'remap',
-            [
-              [p(1), '先技研'],
-            ],
-          ],
-          ['i2', 'keep', null],
+          decision('i1', 'remap', [
+            [p(1), '先技研'],
+          ]),
+          decision('i2', 'keep'),
         ],
       });
       final pair = checked.merged.section['distinct_pairs'].single;
@@ -205,7 +199,7 @@ void main() {
         'section_id': c.id,
         'paragraphs': c.paragraphs,
       });
-      write('answer', compact(c));
+      write('answer', answerOf(c));
       final args = [
         'advance',
         if (i == 1) '--archive=${path("base")}',

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'answer_schema.dart';
 import 'chapter_request.dart';
 import 'compact_codec.dart';
 import 'context_retriever.dart';

@@ -8,7 +8,7 @@ import 'series_model.dart';
 import 'series_snapshot.dart';
 import 'story_matching.dart';
 
-/// Only [request] and [schema] go to the model. Permissions come from the
+/// Only [request] and [briefingSchema] go to the model. Permissions come from the
 /// rows actually sent, never from the universe of records on disk.
 class BriefingRequest {
   BriefingRequest._(this.coverage, this.input, this._scope);
@@ -17,7 +17,6 @@ class BriefingRequest {
   final Json input;
   final BriefingScope _scope;
   String get sectionId => coverage.last;
-  Json get schema => briefingSchema(sectionId);
   late final request =
       '${storyPrompt("briefing")}\nVOLUME_END $sectionId\n${jsonEncode(input)}\n';
   Json get metrics => {

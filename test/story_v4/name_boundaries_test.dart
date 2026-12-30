@@ -24,7 +24,7 @@ void main() {
 
   ChapterRequest request(Chapter c) =>
       chapterRequest(sections: log, sectionId: c.id, paragraphs: c.paragraphs);
-  ChapterAudit audit(Chapter c) => auditChapter(request(c), compact(c));
+  ChapterAudit audit(Chapter c) => auditChapter(request(c), answerOf(c));
   Chapter propose(String name, {String kind = 'organization'}) =>
       Chapter('v2.section-001', ['$name发来消息。'])
         ..person('candidate', name, 1, kind: kind);

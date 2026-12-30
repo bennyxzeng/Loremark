@@ -57,7 +57,7 @@ void main() {
         paragraphs: chapter.paragraphs,
         window: RequestWindow(tokens: 200000, reviewReserve: reserve),
       ),
-      compact(chapter),
+      answerOf(chapter),
     );
     final audit = make(12000);
     final packet = jsonDecode(audit.request.split('\nREVIEW\n').last);
@@ -78,8 +78,9 @@ void main() {
       expect(w.limit('draft'), 61200);
       expect(w.limit('review'), 79200);
       expect(w.limit('briefing'), 75600);
-      expect(w.fits('draft', 122400), true);
-      expect(w.fits('draft', 122401), false);
+      final schema = byteCount(jsonEncode(chapterSchema));
+      expect(w.fits('draft', 122400 - schema), true);
+      expect(w.fits('draft', 122401 - schema), false);
       expect(w.check('review', 40000, questions: 20)['warnings'], isEmpty);
       for (final (n, size) in [(25, 1024), (1, 45000)]) {
         expect(w.check('review', size, questions: n)['warnings'], [
@@ -101,6 +102,19 @@ void main() {
     },
   );
   Json answer() => readObject(File(_answer));
+  Json change(String action, String target, String at, String quote) => {
+    'local_id': 'drop',
+    'action': action,
+    'target_record_id': target,
+    'replacement_record_id': null,
+    'description': '撤回旧标签',
+    'era_id': null,
+    'assertion': 'explicit',
+    'attributed_to_id': null,
+    'evidence': cite([
+      [at, quote],
+    ]),
+  };
   ChapterRequest rescue() => chapterRequest(
     sections: log,
     sectionId: 'v2.section-002',
@@ -111,7 +125,6 @@ void main() {
     'V4 prompt, schema and validated mock answer agree with 10-1 replay',
     () {
       final request = rescue();
-      final schema = chapterSchema(request.sectionId);
       expect(request.metrics['request_bytes'], byteCount(request.request));
       expect(request.request, contains('未知（'));
       expect(request.request, contains('存活'));
@@ -119,16 +132,12 @@ void main() {
       expect(request.request, isNot(contains('f000009')));
       for (final forbidden in ['mysteries', 'update_clue', 'cold_mysteries']) {
         expect(request.request, isNot(contains(forbidden)));
-        expect(jsonEncode(schema), isNot(contains(forbidden)));
+        expect(jsonEncode(chapterSchema), isNot(contains(forbidden)));
       }
       for (final entry in chapterColumns.entries) {
         expect(
           request.request,
-          contains('${entry.key}=[${entry.value.join(",")}]'),
-        );
-        expect(
-          schema['properties'][entry.key]['items']['prefixItems'],
-          hasLength(entry.value.length),
+          contains('${entry.key}=[{${entry.value.join(",")}}]'),
         );
       }
       final result = request.validate(answer());
@@ -161,25 +170,15 @@ void main() {
         answer()..['section_id'] = 'v1.section-001',
         answer()..['mysteries'] = [],
         answer()..remove('eras'),
-        answer()..['scenes'].first.removeLast(),
-        answer()..['state_slots'].last[4] = null,
-        answer()..['state_slots'].last.last.first[1] = '无此引文',
+        answer()..['scenes'].first.remove('evidence'),
+        answer()..['scenes'].first['note'] = '',
+        answer()..['scenes'].first = answer()['scenes'].first.values.toList(),
+        answer()..['state_slots'].last.remove('era_id'),
+        answer()..['state_slots'].last['related_entity_ids'] = null,
+        answer()..['state_slots'].last['evidence'][0]['quote'] = '无此引文',
+        answer()..['state_slots'].last['evidence'][0].remove('quote'),
         answer()
-          ..['transitions'] = [
-            [
-              'drop',
-              'update_clue',
-              'f000006',
-              null,
-              '错误动作',
-              null,
-              'explicit',
-              null,
-              [
-                [p(2), '获救'],
-              ],
-            ],
-          ],
+          ..['transitions'] = [change('update_clue', 'f000006', p(2), '获救')],
       ]) {
         expect(() => request.validate(bad), throwsFormatException);
       }
@@ -192,21 +191,7 @@ void main() {
         ..['section_id'] = 'v2.section-001'
         ..['scenes'] = []
         ..['state_slots'] = []
-        ..['transitions'] = [
-          [
-            'drop',
-            'retract',
-            'f000002',
-            null,
-            '撤回旧标签',
-            null,
-            'explicit',
-            null,
-            [
-              [p(1), '平安'],
-            ],
-          ],
-        ];
+        ..['transitions'] = [change('retract', 'f000002', p(1), '平安')];
       expect(noName.context.visibleIds, isNot(contains('f000002')));
       expect(
         () => noName.validate(hidden),

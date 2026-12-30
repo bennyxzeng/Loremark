@@ -52,7 +52,7 @@ dart "$bundle" check --archive="$archive" --section=v2.section-002 --out="$work/
 ```
 
 - `request.txt` 是完整提示词、回答表头、紧凑背景与本章全部段落。示例的出场卡显示远洋船长和未知（风暴）。模拟回答中的梦境只进历史，第二段确认获救才把安危改回存活。
-- `schema.json` 是本章回答的 JSON Schema 2020-12。回答按固定列顺序写数组，示例见 [rescue_answer.json](../../test/fixtures/story_v4/rescue_answer.json)。表头、Schema 和解码器共用 [chapterColumns](../../lib/story_v4/compact_codec.dart)。按 [初稿说明](../../assets/story_v4/update_chapter_v4.txt) 记录实体、身份、状态、核心特征、关系和自然场次。生死悬念直接更新 `vital_status`。
+- `schema.json` 是本章回答的 JSON Schema。回答的每行写成带字段名的对象，示例见 [rescue_answer.json](../../test/fixtures/story_v4/rescue_answer.json)。字段表、Schema 和解码器共用 [chapterColumns](../../lib/story_v4/compact_codec.dart)。章前背景仍是按位置排列的紧凑数组。各家接收 Schema 的方式见[回答格式](#回答格式)。按 [初稿说明](../../assets/story_v4/update_chapter_v4.txt) 记录实体、身份、状态、核心特征、关系和自然场次。生死悬念直接更新 `vital_status`。
 - `manifest.json` 仅供本地诊断。含实际可引用的 `visible_ids`、候选来源和评分、显示表或省略理由、失效提要依据、降载顺序、各表及完整请求的 UTF-8 字节。行大小不含分隔符，卡上标签属于卡的一部分，计算总量用 `selected_bytes`。不要把清单作为模型输入。
 - `export` 要求新的输出目录。文件含小说原文和档案，请用私有目录。`check` 用同一套参数重建请求并比对这三个文件，再根据重新算出的权限和原文试合并。校验通过返回章节日志校验值，需复核返回退出码 2，格式、权限或窗口错误返回 1。不会向原归档追加章节或调用模型。
 
@@ -217,8 +217,8 @@ dart analyze lib/story_v4 tool/story_v4 test/story_v4
 
 ```json
 {"decisions":[
-  ["i1","rewrite_neutral",["按下按钮的水手",[["p0003","按下按钮"]]]],
-  ["i2","update_vital",["存活",[["p0014","小岚平安归来"]]]]
+  {"id":"i1","action":"rewrite_neutral","text":"按下按钮的水手","evidence":[{"paragraph_id":"p0003","quote":"按下按钮"}]},
+  {"id":"i2","action":"update_vital","text":"存活","evidence":[{"paragraph_id":"p0014","quote":"小岚平安归来"}]}
 ]}
 ```
 
@@ -231,11 +231,23 @@ dart analyze lib/story_v4 tool/story_v4 test/story_v4
 - [离线用例](../../test/story_v4/entity_state_test.dart)覆盖主体换壳、发现遗物、物件召回、角色误判与阅读回退。主体和载体、正式任命和口头旧称、角色是否知情依赖原文语义，由初稿和复核提示词约束。程序校验实体类别、状态格、引文、说话人和时间边界。工作目录绑定提示词，升级时需为未提交的旧请求重新导出。
 - [名称匹配](../../lib/story_v4/name_matching.dart)在当前快照内按类别和已知身份统计尾段。组织和地点的 3～5 字保序缩写、至少两字的唯一尾段只作候选。编号支持紧邻数字的至少两个拉丁字母，`FOB一三` 与 `FOB13` 同号，`FOB15` 和 `FOB130` 均隔离。人物不按编号匹配，单字和无姓泛称不触发精确认人或撞名。带上下文的单字称呼最多进入候选名册。
 - A+ 名称题给出候选双方的辨识资料。主名或代号相同时，章前名册会并列展示已明示的时期、所属、标签和安危，不授权修改隐藏的状态记录。选 `keep` 后，程序用两条称呼记录定位最终实体，向章节日志追加 `distinct_pairs`。该标记从本题最后一个授权段与双方称呼可见段中最晚者起可见。以后只跳过同一身份对的重复碰撞，第三位同名者仍要复核。
-- 若已能在新建组织或地点首次出现时确认旧档简称或编号异写，可在本题允许时选 `remap`，如 `["i1","remap",[["p0002","先技研负责测试"]]]`。程序保留目标主名和辨识标签，新增别名并重定向本章引用，重新验证时间、状态和冲突。人物身份或较晚段落才揭晓的联系仍用 `link`，揭晓前可单独查两份档案。见[混合裁决和归档回放测试](../../test/story_v4/name_review_test.dart)。
+- 若已能在新建组织或地点首次出现时确认旧档简称或编号异写，可在本题允许时选 `remap`，如 `{"id":"i1","action":"remap","text":null,"evidence":[{"paragraph_id":"p0002","quote":"先技研负责测试"}]}`。程序保留目标主名和辨识标签，新增别名并重定向本章引用，重新验证时间、状态和冲突。人物身份或较晚段落才揭晓的联系仍用 `link`，揭晓前可单独查两份档案。见[混合裁决和归档回放测试](../../test/story_v4/name_review_test.dart)。
+
+## 回答格式
+
+初稿、A+ 复核和卷末交接各有一份 `schema.json`，定义见 [answer_schema.dart](../../lib/story_v4/answer_schema.dart)。三份都只用各家严格模式共有的写法，即字段全部必填的对象、数组、枚举和可空文字。引文长度、条数、去重、段号和安危规则由本地校验。Schema 不含章号，各章相同，便于复用提示缓存。
+
+| 批处理入口 | 传法 | 实际约束 |
+| --- | --- | --- |
+| Codex | `--output-schema` | 由 OpenAI 按 Schema 约束输出 |
+| Claude Code | `--json-schema` | 模型按 Schema 提交一次回答，CLI 在本地核对，不保证一次写对 |
+| Antigravity | 不传 | 只靠提示词。`agy --json-schema` 不约束模型，还会自动追问并重复计费 |
+
+三种入口的回答都要再过本地解码。漏写或多写字段时停机，`stopped.json` 写明表、行号和字段名，原答保存在 `reply/answer.raw`，不自动重试。Claude Code 拒收的回答也会取回保存。改为对象格式之前导出的工作目录不能继续回填，须新建目录。已提交的归档不受影响，仍可回放。
 
 ## 10-7 发送前检查
 
-按所选账户和模型核实实际窗口，导出和回填沿用同一组参数。用 `--provider`、`--model` 和 `--window-tokens` 记录本次配置。默认 160000 是本地预算假设，无法探测账户实际窗口。初稿、复核、交接分别用 `--draft-reserve=32000`、`--review-reserve=12000`、`--briefing-reserve=16000` 预留输出和思考。完整请求按 `--tokens-per-byte=0.60` 向上取整，须放进扣除预留再扣 `--buffer-percent=15` 的空间。估算仅用于发送前检查。超出窗口或另设的字节上限会停止，不能用放行参数绕过。
+按所选账户和模型核实实际窗口，导出和回填沿用同一组参数。用 `--provider`、`--model` 和 `--window-tokens` 记录本次配置。默认 160000 是本地预算假设，无法探测账户实际窗口。初稿、复核、交接分别用 `--draft-reserve=32000`、`--review-reserve=12000`、`--briefing-reserve=16000` 预留输出和思考。完整请求加上 `schema.json` 按 `--tokens-per-byte=0.60` 向上取整，须放进扣除预留再扣 `--buffer-percent=15` 的空间。估算仅用于发送前检查。超出窗口或另设的字节上限会停止，不能用放行参数绕过。
 
 正文按各段原始 UTF-8 字节合计，超过 100000 B 提醒，超过 150000 B 或估算达到安全输入线的 90% 为红牌。A+ 超过 20 题或 40000 B 报警。Python 批处理在红牌、超大复核和大缺口时默认暂停。人工核查后在 resume 中分别按章给出 `--accept-long-section=SECTION`、`--accept-oversized-review=SECTION` 或 `--accept-large-gap=SECTION`。手工导出时检查返回的 window 与 warnings。输出截断保留现场并停机，不自动重试。旧版未完成的工作包缺少窗口配置，勿混用新版回填或重复发送已计费请求。
 

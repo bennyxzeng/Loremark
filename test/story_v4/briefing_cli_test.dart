@@ -57,7 +57,7 @@ void main() {
     expect(first['request_bytes'], request.lengthSync());
     expect(request.readAsStringSync(), isNot(contains('船厂')));
     final schema = readObject(File('$root/request1/schema.json'));
-    expect(schema['properties']['section_id']['const'], 'v1.section-002');
+    expect(schema['required'], contains('key_experiences'));
     expect(commit(1)['stats']['marks'], 1);
     final old = File('$root/memory1.json').readAsStringSync();
     volume(2);

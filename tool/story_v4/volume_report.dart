@@ -152,10 +152,11 @@ _Call _checkedCall(String dir, String key, Json binding, String? calls) {
         'next',
         'stage_sha256',
         'request_sha256',
+        'schema_sha256',
         'request_bytes',
       }.contains(k),
     ),
-    schema: key == 'draft' ? readObject(File('$dir/schema.json')) : null,
+    readObject(File('$dir/schema.json')),
   );
   require(
     manifest['section_id'] == binding['section_id'] &&
@@ -365,7 +366,7 @@ class _VolumeStats {
     final issues = rowsOf(plan, 'issues');
     final actions = <String, String>{
       if (review != null)
-        for (final d in review.answer['decisions']) d[0]: d[1],
+        for (final d in review.answer['decisions']) d['id']: d['action'],
     };
     require(actions.length == issues.length, 'Missing review decisions at $id');
     for (final q in issues) {
