@@ -24,7 +24,7 @@
         "eras": [{"era_id": "sea", "label": "远洋", "after": ["e001"], "evidence": [["p0001", "离开旧港两年后"]]}],
         "state_slots": [
           {"local_id": "job", "entity_id": "c001", "slot": "role_or_title", "value": "船长", "evidence": [["p0001", "小岚已是远洋船长"]]},
-          {"local_id": "risk", "entity_id": "c001", "slot": "vital_status", "value": "下落不明（风暴）", "evidence": [["p0002", "船遇风暴，船长下落不明"]]}
+          {"local_id": "risk", "entity_id": "c001", "slot": "vital_status", "value": "未知（风暴）", "evidence": [["p0002", "船遇风暴，船长下落不明"]]}
         ]
       }
     },

@@ -45,7 +45,7 @@ void main() {
       final request = rescue();
       final schema = chapterSchema(request.sectionId);
       expect(request.metrics['request_bytes'], byteCount(request.request));
-      expect(request.request, contains('安危未明'));
+      expect(request.request, contains('未知（'));
       expect(request.request, contains('存活'));
       expect(request.request, isNot(contains('selected_bytes')));
       expect(request.request, isNot(contains('f000009')));

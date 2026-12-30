@@ -101,11 +101,6 @@ extension _Checks on ChapterAudit {
         if (q['kind'] == 'related_open') q['target'],
     };
     final sent = _input.context.visibleIds;
-    final timeline = EraTimeline()
-      ..reveal([
-        for (final era in rowsOf(_trial.snapshot, 'eras'))
-          {...era, 'before': <String>[]},
-      ]);
     for (final scene in _records.where((r) => r['type'] == 'scenes')) {
       final start = paragraphNumber(scene['start_paragraph_id']),
           end = paragraphNumber(scene['end_paragraph_id']);
@@ -188,97 +183,12 @@ extension _Checks on ChapterAudit {
           'new_scene': _view(scene),
           'visible_ids': [source, r.hit.id],
           'from': scene['start_paragraph_id'],
-          'actions': [
-            'keep',
-            'associate',
-            if (SeriesRecord(old).ongoing &&
-                SeriesRecord(scene).current &&
-                (old['era_id'] == scene['era_id'] ||
-                    timeline.earlier(old['era_id'], scene['era_id'])))
-              'resolve',
-          ],
+          // A lexical match alone grants no authority to close a
+          // commitment. Strong witnesses are handled by related_open.
+          'actions': ['keep', 'associate'],
         },
         [..._quotes(scene), scene['end_paragraph_id']],
       );
-    }
-  }
-
-  // Guard the free-text surfaces affected by a supplemental identity.
-  // A review answer can't introduce arbitrary replacement prose.
-  void _guardText() {
-    for (final risk in _premature(_trial)) {
-      _ask(
-        {
-          ...risk,
-          'kind': 'premature_text',
-          'actions': ['rewrite_neutral'],
-        },
-        [risk['through']],
-        through: paragraphNumber(risk['through']),
-      );
-    }
-  }
-
-  Iterable<Json> _premature(TimelineMerge merged) sync* {
-    final rows = rowsOf(merged.section, 'records');
-    final oldNames = _before.records.values
-        .where(_label)
-        .map((r) => r['value'])
-        .toSet();
-    final names = <String, int>{};
-    for (final label in rows.where(_label)) {
-      final name = label['value'] as String;
-      if (name.runes.length < 2 || oldNames.contains(name)) continue;
-      final first = _source.paragraphs.entries
-          .where((p) => p.value.contains(name))
-          .firstOrNull;
-      final at = max(
-        _at(label),
-        first == null ? 0 : paragraphNumber(first.key),
-      );
-      names[name] = min(names[name] ?? at, at);
-    }
-    final pairs = <String, int>{};
-    for (final p in _source.paragraphs.entries) {
-      for (final pair in namePairs(p.value)) {
-        pairs.putIfAbsent(pair, () => paragraphNumber(p.key));
-      }
-    }
-    final known = <String>{
-      for (final r in _before.records.values)
-        for (final k in ['summary', 'value', 'label', 'description'])
-          if (r[k] case String s) ...namePairs(s),
-    };
-    final local = {for (final e in merged.idMap.entries) e.value: e.key};
-    for (final row in rows) {
-      if (!const {
-        'disambiguators',
-        'scenes',
-        'names',
-        'aliases',
-      }.contains(row['type'])) {
-        continue;
-      }
-      final key = row['type'] == 'scenes' ? 'summary' : 'value';
-      final value = row[key] as String;
-      final at = _at(row);
-      final late = {
-        for (final e in names.entries)
-          if (e.value > at && value.contains(e.key)) e.key,
-        for (final pair in namePairs(value))
-          if ((pairs[pair] ?? 0) > at && !known.contains(pair)) pair,
-      };
-      if (late.isEmpty) continue;
-      final ref = local[row['id']]!;
-      yield {
-        'target': ref,
-        'table': row['type'],
-        'field': key,
-        'value': value,
-        'through': paragraphId(at),
-        'forbidden': late.toList(),
-        'visible_ids': [ref],
-      };
     }
   }
 }

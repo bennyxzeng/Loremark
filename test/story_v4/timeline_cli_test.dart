@@ -61,19 +61,19 @@ void main() {
       runTimeline(['build', '--input=$source', '--out=$out']);
       final original = File(out).readAsStringSync();
       expect(runTimeline(['replay', '--input=$out'])['replayed_sections'], 4);
-      expect(states('v1.section-002:p0002'), ['船长 [远洋]', '下落不明（风暴） [远洋]']);
+      expect(states('v1.section-002:p0002'), ['船长 [远洋]', '未知（风暴） [远洋]']);
       expect(states('v1.section-002:p0001'), contains('存活 [旧港]'));
       expect(
         jsonEncode(inspect('v1.section-002:p0001', history: true)),
         isNot(contains('风暴')),
       );
-      expect(states('v1.section-002:p0002'), contains('下落不明（风暴） [远洋]'));
+      expect(states('v1.section-002:p0002'), contains('未知（风暴） [远洋]'));
       final earlier = inspect('v2.section-001:p0001');
       expect(earlier['card']['state_slots'], hasLength(4));
-      expect(states('v2.section-001:p0002'), ['船长 [远洋]', '下落不明（风暴） [远洋]']);
+      expect(states('v2.section-001:p0002'), ['船长 [远洋]', '未知（风暴） [远洋]']);
       expect(inspect('v2.section-001:p0001'), earlier);
       expect(states('v2.section-002:p0002'), ['船长 [远洋]', '存活 [远洋]']);
-      expect(states('v2.section-002:p0001'), ['船长 [远洋]', '下落不明（风暴） [远洋]']);
+      expect(states('v2.section-002:p0001'), ['船长 [远洋]', '未知（风暴） [远洋]']);
       expect(states('v2.section-002:p0002'), contains('存活 [远洋]'));
       expect(inspect('v2.section-002')['card'].containsKey('history'), false);
       expect(

@@ -94,6 +94,39 @@ class BatchV4Test(unittest.TestCase):
         self.assertEqual(sum(r["event"] == "committed" for r in rows), 1)
         self.assertEqual(len(batch.load(self.archive)["sections"]), 1)
 
+    def test_spoiler_shares_one_packet_and_rejected_rewrite_stops_without_retry(self):
+        body = ["路过。"] * 420
+        body[377], body[378] = "小兰制止驾驶员争辩。", "驾驶员叫马塞尔。"
+        body[412], body[419] = "小兰约定回港。", "小兰去世。"
+        self.chapter(FIRST, body)
+        draft = initial(
+            eras=[["sea", "海上", [], [], [["p0378", "小兰"]]]],
+            names=[["name", "lan", "小兰", None, "explicit", None, [["p0378", "小兰"]]]],
+            aliases=[["driver", "lan", "马塞尔", "explicit", None, [["p0379", "马塞尔"]]]],
+            disambiguators=[["tag", "lan", "制止马塞尔", "explicit", None, [["p0378", "制止驾驶员"]]]],
+            scenes=[["plan", 1, "p0413", "p0413", ["lan"], None, body[412], "ongoing", [],
+                     None, "current", "explicit", None, [["p0413", "约定回港"]]]],
+            state_slots=[["dead", "lan", "vital_status", "死亡", [], None, "current", "explicit",
+                          None, [["p0420", "小兰去世"]]]])
+        review = json.dumps({"decisions": [["i1", "keep", None], ["i2", "rewrite_neutral", "马塞尔"]]})
+        self.ask.side_effect = [(draft, USAGE), (review, USAGE)]
+        self.cli(start=True, expected=1, limit=2)
+        packet = json.loads(self.ask.call_args_list[1].args[0].split("\nREVIEW\n")[1])
+        normal, guard = packet["questions"]
+        self.assertEqual(normal["kind"], "related_open")
+        self.assertIn("p0414", normal["paragraph_ids"])
+        self.assertIn("p0420", normal["paragraph_ids"])
+        self.assertEqual(guard["paragraph_ids"], ["p0376", "p0377", "p0378"])
+        self.assertNotIn("p0379", packet["paragraphs"])
+        self.assertNotIn("马塞尔", guard["roster"])
+        self.assertIn("马塞尔", guard["forbidden"])
+        self.assertEqual(batch.load(self.bundle / "stopped.json")["automatic_retries"], 0)
+        self.assertEqual((self.bundle / "review/reply/answer.raw").read_text(), review)
+        self.cli(expected=1)
+        self.assertEqual(self.ask.call_count, 2)
+        self.assertFalse(self.archive.exists())
+        self.assertFalse((self.bundle / "final").exists())
+
     def test_interrupt_after_either_response_and_after_dart_commit(self):
         self.ask.side_effect = [(DISPUTE, USAGE), (REVIEW, USAGE)]
         invoke = batch.dart

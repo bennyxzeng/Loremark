@@ -1,7 +1,9 @@
 import 'dart:convert';
 
+import 'chapter_audit.dart';
 import 'compact_codec.dart';
 import 'context_retriever.dart';
+import 'era_timeline.dart';
 import 'series_files.dart';
 import 'series_merge.dart';
 import 'series_model.dart';
@@ -23,13 +25,13 @@ class ChapterRequest {
   final List<Json> prefix;
   final Map<String, String> paragraphs;
 
-  TimelineMerge validate(Json answer) => mergeTimelineChapter(
-    sections: prefix,
-    sectionId: sectionId,
-    paragraphs: paragraphs,
-    draft: decodeChapter(answer, sectionId),
-    visibleIds: context.visibleIds,
-  );
+  /// Offline check follows the same gates as advance. It has no review
+  /// answer, so surface the entire plan instead of accepting a trial.
+  TimelineMerge validate(Json answer) {
+    final audit = auditChapter(this, answer);
+    if (audit.issues.isNotEmpty) throw TimelineReview(audit.issues);
+    return audit.finish().merged;
+  }
 }
 
 /// [fitsWindow] receives the entire assembled prompt. A provider can use its

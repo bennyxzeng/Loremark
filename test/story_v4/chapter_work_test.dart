@@ -281,7 +281,7 @@ void main() {
   test(
     'C06 unversioned 10-1 keep keys still replay for a nonfatal safety change',
     () {
-      chapter.draft['state_slots'].first['value'] = '下落不明';
+      chapter.draft['state_slots'].first['value'] = '未知';
       final story = readObject(File('$fixtures/timeline.json'));
       story['chapters'].add({
         'section_id': chapter.id,

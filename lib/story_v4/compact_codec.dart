@@ -56,6 +56,9 @@ Json _column(String table, String key) => switch (key) {
   'category' => {
     'enum': ['kinship', 'hierarchy', 'bond_or_stance', 'belief_or_pact'],
   },
+  'assertion' when table == 'identity_links' || table == 'names' => {
+    'const': 'explicit',
+  },
   'assertion' => {
     'enum': ['explicit', 'inferred', 'reported'],
   },
@@ -87,6 +90,30 @@ Json _column(String table, String key) => switch (key) {
   _ => _text,
 };
 
+Json _stateCondition(List<String> fields) {
+  Json cells(Json rules) => {
+    'prefixItems': [
+      for (final key in fields) rules[key] ?? <String, dynamic>{},
+    ],
+  };
+  return {
+    'if': cells({
+      'slot': {'const': 'vital_status'},
+    }),
+    'then': {
+      ...cells({
+        'value': {'pattern': vitalPattern},
+      }),
+      'if': cells({
+        'value': {'pattern': '^死亡'},
+      }),
+      'then': cells({
+        'assertion': {'const': 'explicit'},
+      }),
+    },
+  };
+}
+
 Json chapterSchema(String sectionId) => {
   r'$schema': 'https://json-schema.org/draft/2020-12/schema',
   'type': 'object',
@@ -104,9 +131,10 @@ Json chapterSchema(String sectionId) => {
     for (final entry in chapterColumns.entries)
       entry.key: {
         'type': 'array',
-        'items': _tuple([
-          for (final key in entry.value) _column(entry.key, key),
-        ]),
+        'items': {
+          ..._tuple([for (final key in entry.value) _column(entry.key, key)]),
+          if (entry.key == 'state_slots') ..._stateCondition(entry.value),
+        },
       },
   },
 };

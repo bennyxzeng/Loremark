@@ -247,7 +247,7 @@ void main() {
           ..era('sea', '远洋', 1, after: 'e001')
           ..person('guard', '守卫甲', 3, tag: '隐藏身份标签')
           ..slot('c001', '船长', 1)
-          ..slot('c001', '安危未明（遭炮击）', 4, key: 'vital_status')
+          ..slot('c001', '未知（遭炮击）', 4, key: 'vital_status')
           ..scene('c001', 2, 2)
           ..scene('guard', 3, 3)
           ..scene('c001', 4, 4);
@@ -276,7 +276,7 @@ void main() {
         expect(ctx.text, contains('炮击码头'));
       } else {
         expect(ctx.visibleIds, containsAll([a['scene1'], b['s1']]));
-        expect(ctx.text, contains('安危未明（遭炮击）'));
+        expect(ctx.text, contains('未知（遭炮击）'));
         expect(data['historical_states'].first.sublist(2, 6), [
           'e001',
           'c001',
@@ -292,7 +292,7 @@ void main() {
     }
     final after = read('v3.section-002', '小岚');
     expect(after.visibleIds, contains(c['s0']));
-    expect(after.text, isNot(contains('安危未明')));
+    expect(after.text, isNot(contains('未知（')));
     expect(read(next, '小岚').visibleIds, contains(b['s1']));
     expect(read('v3.section-002', '小岚').text, after.text);
   });

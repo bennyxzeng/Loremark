@@ -69,7 +69,7 @@ class _Refresh {
   final ChapterMemory memory;
   final List<Json> sections;
   final Json snapshot;
-  late final scope = BriefingScope(index);
+  late final scope = BriefingScope(index, memory.experiences);
   final inactive = <String>{};
   final major = <String>{};
   final eras = <String>{};

@@ -28,6 +28,34 @@ bool ownsExperience(StoryIndex index, String who, Json row) {
   };
 }
 
+String _later(String a, String b) {
+  final left = a.split(':'), right = b.split(':');
+  final order = compareSeriesSections(left.first, right.first);
+  if (order != 0) return order > 0 ? a : b;
+  // Unpositioned 10-2 fixtures denote the end of their whole section.
+  if (left.length == 1 || right.length == 1) return left.first;
+  return paragraphNumber(left.last) >= paragraphNumber(right.last) ? a : b;
+}
+
+/// The first *still valid* path from the requested card to the tag and
+/// from the tag to a real participant. Unrelated later joins do not delay it.
+String experienceStart(
+  StoryIndex index,
+  String viewer,
+  String owner,
+  Json record,
+  String taggedAt,
+) {
+  String position(Json r) =>
+      "${r['section_id']}:${r['visible_from_paragraph_id']}";
+  final start = _later(position(record), taggedAt);
+  final participants = record['type'] == 'scenes'
+      ? (record['participant_ids'] as List).cast<String>()
+      : [record['entity_id'] as String];
+  final reveal = index.identityBoundary(viewer, owner, participants);
+  return reveal == null ? start : _later(start, position(reveal));
+}
+
 /// A handoff takes effect only after the last paragraph of its source volume.
 /// Chapter requests never include the volume currently being read.
 class ChapterMemory {
@@ -73,11 +101,19 @@ class ChapterMemory {
             !ownsExperience(index, id, row)) {
           continue;
         }
-        (experiences[index.canonical(id)] ??= {}).putIfAbsent(
+        final tagged = handoff['visible_from'] ?? at;
+        require(
+          pointer['tagged_at'] == null || pointer['tagged_at'] == tagged,
+          'Key experience outside its handoff',
+        );
+        final owner = index.canonical(id);
+        (experiences[owner] ??= {}).putIfAbsent(
           ref,
           () => {
-            ...pointer,
-            'visible_from': handoff['visible_from'] ?? at,
+            'entity_id': id,
+            'record_id': ref,
+            if (pointer.containsKey('tagged_at')) 'tagged_at': tagged,
+            'visible_from': experienceStart(index, owner, id, row, tagged),
             'era_id': row['era_id'],
           },
         );

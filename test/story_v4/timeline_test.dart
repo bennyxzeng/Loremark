@@ -89,7 +89,7 @@ void main() {
     start();
     final battle = Chapter('v2.section-003', ['外海开战。', '小岚阵亡。'], era: 'sea')
       ..era('sea', '外海', 1, after: 'e001')
-      ..slot('c001', '阵亡', 2, key: 'vital_status');
+      ..slot('c001', '死亡', 2, key: 'vital_status');
     battle.commit(log);
     (Chapter('v2.section-004', ['那是出海之前，小岚还在船厂。'], era: 'yard')
           ..era('yard', '船厂', 1, after: 'e001', before: 'e002')
@@ -104,14 +104,14 @@ void main() {
     final now = seriesSnapshot(log);
     expect(now['eras'], hasLength(3));
     expect(now['era_id'], 'e002');
-    expect(values(now), unorderedEquals(['阵亡 [外海]', '报名者 [船厂]']));
+    expect(values(now), unorderedEquals(['死亡 [外海]', '报名者 [船厂]']));
     expect(jsonEncode(now['history']), contains('存活'));
     checkBoundary(
       log,
       battle.id,
       2,
-      (s) => expect(jsonEncode(s), isNot(contains('阵亡'))),
-      (s) => expect(values(s), contains('阵亡 [外海]')),
+      (s) => expect(jsonEncode(s), isNot(contains('死亡'))),
+      (s) => expect(values(s), contains('死亡 [外海]')),
     );
   });
 
@@ -328,7 +328,7 @@ void main() {
     start();
     final c = Chapter('v1.section-002', ['小岚约好明天再聊。', '出发了。', '小岚阵亡。'])
       ..scene('c001', 1, 1, open: true)
-      ..slot('c001', '阵亡', 3, key: 'vital_status');
+      ..slot('c001', '死亡', 3, key: 'vital_status');
     expect(
       () => c.commit(log),
       throwsA(
@@ -380,7 +380,7 @@ void main() {
           Chapter('v1.section-002', ['小岚约好明天再聊。', '梦见小岚失踪。', '更早的童年，小岚还活着。'])
             ..scene('c001', 1, 1, open: true)
             ..scene('c001', 2, 2, time: 'hypothetical')
-            ..slot('c001', '下落不明', 2, key: 'vital_status')
+            ..slot('c001', '未知', 2, key: 'vital_status')
             ..era('childhood', '童年', 3, before: 'e001')
             ..slot('c001', '存活', 3, era: 'childhood', key: 'vital_status');
       c.commit(log);

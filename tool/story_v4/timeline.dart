@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:loremark/story_v4/briefing_store.dart';
+import 'package:loremark/story_v4/chapter_memory.dart';
 import 'package:loremark/story_v4/era_timeline.dart';
 import 'package:loremark/story_v4/series_files.dart';
 import 'package:loremark/story_v4/series_merge.dart';
@@ -34,13 +35,13 @@ void main(List<String> args) {
   }
 }
 
-List<Json> _build(List<Json> chapters) {
+List<Json> _build(List<Json> chapters, {bool replay = false}) {
   final log = <Json>[];
   for (final chapter in chapters) {
     final id = chapter['section_id'] as String;
     final keep = chapter['keep_open'] ?? [];
     if ((chapter.containsKey('review_version') &&
-            chapter['review_version'] != 1) ||
+            !const {1, 2}.contains(chapter['review_version'])) ||
         keep is! List ||
         keep.toSet().length != keep.length ||
         chapter.keys.any(
@@ -51,6 +52,7 @@ List<Json> _build(List<Json> chapters) {
             'keep_open',
             'scene_links',
             'review_version',
+            'dropped_tags',
           }.contains(k),
         )) {
       throw FormatException('Invalid timeline input at $id');
@@ -62,7 +64,12 @@ List<Json> _build(List<Json> chapters) {
         paragraphs: Map<String, String>.from(chapter['paragraphs']),
         draft: chapter['draft'],
         keepOpen: keep.cast<String>().toSet(),
-        unifiedReview: chapter['review_version'] == 1,
+        reviewVersion: chapter['review_version'] ?? 0,
+        legacyReplay: replay && chapter['review_version'] != 2,
+        droppedTags: stringsOf(
+          chapter['dropped_tags'] ?? [],
+          'dropped_tags',
+        ).toSet(),
         sceneLinks: chapter.containsKey('scene_links')
             ? rowsOf(chapter, 'scene_links')
             : const [],
@@ -124,7 +131,7 @@ Json runTimeline(List<String> args) {
       ? readObject(File(need('memory')))
       : null;
   if (command == 'replay' || command == 'rebuild') {
-    final rebuilt = _build(chapters);
+    final rebuilt = _build(chapters, replay: true);
     if (jsonEncode(log) != jsonEncode(rebuilt) ||
         file['snapshot_sha256'] != jsonHash(seriesSnapshot(rebuilt))) {
       throw const FormatException('Timeline replay mismatch');
@@ -185,6 +192,14 @@ Json runTimeline(List<String> args) {
           for (final pointer in group.value.values)
             {
               ...pointer,
+              if (entity != null)
+                'visible_from': experienceStart(
+                  index,
+                  entity,
+                  pointer['entity_id'],
+                  index.history[pointer['record_id']]!,
+                  pointer['tagged_at'] ?? pointer['visible_from'],
+                ),
               'record':
                   index.records[pointer['record_id']] ??
                   index.history[pointer['record_id']],

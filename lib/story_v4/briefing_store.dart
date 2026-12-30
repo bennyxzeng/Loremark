@@ -106,11 +106,18 @@ class HandoffPlan {
   };
 
   /// Never mutate the timeline, the answer, or an earlier handoff.
-  Json accept(Json answer) {
+  Json accept(Json answer) => _accept(answer, stamp: true);
+
+  Json _accept(Json answer, {required bool stamp}) {
     final stats = request.validate(answer);
     final at = request.sectionId;
     final entry = <String, dynamic>{
       ...answer,
+      if (stamp && answer.containsKey('key_experiences'))
+        'key_experiences': [
+          for (final mark in rowsOf(answer, 'key_experiences'))
+            {...mark, 'tagged_at': _boundaryData['visible_from']},
+        ],
       ..._boundaryData,
       'coverage': request.coverage,
       'backfill': request.input['delta']['backfill'] ?? [],
@@ -199,7 +206,18 @@ List<Json> checkedHandoffs(
           'projection_sha256',
         }.contains(key),
       );
-    final rebuilt = plan.accept(answer);
+    // Older archives stored only the handoff-wide boundary. Reproduce
+    // that encoding on replay without accepting model-written metadata.
+    final marks = answer.containsKey('key_experiences')
+        ? rowsOf(answer, 'key_experiences')
+        : const <Json>[];
+    final stamped = marks.any((r) => r.containsKey('tagged_at'));
+    if (stamped) {
+      answer['key_experiences'] = [
+        for (final mark in marks) {...mark}..remove('tagged_at'),
+      ];
+    }
+    final rebuilt = plan._accept(answer, stamp: stamped);
     require(
       jsonEncode(rebuilt) == jsonEncode(entry),
       'Handoff replay mismatch at $at',

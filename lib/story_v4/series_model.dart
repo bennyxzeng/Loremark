@@ -1,5 +1,26 @@
 /// Checked, flat records in the V4 local timeline log.
 typedef Json = Map<String, dynamic>;
+
+// The era is a separate column. A cause may qualify a status, never
+// introduce a fourth main value. Share the pattern with the JSON schema.
+const vitalPattern =
+    r'^(存活|死亡|未知)(?:（(?!\s*）)[^（）()\r\n]+）|\((?!\s*\))[^（）()\r\n]+\))?$';
+final _vital = RegExp(vitalPattern);
+String? vitalStatus(String value) => _vital.firstMatch(value)?[1];
+
+// Only when reading a previously committed prefix. Fresh drafts must use
+// the three canonical values even when continuing an older archive.
+String? recordedVital(Json row) {
+  if (row['slot'] != 'vital_status') return null;
+  final value = row['value'] as String;
+  return vitalStatus(value) ??
+      switch (value.split(RegExp('[（(]')).first) {
+        '安危未明' || '下落不明' => '未知',
+        '阵亡' || '身亡' || '去世' || '牺牲' => '死亡',
+        _ => null,
+      };
+}
+
 const timelineVersion = '4.0';
 const entityPrefixes = {'character': 'c', 'organization': 'g', 'location': 'l'};
 const stateKeys = {

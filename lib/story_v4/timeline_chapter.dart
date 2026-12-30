@@ -23,8 +23,10 @@ class TimelineChapter {
     Map<String, Json> active,
     IdentityGroups groups,
     Set<String> keepOpen, {
-    required bool unifiedReview,
+    required int reviewVersion,
+    required List<Json> priorGoals,
   }) {
+    final unifiedReview = reviewVersion != 0;
     final local = {for (final e in ids.entries) e.value: e.key};
     final pending = active.values
         .where(
@@ -34,7 +36,7 @@ class TimelineChapter {
                   (r['section_id'] == source.sectionId &&
                       r['slot'] != 'active_mission')) &&
               (SeriesRecord(r).ongoing ||
-                  _goal(r) ||
+                  isGoal(r) ||
                   r['category'] == 'belief_or_pact'),
         )
         .toList();
@@ -61,21 +63,23 @@ class TimelineChapter {
       return known;
     }
 
-    for (final row in rowsOf(section, 'records')) {
+    final witnesses = reviewVersion == 2
+        ? _witnesses(section, priorGoals, visibleGroups)
+        : rowsOf(section, 'records');
+    for (final row in witnesses) {
       final fact = SeriesRecord(row);
       if (!fact.current || !fact.explicit) continue;
-      final death =
-          row['slot'] == 'vital_status' &&
-          RegExp(r'^(死亡|阵亡|身亡|去世|牺牲)([（(]|$)').hasMatch(row['value']);
+      final death = recordedVital(row) == '死亡';
       final closure =
           fact.type == 'scenes' &&
-          !fact.ongoing &&
-          RegExp('兑现|履约|失约|毁约|取消|达成|完成|告终|结束|撤销|放弃|破裂|终止')
-              .hasMatch(row['summary']);
+          (reviewVersion == 2 || !fact.ongoing) &&
+          (reviewVersion == 2 ? _directClosure : _legacyClosure).hasMatch(
+            row['summary'],
+          );
       // Unversioned, hand-authored 10-1 archives used any same-chapter
       // explicit safety update and stored one keep key per witness.
       if (unifiedReview) {
-        if (!death && !fact.confirmedLink && !_goal(row) && !closure) continue;
+        if (!death && !fact.confirmedLink && !isGoal(row) && !closure) continue;
       } else if (row['slot'] != 'vital_status') {
         continue;
       }
@@ -102,7 +106,7 @@ class TimelineChapter {
         if (unifiedReview &&
             !death &&
             !fact.confirmedLink &&
-            !_relatedTask(old, row)) {
+            !_relatedTask(old, row, reviewVersion)) {
           continue;
         }
         checked.add(id);
@@ -121,7 +125,14 @@ class TimelineChapter {
     if (issues.isNotEmpty) throw TimelineReview(issues);
   }
 
-  static bool _goal(Json row) =>
+  static final _legacyClosure = RegExp(
+    '兑现|履约|失约|毁约|取消|达成|完成|告终|结束|撤销|放弃|破裂|终止',
+  );
+  static final _directClosure = RegExp(
+    '(?<!未|没|不|将|要|准备|计划|没有|尚未|希望|试图)(?:${_legacyClosure.pattern})',
+  );
+
+  static bool isGoal(Json row) =>
       const {'active_goal', 'active_mission'}.contains(row['slot']);
 
   static Iterable<String> _actors(Json row) => switch (row['type']) {
@@ -131,19 +142,85 @@ class TimelineChapter {
     _ => <String>[row['entity_id']],
   };
 
-  static bool _relatedTask(Json old, Json change) {
+  /// A new objective alone is not a completion. For an actual replacement
+  /// or withdrawal, match the *previous* task against open items, even if
+  /// the new goal (e.g. "return home") shares none of its wording.
+  Iterable<Json> _witnesses(
+    Json section,
+    List<Json> priorGoals,
+    IdentityGroups Function(int) visibleGroups,
+  ) sync* {
+    final goals = {for (final r in priorGoals) r['id']: r};
+    final rows =
+        [...rowsOf(section, 'records'), ...rowsOf(section, 'transitions')]
+          ..sort(
+            (a, b) => source
+                .position(a['visible_from_paragraph_id'])
+                .compareTo(source.position(b['visible_from_paragraph_id'])),
+          );
+    for (final r in rows) {
+      if (!SeriesRecord(r).current || !SeriesRecord(r).explicit) continue;
+      if (r['action'] != null) {
+        final old = goals.remove(r['target_record_id']);
+        if (old != null) {
+          yield {
+            ...r,
+            'type': 'transitions',
+            'slot': old['slot'],
+            'entity_id': old['entity_id'],
+            'previous_goal': old['value'],
+          };
+        }
+        continue;
+      }
+      if (!isGoal(r)) {
+        yield r;
+        continue;
+      }
+      final known = visibleGroups(
+        source.position(r['visible_from_paragraph_id']),
+      );
+      for (final old in goals.values.toList()) {
+        if (old['slot'] != r['slot'] ||
+            old['attributed_to_id'] != null ||
+            known.canonical(old['entity_id']) !=
+                known.canonical(r['entity_id']) ||
+            (old['era_id'] != r['era_id'] &&
+                !prior.earlier(old['era_id'], r['era_id']))) {
+          continue;
+        }
+        goals.remove(old['id']);
+        if (old['value'] != r['value']) {
+          yield {...r, 'previous_goal': old['value']};
+        }
+      }
+      goals[r['id']] = r;
+    }
+  }
+
+  static bool _relatedTask(Json old, Json change, int version) {
     final text = [
-      change['value'],
+      if (change['previous_goal'] != null)
+        change['previous_goal']
+      else
+        change['value'],
       change['summary'],
       ...?change['hooks'] as List?,
     ].whereType<String>().join(' ');
-    return [
+    final anchors = [
       old['value'],
-      old['label'],
+      if (version == 1) old['label'],
       old['description'],
       old['summary'],
       ...?old['hooks'] as List?,
-    ].whereType<String>().any((s) => s.runes.length >= 2 && text.contains(s));
+    ].whereType<String>();
+    if (anchors.any((s) => s.runes.length >= 2 && text.contains(s))) {
+      return true;
+    }
+    if (version != 2) return false;
+    return [change['previous_goal'], ...?change['hooks'] as List?]
+        .whereType<String>()
+        .any((s) => s.runes.length >= 2 && anchors.any((a) => a.contains(s)));
   }
 
   String _resolve(dynamic ref) {

@@ -43,13 +43,14 @@ void checkFields(Json input, Iterable<String> fields) {
 }
 
 class ChapterSource {
-  ChapterSource(this.sectionId, this.paragraphs) {
+  ChapterSource(this.sectionId, this.paragraphs, {this.legacyReplay = false}) {
     compareSeriesSections(sectionId, sectionId);
     require(paragraphs.isNotEmpty, 'Empty chapter $sectionId');
     for (final key in paragraphs.keys) {
       paragraphNumber(key);
     }
   }
+  final bool legacyReplay;
   final String sectionId;
   final Map<String, String> paragraphs;
 
@@ -137,6 +138,20 @@ class ChapterSource {
       }
     }
     switch (table) {
+      case 'identity_links':
+        require(
+          legacyReplay || assertion == 'explicit',
+          'Identity links require explicit evidence at $id',
+        );
+      case 'state_slots':
+        if (!legacyReplay && row['slot'] == 'vital_status') {
+          final status = vitalStatus(row['value']);
+          require(status != null, 'Invalid vital_status at $id');
+          require(
+            status != '死亡' || assertion == 'explicit',
+            'Death requires explicit evidence at $id',
+          );
+        }
       case 'names':
         require(
           assertion == 'explicit',

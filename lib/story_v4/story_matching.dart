@@ -54,6 +54,31 @@ class StoryIndex {
     for (final id in ids) ...groups[id] ?? {id},
   };
 
+  /// Earliest still-active reveal joining a viewer, an owner and at
+  /// least one actual participant. A direct reference needs no link.
+  Json? identityBoundary(
+    String viewer,
+    String owner,
+    Iterable<String> participants,
+  ) {
+    final joined = IdentityGroups();
+    bool connected() {
+      final id = joined.canonical(owner);
+      return joined.canonical(viewer) == id &&
+          participants.any((p) => joined.canonical(p) == id);
+    }
+
+    if (connected()) return null;
+    for (final r in history.values) {
+      if (!SeriesRecord(r).confirmedLink || !records.containsKey(r['id'])) {
+        continue;
+      }
+      joined.link(r['source_id'], r['target_id']);
+      if (connected()) return r;
+    }
+    throw FormatException('No visible identity path from $viewer via $owner');
+  }
+
   /// A briefing mention is not evidence for choosing between namesakes.
   /// Only the new chapter itself can put all ambiguous candidates on screen.
   Set<String> mentionedNames(Iterable<String> texts) {
@@ -205,6 +230,14 @@ int _bestFirst(StoryHit a, StoryHit b) {
 }
 
 final _words = RegExp(r'[\p{L}\p{N}]+', unicode: true);
+
+/// Pair within words only. Never join across punctuation or paragraphs.
+Iterable<String> wordPairs(String text) sync* {
+  for (final word in _words.allMatches(text.toLowerCase())) {
+    yield* namePairs(word[0]!);
+  }
+}
+
 // Small, language-level equivalences. They do not reference a work or ID.
 final _variants = {RegExp('合照|合影|相片'): '照片'};
 final _ages = RegExp(r'[一二三四五六七八九十百零两〇0-9]+岁');
@@ -253,9 +286,7 @@ class _Terms {
       }
       pairs.addAll(_ages.allMatches(s).map((m) => m[0]!));
       if (_mentions case final pattern?) s = s.replaceAll(pattern, ' ');
-      for (final word in _words.allMatches(s)) {
-        pairs.addAll(namePairs(word[0]!));
-      }
+      pairs.addAll(wordPairs(s));
     }
     return pairs;
   }

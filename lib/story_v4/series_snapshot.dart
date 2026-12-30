@@ -33,6 +33,9 @@ class _Boundary {
 /// Reconstruct the prefix, never filter the final state backwards. At each
 /// paragraph all newly known facts and their explicit changes act together.
 class SeriesProjection {
+  // Private preview diagnostics only. Read the active values *before*
+  // each paragraph, before a later value can hide a same-chapter death.
+  final reversals = <({Json dead, Json alive})>[];
   final timeline = EraTimeline();
   final entities = <String, Json>{};
   final records = <String, Json>{};
@@ -94,6 +97,21 @@ class SeriesProjection {
         timeline.defaultEra = era;
       }
       var changed = event.eras.isNotEmpty;
+      final alive = validate
+          ? event.facts
+                .where(
+                  (r) =>
+                      SeriesRecord(r).current &&
+                      r['attributed_to_id'] == null &&
+                      recordedVital(r) == '存活',
+                )
+                .toList()
+          : const <Json>[];
+      final merging =
+          validate && event.facts.any((r) => SeriesRecord(r).confirmedLink);
+      final deaths = alive.isEmpty && !merging
+          ? const <Json>[]
+          : records.values.where((r) => recordedVital(r) == '死亡').toList();
       for (final row in event.facts) {
         final fact = SeriesRecord(row);
         history.add(row);
@@ -139,6 +157,23 @@ class SeriesProjection {
         transitions.add(row);
       }
       if (changed) timeline.selectStates(records, groups);
+      for (final dead in deaths) {
+        final owner = groups.canonical(dead['entity_id']);
+        // A link can also make a formerly separate living identity
+        // supersede a death without adding a new state at this boundary.
+        final candidates = {
+          ...alive,
+          if (merging && !records.containsKey(dead['id']))
+            ...records.values.where(
+              (r) => r['attributed_to_id'] == null && recordedVital(r) == '存活',
+            ),
+        };
+        for (final next in candidates) {
+          if (groups.canonical(next['entity_id']) == owner) {
+            reversals.add((dead: dead, alive: next));
+          }
+        }
+      }
       if (validate) checkActive(records.values, groups);
     }
     if (validate) require(introductions.isEmpty, 'Missing primary names');

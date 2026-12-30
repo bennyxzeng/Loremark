@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import '../story_v3/story_matching.dart'
-    show namePairs, normalizedName, similarNames, weakCharacterName;
+    show normalizedName, similarNames, weakCharacterName;
 import 'chapter_request.dart';
 import 'compact_codec.dart';
 import 'context_retriever.dart';
@@ -16,6 +16,8 @@ import 'story_matching.dart';
 
 part 'chapter_checks.dart';
 part 'chapter_review.dart';
+part 'spoiler_scan.dart';
+part 'vital_review.dart';
 
 typedef CheckedChapter = ({Json chapter, TimelineMerge merged});
 
@@ -64,13 +66,29 @@ class ChapterAudit {
   String _packet() {
     if (_issues.isEmpty) return '';
     final union = {for (final q in _issues) ...q['paragraph_ids'] as List};
+    final cutoffs = _issues
+        .where((q) => q['kind'] == 'premature_text')
+        .map((q) => _source.position(q['through']));
+    // Even the common era directory must not advertise a later label
+    // or a later order edge to an early spoiler question.
+    final directory = cutoffs.isEmpty
+        ? _trial.snapshot
+        : seriesSnapshot(
+            [..._input.prefix, _trial.section],
+            sectionId: _source.sectionId,
+            paragraphId: paragraphId(cutoffs.reduce(min)),
+          );
+    final disputed = {
+      for (final q in _issues)
+        if (q['table'] == 'eras') q['target'],
+    };
     final packet = {
       'section_id': _source.sectionId,
       'eras': [
-        for (final r in rowsOf(_trial.snapshot, 'eras'))
+        for (final r in rowsOf(directory, 'eras'))
           {
             'era_id': _ref(r['era_id']),
-            'label': r['label'],
+            if (!disputed.contains(_ref(r['era_id']))) 'label': r['label'],
             'after': (r['after'] as List).cast<String>().map(_ref).toList(),
           },
       ],
@@ -89,15 +107,20 @@ class ChapterAudit {
     return text;
   }
 
-  void _ask(Json issue, Iterable<String> anchors, {int? through}) {
+  void _ask(Json issue, Iterable<String> anchors, {int? from, int? through}) {
     final positions = anchors.map(_source.position).toSet();
     final allowed = [
       for (final id in _source.paragraphs.keys)
-        if ((through == null || paragraphNumber(id) <= through) &&
+        if ((from == null || paragraphNumber(id) >= from) &&
+            (through == null || paragraphNumber(id) <= through) &&
             positions.any((p) => (p - paragraphNumber(id)).abs() <= 2))
           id,
     ];
-    require(allowed.isNotEmpty, 'Empty review scope');
+    require(
+      allowed.isNotEmpty ||
+          (issue['kind'] == 'vital_status_recheck' && positions.isEmpty),
+      'Empty review scope',
+    );
     _issues.add({
       'id': 'i${_issues.length + 1}',
       ...issue,
@@ -134,8 +157,9 @@ class ChapterAudit {
     Json draft,
     Set<String> keep,
     Set<String> visible,
-    List<Json> links,
-  ) => mergeTimelineChapter(
+    List<Json> links, [
+    Set<String> droppedTags = const {},
+  ]) => mergeTimelineChapter(
     sections: _input.prefix,
     sectionId: _source.sectionId,
     paragraphs: _source.paragraphs,
@@ -143,7 +167,8 @@ class ChapterAudit {
     visibleIds: visible,
     keepOpen: keep,
     sceneLinks: links,
-    unifiedReview: true,
+    reviewVersion: 2,
+    droppedTags: droppedTags,
   );
 
   /// Quarantine only the exact disputed edge/change. Re-run the full
@@ -206,7 +231,18 @@ class ChapterAudit {
     }
     _collisions();
     _coldSearch();
-    _guardText();
+    _guardVitals();
+    for (final risk in _SpoilerScan(this, _trial).risks()) {
+      _ask(
+        {
+          ...risk,
+          'kind': 'premature_text',
+          'actions': ['rewrite_neutral', 'drop', 'keep'],
+        },
+        [risk['through']],
+        through: _source.position(risk['through']),
+      );
+    }
   }
 
   void _quarantineEdge(Json issue) {

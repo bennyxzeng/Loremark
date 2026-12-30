@@ -10,6 +10,7 @@ typedef TimelineMerge = ({
   Json section,
   Json snapshot,
   Map<String, String> idMap,
+  List<({Json dead, Json alive})> reversals,
 });
 
 /// All work happens on a private projection. The caller can append the
@@ -22,7 +23,9 @@ TimelineMerge mergeTimelineChapter({
   Set<String>? visibleIds,
   Set<String> keepOpen = const {},
   List<Json> sceneLinks = const [],
-  bool unifiedReview = false,
+  int reviewVersion = 0,
+  bool legacyReplay = false,
+  Set<String> droppedTags = const {},
 }) {
   final view = SeriesProjection();
   for (final section in sections) {
@@ -30,7 +33,7 @@ TimelineMerge mergeTimelineChapter({
   }
   final chapter = TimelineChapter(
     view.timeline,
-    ChapterSource(sectionId, paragraphs),
+    ChapterSource(sectionId, paragraphs, legacyReplay: legacyReplay),
   );
   final data = chapter.prepare(draft);
   final ids = <String, String>{...chapter.ids};
@@ -60,6 +63,15 @@ TimelineMerge mergeTimelineChapter({
   }
   for (final table in ['names', 'disambiguators']) {
     final owners = rowsOf(data, table).map((r) => r['entity_id']).toSet();
+    if (table == 'disambiguators' && reviewVersion == 2) {
+      require(
+        droppedTags.every(
+          (id) => entities.containsKey(id) && !owners.contains(id),
+        ),
+        'Invalid reviewed omission',
+      );
+      owners.addAll(droppedTags);
+    }
     require(owners.containsAll(entities.keys), 'New entity missing $table');
   }
   String entity(String ref) {
@@ -94,7 +106,7 @@ TimelineMerge mergeTimelineChapter({
     facts.isNotEmpty || changes.isNotEmpty || chapter.eras.isNotEmpty,
     'Empty chapter delta',
   );
-  _orderByVisibility(facts, changes, view, chapter.starts, unifiedReview);
+  _orderByVisibility(facts, changes, view, chapter.starts, reviewVersion);
   final fresh = <String, String>{};
   for (final row in facts) {
     final local = row.remove('local_id') as String;
@@ -132,6 +144,11 @@ TimelineMerge mergeTimelineChapter({
         visibleIds,
       ),
   };
+  final goals = [
+    if (reviewVersion == 2)
+      for (final r in view.records.values)
+        if (TimelineChapter.isGoal(r)) r,
+  ];
   try {
     view.append(section, validate: true);
   } on TimelineReview catch (error) {
@@ -153,9 +170,15 @@ TimelineMerge mergeTimelineChapter({
     view.records,
     view.groups,
     keepOpen,
-    unifiedReview: unifiedReview,
+    reviewVersion: reviewVersion,
+    priorGoals: goals,
   );
-  return (section: section, snapshot: view.toJson(), idMap: ids);
+  return (
+    section: section,
+    snapshot: view.toJson(),
+    idMap: ids,
+    reversals: view.reversals,
+  );
 }
 
 /// A fact cannot precede its era, its last citation, referenced people's
@@ -165,7 +188,7 @@ void _orderByVisibility(
   List<Json> changes,
   SeriesProjection view,
   Map<String, int> starts,
-  bool unifiedReview,
+  int reviewVersion,
 ) {
   final rows = [...facts, ...changes];
   final order = {for (final (i, row) in rows.indexed) row: i};
@@ -218,9 +241,40 @@ void _orderByVisibility(
       ...referencedEntities(row),
       if (old != null) ...referencedEntities(old),
     };
+    // In reviewed chapters the text guard sees the *original* boundary.
+    // A stray name must not hide its own violation by delaying a whole
+    // tag, scene or state until the later link. Structural joins still wait.
+    final guarded =
+        reviewVersion == 2 &&
+        const {
+          'disambiguators',
+          'state_slots',
+          'core_traits',
+          'relationships',
+          'scenes',
+        }.contains(row['type']);
+    final withdrawal =
+        reviewVersion == 2 &&
+        row['action'] == 'retract' &&
+        row['assertion'] == 'explicit' &&
+        view.records[target]?['type'] == 'state_slots';
     for (final ref in refs) {
       after(row, introductions[ref]);
-      if (row['type'] != 'names') after(row, renames[ref]);
+      if (!guarded && !withdrawal && row['type'] != 'names') {
+        after(row, renames[ref]);
+      }
+    }
+    if (withdrawal) {
+      for (final label in facts.where(
+        (r) => r['type'] == 'names' || r['type'] == 'aliases',
+      )) {
+        if ([
+          row['description'],
+          for (final e in rowsOf(row, 'evidence')) e['quote'],
+        ].any((s) => s.contains(label['value']))) {
+          after(row, label);
+        }
+      }
     }
     // Preserve separate trajectories until a row actually joins the two
     // identities or uses the other person's name.
@@ -234,7 +288,7 @@ void _orderByVisibility(
       // right. A later alias cannot grant retrospective permission.
       final primary = introductions[own];
       final shared =
-          unifiedReview &&
+          reviewVersion != 0 &&
               primary != null &&
               rowsOf(
                 primary,
@@ -244,9 +298,11 @@ void _orderByVisibility(
           : null;
       final text = [
         for (final key in ['value', 'label', 'description', 'summary'])
-          if (row[key] case String s) s,
+          if (!guarded || key == 'label')
+            if (row[key] case String s) s,
         if (row['hooks'] case List hooks) ...hooks.cast<String>(),
-        for (final e in rowsOf(row, 'evidence')) e['quote'] as String,
+        if (!guarded)
+          for (final e in rowsOf(row, 'evidence')) e['quote'] as String,
       ];
       if ((refs.contains(a) && refs.contains(b)) ||
           text.any(

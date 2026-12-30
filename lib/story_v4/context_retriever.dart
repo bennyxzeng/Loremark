@@ -449,8 +449,10 @@ class _Context {
         add(
           row,
           reason,
-          table: 'key_experiences',
-          experience: marks[id]?['entity_id'] ?? owner,
+          // Unmarked minor-role history stays an ordinary scene. Using
+          // the milestone slot would advertise a future tag on rollback.
+          table: marks.containsKey(id) ? 'key_experiences' : 'scenes',
+          experience: marks[id]?['entity_id'],
           trim: _Trim.weakHistory,
         );
         count++;

@@ -79,7 +79,8 @@ void main() {
         containsAll([ids['lin'], ids['s0'], ids['s1'], ids['scene1']]),
       );
       expect(ctx.text, isNot(contains('上尉')));
-      expect(jsonDecode(ctx.text)['key_experiences'].single.first, ids['lin']);
+      expect(jsonDecode(ctx.text)['scenes'].single.first, ids['scene1']);
+      expect(jsonDecode(ctx.text).containsKey('key_experiences'), isFalse);
       expect(ctx.visibleIds, isNot(contains(ids['conflict'])));
       expect(read(body, v: 1).visibleIds, isEmpty);
     }

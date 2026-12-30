@@ -46,7 +46,7 @@ void main() {
           ..scene('lan', 4, 4, open: true);
     a = old.commit(log).idMap;
     final risk = Chapter(end, ['风暴中小岚下落不明。', '陌生人仍在等。'])
-      ..slot('c001', '下落不明（风暴）', 1, key: 'vital_status')
+      ..slot('c001', '未知（风暴）', 1, key: 'vital_status')
       ..scene('c001', 1, 1);
     final b = risk.commit(log).idMap;
     first =

@@ -45,7 +45,8 @@ Json briefingSchema(String sectionId) => {
 };
 
 class BriefingScope {
-  BriefingScope(this.index);
+  BriefingScope(this.index, [this.previous = const {}]);
+  final Map<String, Map<String, Json>> previous;
   final StoryIndex index;
   final supports = <String>{}, entities = <String>{}, backfill = <String>{};
 
@@ -105,7 +106,8 @@ class BriefingScope {
           'Invalid or hidden key experience $id/$ref',
         );
         require(
-          marks.add((index.canonical(id), ref)),
+          previous[index.canonical(id)]?[ref] == null &&
+              marks.add((index.canonical(id), ref)),
           'Duplicate key experience $id/$ref',
         );
       }
@@ -158,7 +160,7 @@ class BriefingScope {
       );
       final state = statuses.singleOrNull;
       if (state == null) continue;
-      final known = _status(state['value']);
+      final known = recordedVital(state);
       if (known != null && known != claim) {
         throw FormatException(
           "Conflicting vital_status at $at: $owner ${state['id']}",
@@ -175,8 +177,11 @@ final _missing = RegExp('安危未明|安危不明|下落不明|生死未卜|生
 final _dead = RegExp('(?:阵亡|死亡|牺牲|丧生|身亡|去世)(?!者|名单|人数|率|的|消息|风险|威胁)');
 final _safe = RegExp('平安|存活|安然无恙|安全脱险|已脱险|获救|还活着');
 String? _status(String text) {
-  if (_missing.hasMatch(text)) return 'unknown';
-  if (_dead.hasMatch(text)) return 'dead';
-  if (_safe.hasMatch(text)) return 'alive';
+  // A reason in parentheses can itself mention a different status.
+  final stated = RegExp(r'(存活|死亡|未知)(?=[（(]|$)').firstMatch(text);
+  if (stated != null) return stated[1];
+  if (_missing.hasMatch(text)) return '未知';
+  if (_dead.hasMatch(text)) return '死亡';
+  if (_safe.hasMatch(text)) return '存活';
   return null;
 }
