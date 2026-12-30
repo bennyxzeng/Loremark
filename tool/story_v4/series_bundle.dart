@@ -12,11 +12,18 @@ import 'package:loremark/story_v4/era_timeline.dart';
 import 'package:loremark/story_v4/request_window.dart';
 import 'package:loremark/story_v4/series_files.dart';
 import 'package:loremark/story_v4/series_model.dart';
+import 'package:loremark/story_v4/series_snapshot.dart';
 import 'package:loremark/story_v4/series_validation.dart';
+import 'package:loremark/story_v4/story_matching.dart';
+
+import 'timeline.dart' show replayTimeline;
 
 part 'chapter_work.dart';
+part 'volume_report.dart';
 
 const _usage = '''
+dart tool/story_v4/series_bundle.dart volume-report --archive=END.json --memory=HANDOFFS.json
+  --volume=v1 --work=RUN [--briefing-dir=RUN/briefing] [--next-chapter=NEXT.json]
 dart tool/story_v4/series_bundle.dart advance --out=DIR --chapter=NEXT.json --save=NEW.json
   [--archive=ARCHIVE.json] [--memory=HANDOFFS.json] [--soft-bytes=N] [--max-request-bytes=N]
   [--answer=DRAFT.json | --review=REVIEW.json] [--stage-sha256=HASH] [--pause-on-large-gap]
@@ -59,7 +66,9 @@ void main(List<String> args) {
     return;
   }
   try {
-    stdout.writeln(jsonEncode(runBundle(args)));
+    final result = runBundle(args);
+    stdout.writeln(jsonEncode(result));
+    if (result['ok'] == false) exitCode = 1;
   } on TimelineReview catch (e) {
     stdout.writeln(jsonEncode({'ok': false, 'review': e.issues}));
     exitCode = 2;
@@ -74,7 +83,11 @@ Json runBundle(List<String> args) {
   final check = args.first == 'check';
   final commit = args.first == 'commit-briefing';
   final briefing = commit || args.first == 'export-briefing';
-  require(advance || check || args.first == 'export' || briefing, _usage);
+  final report = args.first == 'volume-report';
+  require(
+    advance || check || args.first == 'export' || briefing || report,
+    _usage,
+  );
   final options = <String, String>{};
   for (final arg in args.skip(1)) {
     if (advance &&
@@ -88,7 +101,7 @@ Json runBundle(List<String> args) {
         !{
           'archive',
           'memory',
-          'out',
+          if (!report) 'out',
           'provider',
           'model',
           'window-tokens',
@@ -98,7 +111,13 @@ Json runBundle(List<String> args) {
           'review-reserve',
           'briefing-reserve',
           'max-request-bytes',
-          if (briefing) ...[
+          if (report) ...[
+            'volume',
+            'work',
+            'briefing-dir',
+            'next-chapter',
+            'soft-bytes',
+          ] else if (briefing) ...[
             'volume',
             'backfill',
           ] else ...[
@@ -118,6 +137,15 @@ Json runBundle(List<String> args) {
   }
   String need(String key) =>
       options[key] ?? (throw FormatException('Missing --$key'));
+  if (report) {
+    return _volumeReport(
+      options,
+      need('archive'),
+      need('memory'),
+      need('volume'),
+      need('work'),
+    );
+  }
   final dir = Directory(need('out'));
   if (advance) {
     final save = File(need('save'));
@@ -176,6 +204,7 @@ Json runBundle(List<String> args) {
         'section_id': plan.request.sectionId,
         'answer_sha256': bytesHash(raw),
         'request_sha256': bytesHash(utf8.encode(plan.request.request)),
+        'manifest_sha256': bytesHash(utf8.encode(files['manifest.json']!)),
         'memory_sha256': memory['sha256'],
         'tokens': ?cost,
       };

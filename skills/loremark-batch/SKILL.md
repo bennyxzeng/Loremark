@@ -30,7 +30,16 @@ Use the requested model and effort. If effort is unspecified, omit the effort fl
 
 ## Series V4
 
-Use [the V4 guide](../../tool/story_v4/README.md) and `skills/loremark-batch/scripts/batch_v4.py` with prepared V4 chapter JSON files in reading order. Check the same provider and usage settings above. Scope each invocation with `--max-calls`, counting each draft and its optional single review. Keep the original inputs, prior timeline, handoffs and the complete private working directory for resume. Review `audit_plan.json` before accepting a large gap. Preserve failed calls and stop on uncertain outcomes. Volume handoffs use the separate V4 briefing commands.
+Use [the V4 guide](../../tool/story_v4/README.md) and `skills/loremark-batch/scripts/batch_v4.py` with prepared chapters in reading order. Default to **one approved volume**. Confirm the actual available window for the provider and model, pass `--window-tokens`, and scope each invocation with `--max-calls`, counting each draft and its optional single review. If the user is running the model, export the private request and wait for their reply. Never launch the client on their behalf in that workflow.
+
+- Stop and tell the user before proceeding on a 3B failure, `suspect_large_gap`, `long_section_red` or `oversized_review`. Inspect the original request and audit plan. Only after confirmation use the specific chapter's acceptance option. A hard limit, rejection, truncation, unknown outcome or failed checksum has no override. Never automatically retry, split, drop questions or switch models. Preserve inputs, handoffs, work files and receipts. After checking quota, resume a saved valid reply without a new call. Resolve unknown charges before explicitly restarting from a clean baseline.
+- Record each gap as a false positive, a missed initial retrieval, or a structural gap. Include the evidence and impact in the review. Keep whole-chapter B off pending the multi-book trial. Log yellow warnings, token observations, trimming, long summaries and extra appointments without stopping.
+- Complete the separate volume briefing, then **always run the local report**. Compare coverage with the intended chapters. Include the optional next opener if available. Summarize replay, outstanding failures, costs, missing counts, review changes, warnings and preview conflicts to the user. Stop at the volume boundary and wait for approval before starting another volume.
+
+```sh
+dart tool/story_v4/series_bundle.dart volume-report --work="$work" --volume="$volume" \
+  --archive="$archive" --memory="$memory" --briefing-dir="$briefing_dir"
+```
 
 ## Series V3
 

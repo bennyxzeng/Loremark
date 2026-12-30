@@ -2,6 +2,7 @@
 
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -138,6 +139,32 @@ class BatchV4Test(unittest.TestCase):
                          token_observation_exceeded=True, main_cause="high_output"))
         self.assertEqual(b["tokens"]["total_tokens"], 95000)
         self.assertNotIn("token_observation_exceeded", b["tokens"])
+        archive = self.work / "archives" / (SECOND + ".json")
+        memory, handoff, usage = (self.root / n for n in ("memory", "briefing", "counts"))
+        batch.save(handoff, dict(schema_version="4.0", section_id=SECOND, macro_situation=[],
+                                 core_cast_anchors=[], active_commitments=[]))
+        batch.save(usage, batch.token_counts("claude", USAGE["usage"]))
+        def local(action, *extra, success=True):
+            command = ["dart", "tool/story_v4/series_bundle.dart", action, "--volume=v1", f"--archive={archive}",
+                       *extra]
+            run = subprocess.run(command, cwd=batch.REPO, capture_output=True)
+            self.assertEqual(run.returncode, 0 if success else 1, run.stderr)
+            return json.loads(run.stdout if success else run.stderr)
+        out = f"--out={self.work / 'briefing'}"
+        local("export-briefing", out)
+        local("commit-briefing", out, f"--answer={handoff}", f"--usage={usage}", f"--save={memory}")
+        args = ["volume-report", f"--memory={memory}", f"--work={self.work}"]
+        summary = local(*args)
+        self.assertEqual(summary["total_tokens"], 203016)
+        self.assertEqual(summary["peak_chapter"]["section_id"], FIRST)
+        self.assertEqual(summary["calls"], dict(draft=2, review=1, briefing=1))
+        self.assertEqual(summary["review_categories"]["relatedOpen"]["change_rate"], 1)
+        self.assertEqual(summary["warnings"][0]["main_cause"], "high_output")
+        self.assertEqual(summary["replay"]["replayed_sections"], 2)
+        receipt = self.work / "calls" / FIRST / "review/reply.json"
+        batch.save(receipt, dict(batch.load(receipt), text="{}"))
+        self.assertIn("Invalid review call", local(*args, success=False)["error"])
+        self.assertEqual(self.ask.call_count, 3)
 
     def test_v03_review_only_pause_and_no_duplicate_draft(self):
         self.chapter(FIRST, ["小兰水手约好明天再见。" + "x" * 45000, "小兰去世。"])

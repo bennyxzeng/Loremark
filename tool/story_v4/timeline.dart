@@ -139,22 +139,7 @@ Json runTimeline(List<String> args) {
       ? readObject(File(need('memory')))
       : null;
   if (command == 'replay' || command == 'rebuild') {
-    final rebuilt = _build(chapters, replay: true);
-    if (jsonEncode(log) != jsonEncode(rebuilt) ||
-        file['snapshot_sha256'] != jsonHash(seriesSnapshot(rebuilt))) {
-      throw const FormatException('Timeline replay mismatch');
-    }
-    final report = <String, dynamic>{
-      'ok': true,
-      'replayed_sections': rebuilt.length,
-      if (memoryFile != null)
-        'replayed_handoffs': checkedHandoffs(
-          memoryFile,
-          file,
-          rebuilt,
-          replay: true,
-        ).length,
-    };
+    final (:report, :rebuilt) = replayTimeline(file, log, memoryFile);
     if (command == 'rebuild') {
       final output = <String, dynamic>{
         'schema_version': timelineVersion,
@@ -226,4 +211,29 @@ Json runTimeline(List<String> args) {
       'card': result,
     },
   };
+}
+
+/// Re-merge the exact same in-memory prefix used by the read-only report.
+({Json report, List<Json> rebuilt}) replayTimeline(
+  Json file,
+  List<Json> log,
+  Json? memoryFile,
+) {
+  final rebuilt = _build(rowsOf(file, 'chapters'), replay: true);
+  if (jsonEncode(log) != jsonEncode(rebuilt) ||
+      file['snapshot_sha256'] != jsonHash(seriesSnapshot(rebuilt))) {
+    throw const FormatException('Timeline replay mismatch');
+  }
+  final report = <String, dynamic>{
+    'ok': true,
+    'replayed_sections': rebuilt.length,
+    if (memoryFile != null)
+      'replayed_handoffs': checkedHandoffs(
+        memoryFile,
+        file,
+        rebuilt,
+        replay: true,
+      ).length,
+  };
+  return (report: report, rebuilt: rebuilt);
 }
