@@ -140,6 +140,40 @@ class BatchV5Test(unittest.TestCase):
         self.assertIn("Complete", self.cli())
         self.assertEqual(self.ask.call_count, 2)
 
+    def test_finder_metadata_does_not_block_setup_resume_or_replay(self):
+        self.work.mkdir()
+        (self.work / ".DS_Store").write_bytes(b"finder")
+        self.assertIn("Paused", self.cli(calls=1))
+        for folder in (self.work / "inputs", self.work / "calls", self.first):
+            (folder / ".DS_Store").write_bytes(b"finder")
+        self.assertIn("Complete", self.cli())
+        self.assertIn("0 new", self.cli(replay=True))
+        self.assertEqual(self.ask.call_count, 2)
+        self.assertEqual([p.read_bytes() for p in self.work.rglob(".DS_Store")], [b"finder"] * 4)
+
+    def test_only_regular_finder_metadata_is_ignored(self):
+        def reject_extras(folder):
+            for name in ("unknown.json", ".other"):
+                extra = folder / name
+                extra.touch()
+                self.cli(expected=1)
+                extra.unlink()
+            finder = folder / ".DS_Store"
+            finder.mkdir()
+            self.cli(expected=1)
+            finder.rmdir()
+            finder.symlink_to(self.inputs / "v2.section-002.json")
+            self.cli(expected=1)
+            finder.unlink()
+
+        self.work.mkdir()
+        reject_extras(self.work)
+        self.OpenAI.assert_not_called()
+        self.cli(calls=1)
+        reject_extras(self.work / "inputs")
+        reject_extras(self.work / "calls")
+        self.assertEqual(self.ask.call_count, 1)
+
     def test_authorization_and_dollar_limits(self):
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
             batch.parse_args(["run", str(self.work), f"--inputs={self.inputs}", "--provider=openai", "--max-calls=1"])

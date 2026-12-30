@@ -80,6 +80,12 @@ def inventory(directory):
     return files
 
 
+def work_names(directory):
+    """Finder can visit a paused batch. Keep links and directories in the checks."""
+    with os.scandir(directory) as entries:
+        return {e.name for e in entries if e.name != ".DS_Store" or not e.is_file(follow_symlinks=False)}
+
+
 def pin_batch(args):
     work = args.work
     manifest, inputs, calls = (safe(work / name) for name in ("batch.json", "inputs", "calls"))
@@ -94,7 +100,7 @@ def pin_batch(args):
         if not manifest.exists():
             if args.max_usd is None:
                 raise ValueError("Set --max-usd for a new WORK.")
-            if any(p.name != ".batch-v5.lock" for p in work.iterdir()):
+            if work_names(work) - {".batch-v5.lock"}:
                 raise ValueError("New batch requires an empty WORK.")
             inputs.mkdir()
             calls.mkdir()
@@ -110,7 +116,7 @@ def pin_batch(args):
     if (pin["version"] != 5 or pin["provider"] != "openai" or pin["model"] != MODEL
             or pin.get("base_sha256") != (digest(base.read_bytes()) if base.exists() else None)
             or pin["chapters"] != inventory(inputs)
-            or set(inputs.iterdir()) != {inputs / c["name"] for c in pin["chapters"]}):
+            or work_names(inputs) != {c["name"] for c in pin["chapters"]}):
         raise ValueError("Changed batch or copied inputs.")
     return digest(manifest.read_bytes())
 
@@ -178,7 +184,7 @@ def dispatch(args, engine, pin):
     calls, story = safe(work / "calls"), safe(work / "story.json")
     index = work / "stages.json"
     stages = load(index)["ids"]
-    if not isinstance(stages, list) or set(stages) != {p.name for p in calls.iterdir()}:
+    if not isinstance(stages, list) or set(stages) != work_names(calls):
         raise ValueError("Missing or unexpected call directory. No automatic retry.")
     seen = set()
     report = args.command == "replay" and args.report
