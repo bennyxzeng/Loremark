@@ -34,13 +34,41 @@ dart tool/story_v4/series_bundle.dart export|check --out=DIR
 dart tool/story_v4/series_bundle.dart export-briefing|commit-briefing
   --archive=ARCHIVE.json --volume=v1 --out=DIR [--memory=PREVIOUS.json]
   [--backfill=f000001,f000002] [--answer=ANSWER.json --save=NEW.json (commit only)]
-All stages: [--provider=NAME --model=ID --window-tokens=N --tokens-per-byte=0.60 --buffer-percent=15]
+All stages: [--provider=NAME --model=ID --window-profiles=FILE] [--window-tokens=N --tokens-per-byte=0.60 --buffer-percent=15]
   [--draft-reserve=32000 --review-reserve=12000 --briefing-reserve=16000 --max-request-bytes=N]
   [--usage=COUNTS.json when submitting a draft, review or briefing]
 ''';
 
 RequestWindow _window(Map<String, String> options) {
   const defaults = RequestWindow();
+  if (options['window-profiles'] case final String path) {
+    final profiles = _object(File(path).readAsBytesSync());
+    final provider = profiles[options['provider']];
+    final profile = provider is Json ? provider[options['model']] : null;
+    if (profile is! Json || profile['window-tokens'] is! int) {
+      throw const FormatException(
+        'No usable window for the selected provider/model',
+      );
+    }
+    checkFields(profile, [
+      'window-tokens',
+      'tokens-per-byte',
+      'buffer-percent',
+      'draft-reserve',
+      'review-reserve',
+      'briefing-reserve',
+      'max-request-bytes',
+    ]);
+    final merged = {...options};
+    for (final e in profile.entries) {
+      require(
+        e.value is num && !options.containsKey(e.key),
+        'Invalid or duplicate window setting ${e.key}',
+      );
+      merged[e.key] = e.value.toString();
+    }
+    options = merged;
+  }
   int number(String key, int fallback) =>
       options[key] == null ? fallback : int.parse(options[key]!);
   return RequestWindow(
@@ -104,6 +132,7 @@ Json runBundle(List<String> args) {
           if (!report) 'out',
           'provider',
           'model',
+          'window-profiles',
           'window-tokens',
           'tokens-per-byte',
           'buffer-percent',

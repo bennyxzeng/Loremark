@@ -185,6 +185,16 @@ class BatchV4Test(unittest.TestCase):
         self.preflight.assert_not_called()
         self.ask.assert_not_called()
 
+    def test_v03_window_profiles_match_provider_and_model_and_are_pinned(self):
+        profile = self.root / "windows.json"
+        batch.save(profile, {"claude": {"other": {"window-tokens": 200000},
+                                       batch.claude_print.MODEL: {"window-tokens": 33000}}})
+        output = self.cli(f"--window-profiles={profile}", start=True, expected=1)
+        self.assertIn("window_tokens=33000", output)
+        batch.save(profile, {"claude": {batch.claude_print.MODEL: {"window-tokens": 200000}}})
+        self.assertIn("Changed inputs", self.cli(expected=1))
+        self.ask.assert_not_called()
+
     def test_v03_provider_limit_is_fatal_even_with_complete_json(self):
         self.ask.return_value = PLAIN, dict(USAGE, stop_reason="max_tokens")
         self.assertIn("max_tokens", self.cli(start=True, expected=1))
@@ -289,11 +299,28 @@ class BatchV4Test(unittest.TestCase):
         self.assertEqual(self.ask.call_count, 2)
 
     def test_quota_warning_keeps_answer_and_resume_never_bills_again(self):
-        self.ask.side_effect = batch.claude_print.UsageWarning(PLAIN, USAGE)
+        usage = {"usage": {"input_tokens": 78000, "output_tokens": 30000}}
+        self.ask.side_effect = batch.claude_print.UsageWarning(PLAIN, usage)
         self.assertIn("warning", self.cli(start=True, expected=1))
         self.assertFalse(self.archive.exists())
+        receipt = batch.load(self.work / "calls" / FIRST / "draft/reply.json")
+        self.assertTrue(receipt["token_observation_exceeded"])
+        self.assertEqual(receipt["main_cause"], "high_output")
         self.assertIn("Complete", self.cli())
         self.ask.assert_called_once()
+
+    def test_v05_changed_draft_call_while_review_in_flight_stops_before_commit(self):
+        def transport(prompt, *, model, effort, timeout):
+            if "NEW_SECTION" in prompt:
+                return DISPUTE, USAGE
+            receipt = self.work / "calls" / FIRST / "draft/reply.json"
+            batch.save(receipt, dict(batch.load(receipt), text=PLAIN))
+            return REVIEW, USAGE
+        self.ask.side_effect = transport
+        self.assertIn("Saved response", self.cli(start=True, expected=1, limit=2))
+        self.assertFalse(self.archive.exists())
+        self.cli(expected=1)
+        self.assertEqual(self.ask.call_count, 2)
 
     def test_uncertain_never_retries(self):
         self.ask.side_effect = RuntimeError("timeout")

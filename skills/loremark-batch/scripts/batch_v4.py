@@ -51,6 +51,7 @@ def parse_args(argv):
     parser.add_argument("--memory", type=Path, help="prior checked V4 handoffs")
     parser.add_argument("--soft-bytes", type=int)
     parser.add_argument("--max-request-bytes", type=int)
+    parser.add_argument("--window-profiles", type=Path)
     for key in WINDOW_KEYS:
         parser.add_argument("--" + key, type=float if key == "tokens-per-byte" else int)
     parser.add_argument("--pause-on-large-gap", action="store_true", default=None)
@@ -106,6 +107,7 @@ def settings(args, previous):
             window[key] = value
     pin = dict(version=4, work=str(args.work), provider=args.provider, model=model, effort=effort, chapters=chapters,
                window=window,
+               profiles=fingerprint(args.window_profiles or (previous.get("profiles") or {}).get("path")),
                archive=fingerprint(args.archive or (previous.get("archive") or {}).get("path")),
                memory=fingerprint(args.memory or (previous.get("memory") or {}).get("path")),
                soft_bytes=args.soft_bytes or previous.get("soft_bytes"),
@@ -221,6 +223,19 @@ class Batch:
                 save(reply, dict(stats, text=text))
                 self.log("stopped", reason="invalid_usage", **fields)
                 raise
+            if tokens["total_tokens"] > 100000:
+                # Log the observation even if a usage warning stops the turn
+                # before Dart can attach it to a committed chapter.
+                bg = fields["background_bytes"]
+                if tokens["output_tokens"] >= 20000:
+                    cause = "high_output"
+                elif stage == "review":
+                    cause = "large_review"
+                elif bg > 45000 or bg > fields["section_bytes"]:
+                    cause = "large_background"
+                else:
+                    cause = "long_section"
+                stats.update(token_observation_exceeded=True, main_cause=cause)
             save(reply, dict(stats, text=text, tokens=tokens))
             self.log("response", **tokens, **stats)
             if warning:
@@ -254,12 +269,14 @@ class Batch:
             output = safe(self.work / "archives" / f"{section}.json")
             options = {"out": bundle, "save": output, "chapter": item["path"], "archive": archive,
                        "memory": (self.pin["memory"] or {}).get("path"),
+                       "window-profiles": (self.pin["profiles"] or {}).get("path"),
                        "soft-bytes": self.pin["soft_bytes"], "max-request-bytes": self.pin["max_request_bytes"],
                        "provider": self.pin["provider"], "model": self.pin["model"], **self.pin["window"]}
             # Later inputs or the preceding output may have been edited
             # while a previous chapter's model calls were in flight.
             if (digest(safe(Path(item["path"])).read_bytes()) != item["sha256"]
                     or (archive and digest(safe(Path(archive)).read_bytes()) != expected)
+                    or fingerprint(options["window-profiles"]) != self.pin["profiles"]
                     or fingerprint(options["memory"]) != self.pin["memory"]):
                 raise ValueError("Chapter inputs or baseline changed during the batch.")
             pause = self.pin["pause_on_large_gap"]
@@ -284,6 +301,9 @@ class Batch:
                 answer = self.turn(folder, status)
                 if not answer:
                     return
+                # The draft receipt may have changed while A+ was in flight.
+                if stage == "review":
+                    self.verify_response(section, "draft", load(folder / "manifest.json"))
                 opts = dict(options)
                 opts["review" if stage == "review" else "answer"] = answer
                 opts["usage"] = answer.with_name("reply.json")

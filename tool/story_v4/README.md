@@ -224,6 +224,12 @@ dart analyze lib/story_v4 tool/story_v4 test/story_v4
 
 正文按各段原始 UTF-8 字节合计，超过 100000 B 提醒，超过 150000 B 或估算达到安全输入线的 90% 为红牌。A+ 超过 20 题或 40000 B 报警。Python 批处理在红牌、超大复核和大缺口时默认暂停。人工核查后在 resume 中分别按章给出 `--accept-long-section=SECTION`、`--accept-oversized-review=SECTION` 或 `--accept-large-gap=SECTION`。手工导出时检查返回的 window 与 warnings。输出截断保留现场并停机，不自动重试。旧版未完成的工作包缺少窗口配置，勿混用新版回填或重复发送已计费请求。
 
+若有多个服务或模型，可以把核实过的参数统一放到私有 JSON 文件，Dart 和批处理均支持 `--window-profiles=FILE`。按 provider 和 model 精确取值，找不到、重复指定同一项或批次续跑时文件发生变化均停止。下面的数值只演示格式。
+
+```json
+{"codex":{"example-model":{"window-tokens":128000,"draft-reserve":30000,"tokens-per-byte":0.6}}}
+```
+
 ### 费用和校准数据
 
 批处理的 response 按调用记录四笔互斥计数，committed 记录每章汇总以及各阶段告警。Claude 的 input_tokens 已排除缓存，其他两个客户端从输入减去缓存读写，输出已包含思考。同一份答复在恢复时只记复用。单章或单次调用超过 100000 时标出 `token_observation_exceeded` 和估计主因。先看输出是否达到 20000，再看复核包大小、背景和正文大小，不据此停机。
