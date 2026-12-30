@@ -156,12 +156,16 @@ def usage_report(calls):
         def values(key):
             return [r[key] for r in rows]
 
+        corrections = sum(r["id"].endswith(".repair") for r in rows)
+        reasoning = values("reasoning_output_tokens")
         return dict(
-            calls=len(rows), corrections=sum(r["id"].endswith(".repair") for r in rows),
+            calls=len(rows), passages=len(rows) - corrections, corrections=corrections,
             sections=len({r["id"].split(".p")[0] for r in rows}),
             input_tokens=sum(values("input_tokens")), cached_input_tokens=sum(values("cached_input_tokens")),
+            reasoning_output_tokens=None if None in reasoning else sum(reasoning),
             output_tokens=sum(values("output_tokens")), total_tokens=sum(values("total_tokens")),
             max_input_tokens=max(values("input_tokens")), max_request_tokens=max(values("total_tokens")),
+            max_preflight_bound=max(values("preflight_bound")),
             max_background_bytes=max(values("background_bytes")),
             usd_upper_estimate=sum(r["input_tokens"] + 4 * r["output_tokens"] for r in rows) / UNITS_PER_USD,
         )
@@ -261,7 +265,8 @@ def dispatch(args, engine, pin):
         total, units = check_usage(data["metadata"], reserve)
         if report:
             usage = data["metadata"]["usage"]
-            receipts.append(dict(id=key, background_bytes=task["background_bytes"], **{
+            receipts.append(dict(id=key, background_bytes=task["background_bytes"], preflight_bound=upper + reserve,
+                                 reasoning_output_tokens=usage.get("reasoning_output_tokens"), **{
                 field: usage[field] for field in ("input_tokens", "cached_input_tokens", "output_tokens", "total_tokens")
             }))
         spent += units

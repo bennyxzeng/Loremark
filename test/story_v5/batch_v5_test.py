@@ -249,12 +249,27 @@ class BatchV5Test(unittest.TestCase):
         self.assertIn("0 new", self.cli(replay=True))
         stats = json.loads(self.cli(replay=True, report=True))
         self.assertEqual(stats["total"]["corrections"], 1)
+        self.assertEqual(stats["total"]["passages"], 2)
+        self.assertEqual(stats["total"]["calls"], 3)
+        self.assertEqual(stats["total"]["reasoning_output_tokens"], 3000)
+        self.assertLessEqual(stats["total"]["max_preflight_bound"], 100000)
+        self.assertGreater(stats["total"]["max_preflight_bound"], 24096)
         self.assertEqual(stats["total"]["sections"], 2)
         self.assertEqual(stats["volumes"]["v2"]["total_tokens"], 14000)
         self.assertEqual(stats["total"]["max_request_tokens"], 7000)
         self.assertEqual(stats["total"]["cached_input_tokens"], 6000)
         self.assertEqual(stats["total"]["usd_upper_estimate"], 0.12)
         self.assertEqual(self.ask.call_count, 3)
+
+    def test_optional_reasoning_breakdown_does_not_silently_report_zero(self):
+        usage = dict(USAGE)
+        del usage["reasoning_output_tokens"]
+        self.ask.return_value = ('{}', {"usage": usage})
+        self.cli()
+        stats = json.loads(self.cli(replay=True, report=True))
+        self.assertIsNone(stats["total"]["reasoning_output_tokens"])
+        self.assertEqual(stats["total"]["output_tokens"], 6000)
+        self.assertEqual(stats["total"]["total_tokens"], 14000)
 
 
 if __name__ == "__main__":
