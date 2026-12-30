@@ -1,6 +1,6 @@
 # V4 本地故事时间轴、人物卡与章节背景
 
-`timeline.dart` 用手写事件验证故事时间、段落可见性和人物卡。`series_bundle.dart` 导出章前背景和初稿请求，试合并模拟回答，并按卷导出和提交交接。下文的 Dart 命令在本地运行，只接受 `schema_version: "4.0"`，无需 V3 旧档、模型或 EPUB。
+`timeline.dart` 用手写事件验证故事时间、段落可见性和人物卡。`series_bundle.dart` 导出章前背景和初稿请求，试合并模拟回答，并按卷导出和提交交接。`chapters.dart` 从 EPUB 取出章节原文，见[从 EPUB 取章节](#从-epub-取章节)。下文的 Dart 命令在本地运行，不调用模型，也无需 V3 旧档。除 `chapters.dart` 外只接受 `schema_version: "4.0"` 的输入。
 
 ## 运行示例
 
@@ -61,6 +61,21 @@ dart "$bundle" check --archive="$archive" --section=v2.section-002 --out="$work/
 ```json
 {"schema_version":"4.0","section_id":"v3.section-001","paragraphs":{"p0001":"小岚收起了海图。"}}
 ```
+
+### 从 EPUB 取章节
+
+不要手写或临时转换上面的章节文件。先列出目录，再按卷号取出需要的章节。
+
+```sh
+chapters=tool/story_v4/chapters.dart
+dart "$chapters" --epub="$epub"
+dart "$chapters" --epub="$epub" --volume=v1 --sections=003,004 --out="$inputs"
+```
+
+- 第一条命令只列目录，标出正文、特典、插图和无法读取的章节。第二条写出 `v1.section-003.json` 等文件，返回路径、段数、正文字节，以及略去的图片和取文提示。
+- 省略 `--sections` 时取本卷全部正篇，跳过插图、后记和特典。章节号以目录为准，可能与纸书章号不同。
+- 取文规则与 V3 相同，段号也一致。文件含小说原文，请放在 `.scratch/` 下的私有目录。
+- 重复执行时保留相同的文件。目标位置已有不同内容时报错，整批都不写入。
 
 ### 提要和关键经历的输入
 
@@ -168,7 +183,7 @@ cmp "$work/extended.json" "$work/rebuilt.json"
 
 ### 批处理
 
-[batch_v4.py](../../skills/loremark-batch/scripts/batch_v4.py) 使用相同的 `advance`。每次运行按阅读顺序传入同一卷的一个或多个 `--chapter`，需要时指定上一份 `--archive` 和 `--memory`。卷末用 10-3 单独交接。下列命令会发送原文给指定服务，只在已授权、核对账户与额度后使用。
+[batch_v4.py](../../skills/loremark-batch/scripts/batch_v4.py) 使用相同的 `advance`。先[从 EPUB 取章节](#从-epub-取章节)，每次运行按阅读顺序传入同一卷的一个或多个 `--chapter`，需要时指定上一份 `--archive` 和 `--memory`。卷末用 10-3 单独交接。下列命令会发送原文给指定服务，只在已授权、核对账户与额度后使用。
 
 ```sh
 batch=skills/loremark-batch/scripts/batch_v4.py

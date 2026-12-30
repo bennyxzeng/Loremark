@@ -30,7 +30,19 @@ Use the requested model and effort. If effort is unspecified, omit the effort fl
 
 ## Series V4
 
-Use [the V4 guide](../../tool/story_v4/README.md) and `skills/loremark-batch/scripts/batch_v4.py` with prepared chapters in reading order. Default to **one approved volume**. Confirm the actual available window for the provider and model, pass `--window-tokens`, and scope each invocation with `--max-calls`, counting each draft and its optional single review. If the user is running the model, export the private request and wait for their reply. Never launch the client on their behalf in that workflow.
+Use [the V4 guide](../../tool/story_v4/README.md) and `skills/loremark-batch/scripts/batch_v4.py`. The batch reads chapter files, not an EPUB, so cut them from the user's book first. Never hand-write or convert chapter text yourself.
+
+```sh
+dart tool/story_v4/chapters.dart --epub="$epub"   # list section numbers
+dart tool/story_v4/chapters.dart --epub="$epub" --volume=v1 --sections=003,004 --out="$inputs"
+python3 skills/loremark-batch/scripts/batch_v4.py run "$work" --chapter="$inputs/v1.section-003.json" \
+  --archive="$archive" --window-tokens="$window" --provider="$provider" --subscription-checked \
+  --max-calls=2 --pause-on-large-gap
+```
+
+Keep `$inputs` and `$work` in new directories under ignored `.scratch/loremark-v4/`. Match the user's chapter to the listed title, since section numbers can differ from printed chapter numbers. Pass `--chapter` once per chapter in reading order. Omit `--archive` only for the first chapter of a new series. Otherwise use the latest file in the previous run's `archives/`, plus `--memory` after a volume briefing. Start a new `$work` after any prompt or rule change.
+
+Default to **one approved volume**. Confirm the actual available window for the provider and model, pass `--window-tokens`, and scope each invocation with `--max-calls`, counting each draft and its optional single review. If the user is running the model, export the private request and wait for their reply. Never launch the client on their behalf in that workflow.
 
 - Stop and tell the user before proceeding on a 3B failure, `suspect_large_gap`, `long_section_red` or `oversized_review`. Inspect the original request and audit plan. Only after confirmation use the specific chapter's acceptance option. A hard limit, rejection, truncation, unknown outcome or failed checksum has no override. Never automatically retry, split, drop questions or switch models. Preserve inputs, handoffs, work files and receipts. After checking quota, resume a saved valid reply without a new call. Resolve unknown charges before explicitly restarting from a clean baseline.
 - Record each gap as a false positive, a missed initial retrieval, or a structural gap. Include the evidence and impact in the review. Keep whole-chapter B off pending the multi-book trial. Log yellow warnings, token observations, trimming, long summaries and extra appointments without stopping.
