@@ -223,3 +223,15 @@ dart analyze lib/story_v4 tool/story_v4 test/story_v4
 按所选账户和模型核实实际窗口，导出和回填沿用同一组参数。用 `--provider`、`--model` 和 `--window-tokens` 记录本次配置。默认 160000 是本地预算假设，无法探测账户实际窗口。初稿、复核、交接分别用 `--draft-reserve=32000`、`--review-reserve=12000`、`--briefing-reserve=16000` 预留输出和思考。完整请求按 `--tokens-per-byte=0.60` 向上取整，须放进扣除预留再扣 `--buffer-percent=15` 的空间。估算仅用于发送前检查。超出窗口或另设的字节上限会停止，不能用放行参数绕过。
 
 正文按各段原始 UTF-8 字节合计，超过 100000 B 提醒，超过 150000 B 或估算达到安全输入线的 90% 为红牌。A+ 超过 20 题或 40000 B 报警。Python 批处理在红牌、超大复核和大缺口时默认暂停。人工核查后在 resume 中分别按章给出 `--accept-long-section=SECTION`、`--accept-oversized-review=SECTION` 或 `--accept-large-gap=SECTION`。手工导出时检查返回的 window 与 warnings。输出截断保留现场并停机，不自动重试。旧版未完成的工作包缺少窗口配置，勿混用新版回填或重复发送已计费请求。
+
+### 费用和校准数据
+
+批处理的 response 按调用记录四笔互斥计数，committed 记录每章汇总以及各阶段告警。Claude 的 input_tokens 已排除缓存，其他两个客户端从输入减去缓存读写，输出已包含思考。同一份答复在恢复时只记复用。单章或单次调用超过 100000 时标出 `token_observation_exceeded` 和估计主因。先看输出是否达到 20000，再看复核包大小、背景和正文大小，不据此停机。
+
+手动运行时，回填初稿、复核或交接各自可加 `--usage=counts.json`，每次只写本次调用的四项实际值。例如下方模拟数据合计 95000。缺少准确计数时省略此参数。交接结果的费用收据与工作包放在一起，不改写时间轴或交接历史。
+
+```json
+{"uncached_input_tokens":50000,"cache_write_tokens":5000,"cache_read_tokens":20000,"output_tokens":20000}
+```
+
+`audit_plan.json` 的 trimming 记录被降载移除的 ID 和原因，以及其中实际进入冷库复核题的 ID。未入选或重复命中不计。quote_corrections 只记录普通初稿证据中同段唯一匹配的空白和引号差异，至少 6 字，保存原文连续片段。姓名、身份、安危、时期、变更和复核证据仍逐字核验。禁止移段、模糊改字或提前揭晓。

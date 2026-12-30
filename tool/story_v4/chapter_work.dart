@@ -12,7 +12,9 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
   );
   final pin = options['stage-sha256'];
   require(
-    pin == null || draftPath != null || reviewPath != null,
+    (pin == null && !options.containsKey('usage')) ||
+        draftPath != null ||
+        reviewPath != null,
     'Missing answer for stage',
   );
   final fresh = !dir.existsSync();
@@ -99,7 +101,11 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
   final finalDir = Directory('${dir.path}/final');
   final processed = save.existsSync() || finalDir.existsSync();
   try {
-    final draft = draftStage.answer(draftPath, draftPath != null ? pin : null);
+    final draft = draftStage.answer(
+      draftPath,
+      draftPath != null ? pin : null,
+      options['usage'],
+    );
     if (draft == null) {
       require(
         !processed &&
@@ -125,14 +131,22 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
       'review_bytes': plan['review_bytes'],
       'review_window': ?plan['review_window'],
       'warnings': plan['warnings'],
+      'trimming': plan['trimming'],
+      'quote_corrections': plan['quote_corrections'],
+      'draft_tokens': ?draftStage.bill?.observed(
+        section: common['section_bytes'],
+        background: common['background_bytes'],
+      ),
     });
     final chain = <String, dynamic>{
       ...common,
       'draft_stage_sha256': draftStage.hash,
       'draft_sha256': draftStage.answerHash,
+      'draft_tokens': ?draftStage.bill?.counts,
       'audit_sha256': jsonHash(plan),
     };
     Json? review;
+    Tokens? total = draftStage.bill;
     if (audit.issues.isNotEmpty) {
       if (plan['suspect_large_gap'] &&
           options.containsKey('pause-on-large-gap') &&
@@ -160,7 +174,11 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
         'Missing review export',
       );
       stage.exportOrVerify();
-      review = stage.answer(reviewPath, reviewPath != null ? pin : null);
+      review = stage.answer(
+        reviewPath,
+        reviewPath != null ? pin : null,
+        options['usage'],
+      );
       if (review == null) {
         require(!processed, 'Missing review receipt');
         return {...output, ...stage.pending};
@@ -168,7 +186,12 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
       chain.addAll({
         'review_stage_sha256': stage.hash,
         'review_sha256': stage.answerHash,
+        'review_tokens': ?stage.bill?.counts,
       });
+      total = total == null || stage.bill == null ? null : total + stage.bill!;
+      output['review_tokens'] = stage.bill?.observed(
+        review: plan['review_bytes'],
+      );
     } else {
       require(
         !reviewDir.existsSync() && reviewPath == null,
@@ -206,6 +229,12 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
     }
     return {
       ...output,
+      'review_request_bytes': plan['review_bytes'],
+      'tokens': ?total?.observed(
+        section: common['section_bytes'],
+        background: common['background_bytes'],
+        review: plan['review_bytes'],
+      ),
       'next': 'done',
       'archive': save.path,
       'sha256': result['sha256'],
@@ -216,6 +245,20 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
     _verifyOrPublish(stopped, {'error': e.toString(), 'automatic_retries': 0});
     throw FormatException('Stopped at ${dir.path}: $e');
   }
+}
+
+Tokens? _usageFor(String? path, List<int> answer, {String? stage}) {
+  if (path == null) return null;
+  final data = _object(File(path).readAsBytesSync());
+  if (data.containsKey('tokens')) {
+    require(
+      data['stage_sha256'] == stage &&
+          data['answer_sha256'] == bytesHash(answer),
+      'Usage belongs to a different answer',
+    );
+    return Tokens.parse(data['tokens']);
+  }
+  return Tokens.parse(data);
 }
 
 Json _object(List<int> bytes) {
@@ -277,6 +320,7 @@ class _Stage {
     'schema': schema,
   });
   String? answerHash;
+  Tokens? bill;
 
   Json get pending => {
     'next': manifest['stage'],
@@ -298,15 +342,19 @@ class _Stage {
     }
   }
 
-  Json? answer(String? path, String? expectedStage) {
+  Json? answer(String? path, String? expectedStage, String? usage) {
     require(
       expectedStage == null || expectedStage == hash,
       'Stale answer stage',
     );
     final reply = Directory('${dir.path}/reply');
     final incoming = path == null ? null : File(path).readAsBytesSync();
+    final supplied = incoming == null
+        ? null
+        : _usageFor(usage, incoming, stage: hash);
     if (!reply.existsSync()) {
       if (incoming == null) return null;
+      bill = supplied;
       final tmp = dir.createTempSync('.reply-');
       try {
         File('${tmp.path}/answer.raw').writeAsBytesSync(incoming, flush: true);
@@ -318,6 +366,13 @@ class _Stage {
       }
     }
     final bytes = File('${reply.path}/answer.raw').readAsBytesSync();
+    final saved = readObject(File('${reply.path}/receipt.json'));
+    if (saved.containsKey('tokens')) bill = Tokens.parse(saved['tokens']);
+    require(
+      supplied == null ||
+          jsonEncode(supplied.counts) == jsonEncode(bill?.counts),
+      'Stored token counts changed',
+    );
     _verifyBundle(reply, {'receipt.json': jsonEncode(_receipt(bytes))});
     answerHash = bytesHash(bytes);
     require(
@@ -330,5 +385,6 @@ class _Stage {
   Json _receipt(List<int> bytes) => {
     'stage_sha256': hash,
     'answer_sha256': bytesHash(bytes),
+    'tokens': ?bill?.counts,
   };
 }

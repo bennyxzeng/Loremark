@@ -23,6 +23,25 @@ REPO = Path(__file__).resolve().parents[3]
 WINDOW_KEYS = ("window-tokens", "draft-reserve", "review-reserve", "buffer-percent", "tokens-per-byte")
 
 
+def token_counts(provider, usage):
+    """Claude reports cache traffic separately. The other CLIs include it in input."""
+    incoming, output = usage["input_tokens"], usage["output_tokens"]
+    if provider == "claude":
+        written = usage.get("cache_creation_input_tokens", 0)
+        read = usage.get("cache_read_input_tokens", 0)
+    else:
+        written = usage.get("cache_write_input_tokens", 0)
+        read = usage.get("cached_input_tokens", usage.get("cache_read_tokens", 0))
+        incoming -= written + read
+    result = dict(uncached_input_tokens=incoming, cache_write_tokens=written,
+                  cache_read_tokens=read, output_tokens=output)
+    total = sum(result.values())
+    if (any(type(n) is not int or n < 0 for n in result.values())
+            or usage.get("total_tokens", total) != total):
+        raise ValueError("Inconsistent CLI token counts. Inspect the saved response.")
+    return dict(result, total_tokens=total)
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("command", choices=("run", "resume"))
@@ -134,7 +153,9 @@ class Batch:
         request = safe(folder / "request.txt").read_bytes()
         if digest(request) != status["request_sha256"]:
             raise ValueError("Modified request.")
-        fields = {key: status[key] for key in ("section_id", "stage_sha256", "request_sha256", "request_bytes")}
+        fields = {key: status[key] for key in ("section_id", "stage_sha256", "request_sha256", "request_bytes",
+                                              "section_bytes", "background_bytes")}
+        fields["review_request_bytes"] = status.get("review_bytes", 0)
         fields["stage"] = stage
         # Keep call markers independent of Dart's regenerable bundle.
         call = safe(self.work / "calls" / section / stage)
@@ -145,6 +166,7 @@ class Batch:
         if reply.exists():
             receipt = load(reply)
             if (load(marker) != fields or any(receipt[k] != v for k, v in fields.items())
+                    or receipt["tokens"] != token_counts(self.pin["provider"], receipt["metadata"]["usage"])
                     or digest(receipt["text"].encode()) != receipt["answer_sha256"]):
                 raise ValueError("Reply checksum or stage mismatch.")
             self.log("reuse", **fields)
@@ -193,14 +215,14 @@ class Batch:
                 raise
             stats = dict(fields, answer_sha256=digest(text.encode()), answer_bytes=len(text.encode()),
                          elapsed_s=time.monotonic() - started, warning=bool(warning), metadata=metadata)
-            save(reply, dict(stats, text=text))
-            usage = metadata["usage"]
-            total = usage["input_tokens"] + usage["output_tokens"]
-            if self.pin["provider"] == "claude":
-                total += usage.get("cache_read_input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
-            else:
-                total = usage.get("total_tokens", total)
-            self.log("response", total_tokens=total, **stats)
+            try:
+                tokens = token_counts(self.pin["provider"], metadata["usage"])
+            except (ValueError, KeyError, TypeError):
+                save(reply, dict(stats, text=text))
+                self.log("stopped", reason="invalid_usage", **fields)
+                raise
+            save(reply, dict(stats, text=text, tokens=tokens))
+            self.log("response", **tokens, **stats)
             if warning:
                 raise warning
         raw = text.encode()
@@ -215,6 +237,8 @@ class Batch:
         marker = load(call / "calling.json")
         answer_hash = binding[f"{stage}_sha256"]
         if (any(receipt[k] != v for k, v in marker.items())
+                or receipt["tokens"] != token_counts(self.pin["provider"], receipt["metadata"]["usage"])
+                or receipt["tokens"] != binding[f"{stage}_tokens"]
                 or receipt["answer_sha256"] != answer_hash
                 or digest(receipt["text"].encode()) != answer_hash
                 or digest(safe(call / "answer.raw").read_bytes()) != answer_hash
@@ -262,6 +286,7 @@ class Batch:
                     return
                 opts = dict(options)
                 opts["review" if stage == "review" else "answer"] = answer
+                opts["usage"] = answer.with_name("reply.json")
                 opts["stage-sha256"] = status["stage_sha256"]
                 status = dart(opts, pause)
             # This also runs after a crash between Dart publishing the
@@ -275,6 +300,9 @@ class Batch:
                     raise ValueError("Committed archive changed.")
             else:
                 self.log("committed", **status)
+                if status.get("tokens", {}).get("token_observation_exceeded"):
+                    print(f"Warning · {section} · token_observation_exceeded · "
+                          f"{status['tokens']['total_tokens']} · {status['tokens']['main_cause']}")
                 save(commit, status)
             archive = output
             expected = digest(output.read_bytes())

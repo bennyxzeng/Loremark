@@ -58,6 +58,35 @@ void main() {
     paragraphs: next.paragraphs,
   );
   ChapterAudit audit() => auditChapter(request(), compact(next));
+  test(
+    'V02 restore only a unique literal quote in the cited draft paragraph',
+    () {
+      next = Chapter(next.id, ['白帆说「今天  要去远航」。', '白帆留在码头。'])
+        ..scene('c001', 1, 2);
+      final pair = next.draft['scenes'].single['evidence'].single;
+      pair[1] = '白帆说“今天要去远航”';
+      final checked = audit();
+      expect(checked.plan['quote_corrections'], hasLength(1));
+      expect(
+        checked
+            .finish()
+            .chapter['draft']['scenes']
+            .single['evidence']
+            .single
+            .last,
+        '白帆说「今天  要去远航」',
+      );
+      expect(pair[1], '白帆说“今天要去远航”');
+      pair[0] = p(2);
+      expect(audit, throwsFormatException);
+      pair[0] = p(1);
+      pair[1] = '白帆说“今天不要去远航”';
+      expect(audit, throwsFormatException);
+      pair[1] = '白帆说“今天要去远航”';
+      next.lines[0] *= 2;
+      expect(audit, throwsFormatException);
+    },
+  );
   void disputes() {
     next
       ..person('li', '阿黎', 1)

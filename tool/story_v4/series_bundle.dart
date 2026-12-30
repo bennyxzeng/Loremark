@@ -7,6 +7,7 @@ import 'package:loremark/story_v4/chapter_memory.dart';
 import 'package:loremark/story_v4/chapter_request.dart';
 import 'package:loremark/story_v4/compact_codec.dart';
 import 'package:loremark/story_v4/context_retriever.dart';
+import 'package:loremark/story_v4/cost.dart';
 import 'package:loremark/story_v4/era_timeline.dart';
 import 'package:loremark/story_v4/request_window.dart';
 import 'package:loremark/story_v4/series_files.dart';
@@ -28,6 +29,7 @@ dart tool/story_v4/series_bundle.dart export-briefing|commit-briefing
   [--backfill=f000001,f000002] [--answer=ANSWER.json --save=NEW.json (commit only)]
 All stages: [--provider=NAME --model=ID --window-tokens=N --tokens-per-byte=0.60 --buffer-percent=15]
   [--draft-reserve=32000 --review-reserve=12000 --briefing-reserve=16000 --max-request-bytes=N]
+  [--usage=COUNTS.json when submitting a draft, review or briefing]
 ''';
 
 RequestWindow _window(Map<String, String> options) {
@@ -106,6 +108,7 @@ Json runBundle(List<String> args) {
           ],
           if (check || commit || advance) 'answer',
           if (commit || advance) 'save',
+          if (commit || advance) 'usage',
           if (advance) ...['review', 'stage-sha256'],
         }.contains(m[1]) ||
         options.containsKey(m[1])) {
@@ -165,12 +168,30 @@ Json runBundle(List<String> args) {
       _verifyBundle(dir, files);
       final answer = _object(raw);
       final memory = plan.commit(answer);
-      writeArchive(save!, memory);
+      final cost = _usageFor(
+        options['usage'],
+        raw,
+      )?.observed(background: byteCount(plan.request.request));
+      final receipt = {
+        'section_id': plan.request.sectionId,
+        'answer_sha256': bytesHash(raw),
+        'request_sha256': bytesHash(utf8.encode(plan.request.request)),
+        'memory_sha256': memory['sha256'],
+        'tokens': ?cost,
+      };
+      withFileLock(save!, () {
+        _verifyOrPublish(File('${dir.path}/receipt.json'), {
+          ...receipt,
+          'sha256': jsonHash(receipt),
+        });
+        publishArchive(save, memory);
+      });
       return {
         'ok': true,
         'memory': save.path,
         'section_id': plan.request.sectionId,
         'stats': rowsOf(memory, 'handoffs').last['stats'],
+        'tokens': ?cost,
       };
     } on Object catch (e) {
       if (raw == null || !dir.existsSync()) rethrow;

@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:loremark/story_v4/chapter_audit.dart';
+import 'package:loremark/story_v4/chapter_request.dart';
 import 'package:loremark/story_v4/context_retriever.dart';
 import 'package:loremark/story_v4/series_model.dart';
 
@@ -57,7 +59,9 @@ void main() {
           ];
           pact(filler, 'pact$i', id, '旧约$v-$i');
         }
-        filler.commit(log);
+        final term = '琥珀罗盘${String.fromCharCode(0x5100 + v)}';
+        filler.draft['scenes'].first['hooks'] = [term];
+        final scene = filler.commit(log).idMap['scene1']!;
         final ctx = chapterContext(
           sections: log,
           sectionId: 'v${v + 1}.section-001',
@@ -70,12 +74,32 @@ void main() {
         expect(jsonDecode(ctx.text)['recent_scenes'], hasLength(2));
         expect(ctx.text, isNot(contains('旧约')));
         expect(ctx.metrics['selected_bytes'], byteCount(ctx.text));
+        final probe = Chapter('v${v + 1}.section-001', ['小岚取出$term。'])
+          ..scene('c001', 1, 1)['hooks'] = [term];
+        final tight = chapterRequest(
+          sections: log,
+          sectionId: probe.id,
+          paragraphs: probe.paragraphs,
+          softBytes: 1,
+        );
+        expect(tight.context.visibleIds, containsAll(ctx.visibleIds));
+        final audit = auditChapter(tight, compact(probe));
+        final trimming = audit.plan['trimming'];
+        expect(trimming['removed'], contains(scene));
+        expect(trimming['recalled'], contains(scene));
+        expect(trimming['recalled_count'], lessThanOrEqualTo(2));
+        audit.finish({
+          'decisions': [
+            for (final q in audit.issues) [q['id'], 'keep', null],
+          ],
+        });
         reports.add({
           'volumes': v,
           'old_scenes': v * 24,
           'old_relationships': v * 24,
           'bytes': byteCount(ctx.text),
           'visible': ctx.visibleIds.length,
+          'trimming': trimming,
         });
       }
       expect(reports.last['bytes'], lessThan(reports.first['bytes'] + 50));

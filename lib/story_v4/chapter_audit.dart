@@ -4,6 +4,7 @@ import 'dart:math';
 import 'chapter_request.dart';
 import 'compact_codec.dart';
 import 'context_retriever.dart';
+import 'draft_quotes.dart';
 import 'era_timeline.dart';
 import 'series_files.dart';
 import 'series_merge.dart';
@@ -43,6 +44,7 @@ class ChapterAudit {
   final _issues = <Json>[];
   final _search = <Json>[];
   final _gap = <String, dynamic>{};
+  final _corrections = <Json>[];
   List<Json> get issues => List.unmodifiable(_issues);
   String _ref(String id) => _local[id] ?? id;
 
@@ -50,7 +52,14 @@ class ChapterAudit {
     'schema_version': timelineVersion,
     'section_id': _source.sectionId,
     'path': issues.isEmpty ? 'A' : 'A+',
-    'warnings': _trial.warnings,
+    'warnings': [
+      ..._trial.warnings,
+      if (_input.metrics['trimmed'].isNotEmpty) {'kind': 'background_trimmed'},
+      if (_input.metrics['over_budget_bytes'] > 0)
+        {'kind': 'background_over_budget'},
+    ],
+    'trimming': _trimming(),
+    'quote_corrections': _corrections,
     'cold_search': _search,
     'gap': _gap,
     'suspect_large_gap':
@@ -61,6 +70,28 @@ class ChapterAudit {
     'review_bytes': byteCount(request),
     if (issues.isNotEmpty) 'review_window': reviewWindow,
   };
+
+  Json _trimming() {
+    final metrics = _input.metrics;
+    final candidates = metrics['candidates'] as Json;
+    final removed = {
+      for (final e in candidates.entries)
+        if (e.value['display'] == 'omitted' &&
+            metrics['trimmed'].contains(e.value['reason']))
+          e.key: e.value['reason'],
+    };
+    final selected = {
+      for (final hit in _search)
+        if (hit['reason'] == 'selected' && removed.containsKey(hit['record']))
+          hit['record'],
+    };
+    return {
+      'removed': removed,
+      'recalled': selected.toList(),
+      'removed_count': removed.length,
+      'recalled_count': selected.length,
+    };
+  }
 
   late final reviewWindow = _input.window.check(
     'review',
@@ -183,6 +214,7 @@ class ChapterAudit {
   /// Quarantine only the exact disputed edge/change. Re-run the full
   /// validator after each removal, so a cycle can't mask a bad later row.
   void _prepare() {
+    _corrections.addAll(restoreDraftQuotes(_draft, _input.paragraphs));
     final open = <Json>[];
     while (true) {
       try {

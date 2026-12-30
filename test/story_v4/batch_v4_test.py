@@ -110,6 +110,35 @@ class BatchV4Test(unittest.TestCase):
         self.assertIn("Complete", self.cli("--accept-long-section=" + SECOND))
         self.assertIn("y" * 160000 + "末尾", self.ask.call_args.args[0])
 
+    def test_v01_cached_counts_and_reasoning_are_not_billed_twice(self):
+        for provider, keys in (("codex", dict(cached_input_tokens=200, reasoning_output_tokens=40)),
+                               ("antigravity", dict(cache_read_tokens=200, thinking_tokens=40))):
+            usage = dict(input_tokens=350, cache_write_input_tokens=50, output_tokens=80, total_tokens=430, **keys)
+            self.assertEqual(batch.token_counts(provider, usage), dict(uncached_input_tokens=100,
+                             cache_write_tokens=50, cache_read_tokens=200, output_tokens=80, total_tokens=430))
+
+    def test_v01_chapter_over_100k_after_review_does_not_stop_or_double_count(self):
+        self.chapter(SECOND, ["小兰的名字还留在册子上。"])
+        follow = delta(SECOND, scenes=[scene(1, "c001", "小兰的名字还留在册子上", [])])
+        regular = dict(usage=dict(input_tokens=50000, cache_read_input_tokens=20000,
+                                  cache_creation_input_tokens=5000, output_tokens=20000))
+        self.ask.side_effect = [(DISPUTE, regular), (REVIEW, dict(usage=dict(input_tokens=12000, output_tokens=1000))),
+                                (follow, regular)]
+        output = self.cli(start=True, limit=3)
+        self.assertIn("token_observation_exceeded", output)
+        self.assertIn("Complete", output)
+        self.cli()
+        self.assertEqual(self.ask.call_count, 3)
+        rows = [json.loads(line) for line in (self.work / "journal.jsonl").read_text().splitlines()]
+        calls = [r for r in rows if r["event"] == "response"]
+        self.assertEqual([c["total_tokens"] for c in calls], [95000, 13000, 95000])
+        a, b = [r for r in rows if r["event"] == "committed"]
+        self.assertEqual(a["tokens"], dict(uncached_input_tokens=62000, cache_read_tokens=20000,
+                         cache_write_tokens=5000, output_tokens=21000, total_tokens=108000,
+                         token_observation_exceeded=True, main_cause="high_output"))
+        self.assertEqual(b["tokens"]["total_tokens"], 95000)
+        self.assertNotIn("token_observation_exceeded", b["tokens"])
+
     def test_v03_review_only_pause_and_no_duplicate_draft(self):
         self.chapter(FIRST, ["小兰水手约好明天再见。" + "x" * 45000, "小兰去世。"])
         self.ask.side_effect = [(DISPUTE, USAGE), (REVIEW, USAGE)]
