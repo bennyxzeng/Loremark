@@ -50,9 +50,13 @@ Default to **one approved volume**. Confirm the actual available window for the 
 
 - Stop and tell the user before proceeding on a 3B failure, `suspect_large_gap`, `long_section_red` or `oversized_review`. Inspect the original request and audit plan. Only after confirmation use the specific chapter's acceptance option. A hard limit, rejection, truncation, unknown outcome or failed checksum has no override. Never automatically retry, split, drop questions or switch models. Preserve inputs, handoffs, work files and receipts. After checking quota, resume a saved valid reply without a new call. Resolve unknown charges before explicitly restarting from a clean baseline.
 - Record each gap as a false positive, a missed initial retrieval, or a structural gap. Include the evidence and impact in the review. Keep whole-chapter B off pending the multi-book trial. Log yellow warnings, token observations, trimming, long summaries and extra appointments without stopping.
-- Complete the separate volume briefing, then **always run the local report**. Compare coverage with the intended chapters. Include the optional next opener if available. Summarize replay, outstanding failures, costs, missing counts, review changes, warnings and preview conflicts to the user. Stop at the volume boundary and wait for approval before starting another volume.
+- Only after verifying the intended volume is complete, request the separate briefing within the approved budget. The batch command below reuses the pinned provider, writes `$work/memory.json` and automatically runs the local report in `$work/volume-report.json`. To recover, repeat `briefing` after checking usage. For manual handoffs or the next-volume preview, **always run the local report** with the corresponding paths. Compare coverage with the intended chapters. Include the optional next opener if available. Summarize replay, outstanding failures, costs, missing counts, review changes, warnings and preview conflicts to the user. Stop at the volume boundary and wait for approval before starting another volume.
 
 ```sh
+# Separate model call, only for an approved volume handoff
+python3 skills/loremark-batch/scripts/batch_v4.py briefing "$work" --provider="$provider" "$billing" --max-calls=1
+
+# Offline check, add --next-chapter="$next" for a preview
 dart tool/story_v4/series_bundle.dart volume-report --work="$work" --volume="$volume" \
   --archive="$archive" --memory="$memory" --briefing-dir="$briefing_dir"
 ```

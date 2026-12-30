@@ -33,7 +33,7 @@ dart tool/story_v4/series_bundle.dart export|check --out=DIR
   (--archive=ARCHIVE.json --section=v2.section-001 | [--archive=ARCHIVE.json] --chapter=NEXT.json)
   [--memory=HANDOFFS.json] [--soft-bytes=45000] [--max-request-bytes=N]
   [--answer=DRAFT.json (check only)]
-dart tool/story_v4/series_bundle.dart export-briefing|commit-briefing
+dart tool/story_v4/series_bundle.dart export-briefing|prepare-briefing|commit-briefing
   --archive=ARCHIVE.json --volume=v1 --out=DIR [--memory=PREVIOUS.json]
   [--backfill=f000001,f000002] [--answer=ANSWER.json --save=NEW.json (commit only)]
 All stages: [--provider=NAME --model=ID --window-profiles=FILE] [--window-tokens=N --tokens-per-byte=0.60 --buffer-percent=15]
@@ -112,7 +112,8 @@ Json runBundle(List<String> args) {
   final advance = args.first == 'advance';
   final check = args.first == 'check';
   final commit = args.first == 'commit-briefing';
-  final briefing = commit || args.first == 'export-briefing';
+  final prepare = args.first == 'prepare-briefing';
+  final briefing = commit || prepare || args.first == 'export-briefing';
   final report = args.first == 'volume-report';
   require(
     advance || check || args.first == 'export' || briefing || report,
@@ -159,7 +160,8 @@ Json runBundle(List<String> args) {
           if (check || commit || advance) 'answer',
           if (commit || advance) 'save',
           if (commit || advance) 'usage',
-          if (advance) ...['review', 'stage-sha256'],
+          if (advance || commit) 'stage-sha256',
+          if (advance) 'review',
         }.contains(m[1]) ||
         options.containsKey(m[1])) {
       throw FormatException('Invalid argument $arg\n$_usage');
@@ -209,30 +211,50 @@ Json runBundle(List<String> args) {
       );
       final window = _window(options)
           .check('briefing', byteCount(plan.request.request));
+      final stage = _Stage(dir, plan.request.request, {
+        ...plan.manifest,
+        'window': window,
+      }, briefingSchema);
       final files = {
-        'request.txt': plan.request.request,
+        'request.txt': stage.request,
         'schema.json': jsonEncode(briefingSchema),
-        'manifest.json': jsonEncode({...plan.manifest, 'window': window}),
+        'manifest.json': jsonEncode(stage.manifest),
       };
       if (raw == null) {
-        _writeBundle(dir, files);
+        if (prepare && dir.existsSync()) {
+          _verifyBundle(dir, files);
+        } else {
+          _writeBundle(dir, files);
+        }
         return {
           'ok': true,
           'out': dir.path,
           'coverage': plan.request.coverage,
           'window': window,
           'request_bytes': byteCount(plan.request.request),
+          if (prepare) ...{
+            ...stage.pending,
+            'next': 'briefing',
+            'section_id': plan.request.sectionId,
+            'briefing_window': window,
+            'section_bytes': 0,
+            'background_bytes': byteCount(stage.request),
+          },
         };
       }
       _verifyBundle(dir, files);
+      final pin = options['stage-sha256'];
+      require(pin == null || pin == stage.hash, 'Stale briefing stage');
       final answer = _object(raw);
       final memory = plan.commit(answer);
       final cost = _usageFor(
         options['usage'],
         raw,
+        stage: stage.hash,
       )?.observed(background: byteCount(plan.request.request));
       final receipt = {
         'section_id': plan.request.sectionId,
+        if (pin != null) 'stage_sha256': stage.hash,
         'answer_sha256': bytesHash(raw),
         'request_sha256': bytesHash(utf8.encode(plan.request.request)),
         'manifest_sha256': bytesHash(utf8.encode(files['manifest.json']!)),

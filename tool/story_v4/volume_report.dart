@@ -119,6 +119,22 @@ Json _volumeReport(
             bytesHash(File('$end/manifest.json').readAsBytesSync()),
     'Briefing receipt mismatch',
   );
+  if (receipt.containsKey('stage_sha256')) {
+    final stage = _Stage(
+      Directory(end),
+      utf8.decode(request),
+      readObject(File('$end/manifest.json')),
+      readObject(File('$end/schema.json')),
+    );
+    require(stage.hash == receipt['stage_sha256'], 'Stale briefing stage');
+    _verifyBatchCall(
+      '$work/calls/${coverage.last}',
+      'briefing',
+      stage,
+      receipt['answer_sha256'],
+      Tokens.parse(receipt['tokens']),
+    );
+  }
   final briefing = report.briefing(entry, receipt, request.length, sections);
   final preview = options['next-chapter'] == null
       ? null
@@ -172,29 +188,38 @@ _Call _checkedCall(String dir, String key, Json binding, String? calls) {
       jsonEncode(stage.bill?.counts) != jsonEncode(binding['${key}_tokens'])) {
     throw FormatException('Invalid $key receipt at $dir');
   }
-  var warning = false;
-  if (calls != null) {
-    final marker = readObject(File('$calls/$key/calling.json'));
-    final reply = readObject(File('$calls/$key/reply.json'));
-    require(
-      marker.entries.every((e) => reply[e.key] == e.value) &&
-          marker['stage_sha256'] == stage.hash &&
-          marker['request_sha256'] == stage.requestHash &&
-          reply['answer_sha256'] == stage.answerHash &&
-          bytesHash(utf8.encode(reply['text'])) == stage.answerHash &&
-          bytesHash(File('$calls/$key/answer.raw').readAsBytesSync()) ==
-              stage.answerHash &&
-          jsonEncode(reply['tokens']) == jsonEncode(stage.bill?.counts),
-      'Invalid $key call at $calls',
-    );
-    warning = reply['warning'] == true;
-  }
+  final warning =
+      calls != null &&
+      _verifyBatchCall(calls, key, stage, stage.answerHash!, stage.bill);
   return (
     manifest: manifest,
     answer: answer,
     bill: stage.bill,
     warning: warning,
   );
+}
+
+bool _verifyBatchCall(
+  String calls,
+  String key,
+  _Stage stage,
+  String answerHash,
+  Tokens? bill,
+) {
+  final marker = readObject(File('$calls/$key/calling.json'));
+  final reply = readObject(File('$calls/$key/reply.json'));
+  require(
+    marker.entries.every((e) => reply[e.key] == e.value) &&
+        marker['stage_sha256'] == stage.hash &&
+        marker['request_sha256'] == stage.requestHash &&
+        reply['answer_sha256'] == answerHash &&
+        bytesHash(utf8.encode(reply['text'])) == answerHash &&
+        bytesHash(File('$calls/$key/answer.raw').readAsBytesSync()) ==
+            answerHash &&
+        jsonEncode(reply['tokens']) == jsonEncode(bill?.counts),
+    'Invalid $key call at $calls',
+  );
+  return reply['warning'] == true;
 }
 
 Json _preview(

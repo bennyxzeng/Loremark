@@ -95,8 +95,8 @@ class BatchV4Test(unittest.TestCase):
         if path not in self.inputs:
             self.inputs.append(path)
 
-    def cli(self, *extra, start=False, expected=0, limit=1, provider="claude"):
-        args = ["run" if start else "resume", str(self.work), "--provider", provider,
+    def cli(self, *extra, start=False, expected=0, limit=1, provider="claude", command="resume"):
+        args = ["run" if start else command, str(self.work), "--provider", provider,
                 "--api-billing-checked" if provider == "openai" else "--subscription-checked",
                 "--max-calls", str(limit), *extra]
         if start:
@@ -206,6 +206,64 @@ class BatchV4Test(unittest.TestCase):
         refusal.read.return_value = json.dumps(data).encode()
         with self.assertRaisesRegex(RuntimeError, "refused"):
             ask("private", timeout=5, schema="{}", max_output_tokens=20)
+
+    @patch.dict(os.environ, OPENAI_API_KEY="sk-private")
+    def test_openai_separate_briefing_recovery_and_report(self):
+        handoff = json.dumps(dict(schema_version="4.0", section_id=FIRST, macro_situation=[],
+                                  core_cast_anchors=[], active_commitments=[], key_experiences=[]))
+        self.mock_api(DISPUTE, REVIEW, handoff)
+        self.assertIn("Paused", self.cli("--model=gpt-test", "--briefing-reserve=15000",
+                                        start=True, provider="openai"))
+        self.assertIn("Complete all pinned", self.cli(command="briefing", provider="openai", expected=1))
+        self.http.request.assert_called_once()
+        self.assertIn("Complete", self.cli(provider="openai"))
+        self.assertEqual(self.http.request.call_count, 2)
+        self.assertIn("Changed inputs", self.cli("--model=other", command="briefing", provider="openai", expected=1))
+        original = batch.dart
+
+        def interrupted(*args, **kwargs):
+            if kwargs.get("action") == "commit-briefing":
+                raise RuntimeError("interrupted")
+            return original(*args, **kwargs)
+
+        with patch.object(batch, "dart", interrupted):
+            self.assertIn("interrupted", self.cli(command="briefing", provider="openai", expected=1))
+        body = json.loads(self.http.request.call_args.args[2])
+        self.assertEqual(body["max_output_tokens"], 15000)
+        self.assertNotIn("reasoning", body)
+        self.assertEqual(body["text"]["format"]["schema"], batch.load(self.work / "briefing/schema.json"))
+        self.assertIn("Complete", self.cli(command="briefing", provider="openai"))
+        report = batch.load(self.work / "volume-report.json")
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["total_tokens"], 300)
+        self.assertEqual(report["calls"], dict(draft=1, review=1, briefing=1))
+        self.assertEqual(report["replay"]["replayed_handoffs"], 1)
+        self.assertIn("Complete", self.cli(command="briefing", provider="openai"))
+        reply = self.work / "calls" / FIRST / "briefing/reply.json"
+        batch.save(reply, dict(batch.load(reply), text="{}"))
+        self.assertIn("volume-report", self.cli(command="briefing", provider="openai", expected=1))
+        self.assertEqual(self.http.request.call_count, 3)
+
+    @patch.dict(os.environ, OPENAI_API_KEY="sk-private")
+    def test_openai_no_resend_after_connection_loss(self):
+        self.mock_api()
+        self.http.getresponse.side_effect = TimeoutError("sk-private")
+        out = self.cli("--model=gpt-test", start=True, provider="openai", expected=1)
+        self.assertNotIn("sk-private", out)
+        self.assertIn("Unknown call outcome", self.cli(provider="openai", expected=1))
+        self.http.request.assert_called_once()
+
+    @patch.dict(os.environ, OPENAI_API_KEY="sk-private")
+    def test_openai_invalid_usage_never_commits_or_resends(self):
+        response, = self.mock_api(PLAIN)
+        data = json.loads(response.read.return_value)
+        del data["usage"]["input_tokens_details"]
+        response.read.return_value = json.dumps(data).encode()
+        self.assertIn("Missing OpenAI token counts", self.cli("--model=gpt-test", start=True,
+                                                             provider="openai", expected=1))
+        self.cli(provider="openai", expected=1)
+        self.http.request.assert_called_once()
+        self.assertFalse(self.archive.exists())
 
     def test_one_review_limit_and_resume(self):
         self.ask.side_effect = [(DISPUTE, USAGE), (REVIEW, USAGE)]

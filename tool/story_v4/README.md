@@ -183,7 +183,7 @@ cmp "$work/extended.json" "$work/rebuilt.json"
 
 ### 批处理
 
-[batch_v4.py](../../skills/loremark-batch/scripts/batch_v4.py) 使用相同的 `advance`。先[从 EPUB 取章节](#从-epub-取章节)，每次运行按阅读顺序传入同一卷的一个或多个 `--chapter`，需要时指定上一份 `--archive` 和 `--memory`。卷末用 10-3 单独交接。下列命令会发送原文给指定服务，只在已授权、核对账户与额度后使用。
+[batch_v4.py](../../skills/loremark-batch/scripts/batch_v4.py) 使用相同的 `advance`。先[从 EPUB 取章节](#从-epub-取章节)，每次运行按阅读顺序传入同一卷的一个或多个 `--chapter`，需要时指定上一份 `--archive` 和 `--memory`。卷末可用 `briefing` 单独交接，或手动执行 10-3。下列命令会发送原文给指定服务，只在已授权、核对账户与额度后使用。
 
 ```sh
 batch=skills/loremark-batch/scripts/batch_v4.py
@@ -221,6 +221,18 @@ python3 "$batch" resume "$private_run" --provider=openai --api-billing-checked -
 ```
 
 `--api-billing-checked` 仅表示已核对费用。`--max-calls` 是本次调用次数上限，不是金额或累计预算。请求固定发往 `https://api.openai.com/v1/responses`，设置 `store=false`、`truncation=disabled`，用各阶段输出预留值限制 `max_output_tokens`（含推理）。拒答、截断、网络异常或缺失用量时停机，先查 API 用量和本地收据，不能假定失败免费。不要通过新建批次自动重发。
+
+### 批处理卷末交接
+
+先按原目录核对本卷所有目标章节。**单章试跑完成不代表整卷完成。** `run` 和 `resume` 不会自动发送卷末请求。确认要做交接，且本卷所有章节都来自这个批次，再单独执行以下命令。订阅 CLI 使用相同命令，换回原来的 `--provider` 和 `--subscription-checked`。
+
+```sh
+python3 "$batch" briefing "$private_run" --provider=openai --api-billing-checked --max-calls=1
+```
+
+- 复用 `batch.json` 固定的模型、窗口和上一卷记忆。交接输出默认预留 16000 tokens，可在首次 `run` 指定 `--briefing-reserve`。本卷本地交接包保存在 `briefing/`，调用凭据在 `calls/末章编号/briefing/`。
+- 交接提交后生成 `memory.json`，自动执行离线回放与体检，写出 `volume-report.json`。下一卷新建批次，传入本卷末章的 `archives/末章编号.json` 和本次的 `memory.json`。有下卷开头时另做[预览](#卷末体检和下一卷预览)。
+- 若回填前中断，核对用量后再次执行 `briefing`。已有完整答复会复用，已提交则只复查。调用结果不明、截断、已拒收或文件校验不符时停止。需要手动补标旧戏或合并来自不同工作目录的章节时，使用 10-3 的手动交接流程，避免为同一卷重复调用。
 
 ## 10-5 防剧透和语义复核
 

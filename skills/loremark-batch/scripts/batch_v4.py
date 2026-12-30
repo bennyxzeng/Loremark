@@ -21,7 +21,7 @@ from batch_io import client, digest, load, lock, provider_options, safe, save
 from output_limit import OutputLimit, check_length
 
 REPO = Path(__file__).resolve().parents[3]
-WINDOW_KEYS = ("window-tokens", "draft-reserve", "review-reserve", "buffer-percent", "tokens-per-byte")
+WINDOW_KEYS = ("window-tokens", "draft-reserve", "review-reserve", "briefing-reserve", "buffer-percent", "tokens-per-byte")
 
 
 def token_counts(provider, usage):
@@ -47,7 +47,8 @@ def token_counts(provider, usage):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("command", choices=("run", "resume"))
+    parser.add_argument("command", choices=("run", "resume", "briefing"),
+                        help="briefing sends one separate volume handoff after all pinned chapters are committed")
     parser.add_argument("work", type=Path)
     parser.add_argument("--chapter", action="append", type=Path, help="one per chapter in reading order")
     parser.add_argument("--archive", type=Path, help="prior checked V4 timeline")
@@ -124,13 +125,13 @@ def settings(args, previous):
                soft_bytes=args.soft_bytes or previous.get("soft_bytes"),
                max_request_bytes=args.max_request_bytes or previous.get("max_request_bytes"),
                pause_on_large_gap=args.pause_on_large_gap or previous.get("pause_on_large_gap", True))
-    if args.command == "resume" and pin != previous:
+    if args.command != "run" and pin != previous:
         raise ValueError("Changed inputs, baseline or provider settings. Restore the pinned batch.")
     return pin
 
 
-def dart(options, pause):
-    command = ["dart", "tool/story_v4/series_bundle.dart", "advance"]
+def dart(options, pause=False, *, action="advance"):
+    command = ["dart", "tool/story_v4/series_bundle.dart", action]
     command.extend(f"--{k}={v}" for k, v in options.items() if v is not None)
     if pause:
         command.append("--pause-on-large-gap")
@@ -142,7 +143,8 @@ def dart(options, pause):
             raise ValueError(single_object(run.stderr.decode())["error"])
         if b"Suspected max_tokens" in run.stderr:
             raise ValueError(f"Suspected max_tokens truncation. Check output limit at {options['out']}.")
-        raise ValueError(f"Dart stopped. Inspect {options['out']} and verify the original inputs.")
+        raise ValueError(f"Dart stopped during {action}. Inspect {options.get('out') or options['work']} "
+                         "and verify the original inputs.")
     return single_object(run.stdout.decode())
 
 
@@ -276,6 +278,56 @@ class Batch:
                 or receipt["stage_sha256"] != binding[f"{stage}_stage_sha256"]):
             raise ValueError("Saved response differs from the checked chapter stage.")
 
+    def window_options(self):
+        return {"window-profiles": (self.pin["profiles"] or {}).get("path"),
+                "max-request-bytes": self.pin["max_request_bytes"], "provider": self.pin["provider"],
+                "model": self.pin["model"], **self.pin["window"]}
+
+    def briefing(self):
+        sections = [item["section_id"] for item in self.pin["chapters"]]
+        last = sections[-1]
+        archive = safe(self.work / "archives" / f"{last}.json")
+        for item in self.pin["chapters"]:
+            section = item["section_id"]
+            commit = safe(self.work / "calls" / section / "committed.json")
+            if not commit.exists():
+                raise ValueError("Complete all pinned chapters before requesting a briefing.")
+            binding = load(self.work / "bundles" / section / "final" / "receipt.json")
+            if (binding["input_sha256"] != item["sha256"] or binding["archive_sha256"] != load(commit)["sha256"]
+                    or (section == last and binding["archive_sha256"] != load(archive)["sha256"])):
+                raise ValueError("Chapter or archive changed before briefing.")
+            for stage in ("draft", "review") if "review_sha256" in binding else ("draft",):
+                self.verify_response(section, stage, binding)
+        folder = safe(self.work / "briefing")
+        memory = safe(self.work / "memory.json")
+        volume = last.split(".")[0]
+        if any(folder.glob("rejected-*")):
+            raise ValueError("Inspect the rejected briefing. No automatic retry.")
+        if not memory.exists():
+            reply = safe(self.work / "calls" / last / "briefing" / "reply.json")
+            if (folder / "receipt.json").exists() and not reply.exists():
+                raise ValueError("Existing handoff without a batch reply. Check usage before continuing.")
+            options = {"out": folder, "volume": volume, "archive": archive,
+                       "memory": (self.pin["memory"] or {}).get("path"), **self.window_options()}
+            status = dart(options, action="prepare-briefing")
+            if status["coverage"] != sections or status["section_id"] != last:
+                raise ValueError("Handoff coverage differs from the pinned batch.")
+            answer = self.turn(folder, status)
+            if not answer:
+                return
+            options.update({"save": memory, "answer": answer, "usage": answer.with_name("reply.json"),
+                            "stage-sha256": status["stage_sha256"]})
+            dart(options, action="commit-briefing")
+        report = dart({"volume": volume, "work": self.work, "archive": archive, "memory": memory},
+                      action="volume-report")
+        path = safe(self.work / "volume-report.json")
+        if path.exists():
+            if load(path) != report:
+                raise ValueError("Existing volume report differs from replay. Inspect both before replacing it.")
+        else:
+            save(path, report)
+        print(f"Complete · {memory} · {path}")
+
     def run(self):
         archive = (self.pin["archive"] or {}).get("path")
         expected = (self.pin["archive"] or {}).get("sha256")
@@ -285,9 +337,7 @@ class Batch:
             output = safe(self.work / "archives" / f"{section}.json")
             options = {"out": bundle, "save": output, "chapter": item["path"], "archive": archive,
                        "memory": (self.pin["memory"] or {}).get("path"),
-                       "window-profiles": (self.pin["profiles"] or {}).get("path"),
-                       "soft-bytes": self.pin["soft_bytes"], "max-request-bytes": self.pin["max_request_bytes"],
-                       "provider": self.pin["provider"], "model": self.pin["model"], **self.pin["window"]}
+                       "soft-bytes": self.pin["soft_bytes"], **self.window_options()}
             # Later inputs or the preceding output may have been edited
             # while a previous chapter's model calls were in flight.
             if (digest(safe(Path(item["path"])).read_bytes()) != item["sha256"]
@@ -355,7 +405,11 @@ def run(args):
             save(path, pin)
         else:
             pin = settings(args, load(path))
-        Batch(args, pin).run()
+        batch = Batch(args, pin)
+        if args.command == "briefing":
+            batch.briefing()
+        else:
+            batch.run()
 
 
 def main(argv=None):
