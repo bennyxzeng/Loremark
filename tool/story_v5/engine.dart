@@ -53,15 +53,23 @@ Json buildStory(
   for (final entry in log.entries) {
     memory.remember(entry);
   }
-  final passages = chapters.expand(Passage.split).toList();
+  final previous = log.entries.lastOrNull;
+  final passages = [
+    for (final (i, chapter) in chapters.indexed)
+      ...Passage.split(
+        chapter,
+        firstNumber:
+            i == 0 &&
+                previous != null &&
+                previous['section'] == chapter['section_id']
+            ? paragraphNumber(previous['last']) + 1
+            : 1,
+      ),
+  ];
   require(passages.isNotEmpty, 'No passages');
-  if (log.entries.isNotEmpty) {
+  if (previous != null) {
     require(
-      compareSeriesSections(
-            log.entries.last['section'],
-            passages.first.section,
-          ) <
-          0,
+      compareSeriesSections(previous['section'], passages.first.section) <= 0,
       'New input overlaps the base archive',
     );
   }
@@ -104,10 +112,5 @@ Json buildStory(
     }
     memory.remember(entry);
   }
-  final content = <String, dynamic>{
-    'version': 5,
-    'entries': log.entries,
-    'repairs': repairs,
-  };
-  return {...content, 'sha256': jsonHash(content)};
+  return storyArchive(log.entries, repairs);
 }

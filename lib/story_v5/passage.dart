@@ -64,7 +64,7 @@ class Passage {
 
   /// Bound the *encoded* map, including paragraph numbers and JSON escapes.
   /// A natural break is preferred when it won't leave a tiny leading piece.
-  static Iterable<Passage> split(Json chapter) sync* {
+  static Iterable<Passage> split(Json chapter, {int firstNumber = 1}) sync* {
     final section = textOf(chapter['section_id'], 'section_id');
     compareSeriesSections(section, section);
     final rows = (chapter['paragraphs'] as Json).entries.toList()
@@ -75,7 +75,7 @@ class Passage {
     final sizes = <int>[];
     for (final (i, row) in rows.indexed) {
       require(
-        row.key == paragraphId(i + 1),
+        row.key == paragraphId(firstNumber + i),
         'Missing paragraph in $section before ${row.key}',
       );
       final text = textOf(row.value, row.key);
