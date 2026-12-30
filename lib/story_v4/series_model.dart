@@ -22,7 +22,7 @@ String? recordedVital(Json row) {
 }
 
 const timelineVersion = '4.0';
-const currentReviewVersion = 3;
+const currentReviewVersion = 4;
 const entityPrefixes = {'character': 'c', 'organization': 'g', 'location': 'l'};
 const stateKeys = {
   'character': {

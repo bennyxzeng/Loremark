@@ -529,4 +529,84 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test(
+    'non-current facts keep null era_id instead of inheriting mainline era, while legacy v3 replays unchanged',
+    () {
+      start();
+      final c =
+          Chapter('v1.section-002', [
+              '卷首语摘自多年后的回忆录。',
+              '作者署名小岚。',
+              '她曾闪回旧港的学徒时光。',
+              '梦中她驾驶飞艇。',
+              '预兆指向终局。',
+              '战场上，小岚已是船长。',
+            ], era: 'front')
+            ..era('front', '前线', 6, after: 'e001')
+            ..scene('c001', 1, 2, time: 'unknown')
+            ..slot('c001', '学徒', 3, time: 'flashback')
+            ..slot('c001', '旧港学徒', 3, time: 'flashback', era: 'e001')
+            ..scene('c001', 4, 4, time: 'hypothetical')
+            ..slot('c001', '终局征兆', 5, time: 'future')
+            ..slot('c001', '船长', 6);
+      final legacy = mergeTimelineChapter(
+        sections: log,
+        sectionId: c.id,
+        paragraphs: c.paragraphs,
+        draft: c.draft,
+        reviewVersion: 3,
+      );
+      final legacyEpigraph = rowsOf(
+        legacy.section,
+        'records',
+      ).singleWhere((r) => r['temporal_context'] == 'unknown');
+      expect(legacyEpigraph['era_id'], 'e002');
+      expect(legacyEpigraph['visible_from_paragraph_id'], p(6));
+
+      final merged = c.commit(log);
+      final epigraph = rowsOf(
+        merged.section,
+        'records',
+      ).singleWhere((r) => r['temporal_context'] == 'unknown');
+      expect(epigraph['era_id'], isNull);
+      expect(epigraph['visible_from_paragraph_id'], p(2));
+      final flashbacks = rowsOf(
+        merged.section,
+        'records',
+      ).where((r) => r['temporal_context'] == 'flashback').toList();
+      expect(
+        flashbacks.singleWhere((r) => r['value'] == '学徒')['era_id'],
+        isNull,
+      );
+      expect(
+        flashbacks.singleWhere((r) => r['value'] == '旧港学徒')['era_id'],
+        'e001',
+      );
+      expect(
+        rowsOf(
+          merged.section,
+          'records',
+        ).singleWhere((r) => r['temporal_context'] == 'hypothetical')['era_id'],
+        isNull,
+      );
+      expect(
+        rowsOf(
+          merged.section,
+          'records',
+        ).singleWhere((r) => r['temporal_context'] == 'future')['era_id'],
+        isNull,
+      );
+      checkBoundary(
+        log,
+        c.id,
+        2,
+        (s) => expect(jsonEncode(s['history']), isNot(contains('回忆录'))),
+        (s) {
+          expect(jsonEncode(s['history']), contains('回忆录'));
+          expect(jsonEncode(s), isNot(contains('前线')));
+        },
+      );
+    },
+  );
 }

@@ -41,7 +41,8 @@ TimelineMerge mergeTimelineChapter({
       legacyReplay: replay && reviewVersion < 2,
     ),
   );
-  final data = chapter.prepare(draft);
+  final legacyV3 = reviewVersion > 0 && reviewVersion < 4;
+  final data = chapter.prepare(draft, legacyEraDefault: legacyV3);
   final ids = <String, String>{...chapter.ids};
   final kinds = {
     for (final e in view.entities.values)

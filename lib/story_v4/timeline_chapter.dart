@@ -284,7 +284,7 @@ class TimelineChapter {
     if (ref != null) eraId = _resolve(ref);
   }
 
-  Json prepare(Json draft) {
+  Json prepare(Json draft, {bool legacyEraDefault = false}) {
     checkFields(draft, ['eras', 'era_id', 'new_entities', ...factFields.keys]);
     _declarations(draft);
     final data = <String, dynamic>{};
@@ -322,7 +322,9 @@ class TimelineChapter {
           } else {
             _inherit(row, scenes);
           }
-          row['era_id'] ??= eraId;
+          if (row['temporal_context'] == 'current' || legacyEraDefault) {
+            row['era_id'] ??= eraId;
+          }
           require(
             row['era_id'] != null || row['temporal_context'] != 'current',
             'Missing era for $local',

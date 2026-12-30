@@ -44,6 +44,7 @@ List<Json> _build(List<Json> chapters, {bool replay = false}) {
             !const {
               1,
               2,
+              3,
               currentReviewVersion,
             }.contains(chapter['review_version'])) ||
         keep is! List ||
