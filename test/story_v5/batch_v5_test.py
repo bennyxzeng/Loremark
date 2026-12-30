@@ -55,11 +55,13 @@ class BatchV5Test(unittest.TestCase):
         section = f"v{n}.section-002"
         batch.save(self.inputs / f"{section}.json", {"section_id": section, "paragraphs": {"p0001": text + section}})
 
-    def cli(self, *, replay=False, calls=2, usd="100", expected=0, effort="high"):
+    def cli(self, *, replay=False, calls=2, usd="100", expected=0, effort="high", base=None):
         argv = ["replay" if replay else "run", str(self.work)]
         if not replay:
             argv.extend([f"--inputs={self.inputs}", "--provider=openai", "--api-billing-checked",
                          "--model=gpt-6.2-sol", f"--effort={effort}", f"--max-calls={calls}", f"--max-usd={usd}"])
+        if base:
+            argv.append(f"--base={base}")
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(out):
             code = batch.main(argv)
@@ -163,6 +165,32 @@ class BatchV5Test(unittest.TestCase):
         self.chapter(2, "雪" * 25300)
         self.assertIn("100K", self.cli(expected=1))
         self.OpenAI.assert_not_called()
+
+    @patch.object(batch, "ENGINE", REAL_ENGINE)
+    def test_base_extends_numbering_and_cannot_send_overlapping_or_tampered_history(self):
+        scene = dict(end="p0001", period="雨季", mode="主线", present=["n1"], summary="一场雨")
+        answer = dict(names=[dict(ref="n1", kind="人物", at="p0001", name="原文")],
+                      links=[], scenes=[scene], changes=[])
+        self.ask.return_value = (json.dumps(answer), {"usage": USAGE})
+        self.cli()
+        base = self.work / "story.json"
+        self.work = self.root / "overlap"
+        self.cli(base=base, expected=1)
+        self.assertEqual(self.ask.call_count, 2)
+        self.work = self.root / "continued"
+        self.inputs = self.root / "later"
+        self.inputs.mkdir()
+        self.chapter(11)
+        self.cli(base=base)
+        self.assertIn("E2", self.ask.call_args.args[0])
+        self.assertEqual(self.ask.call_count, 3)
+        entries = batch.load(self.work / "story.json")["entries"]
+        self.assertEqual([r["names"][0]["ref"] for r in entries], ["E1", "E2", "E3"])
+        base.unlink()
+        self.assertIn("0 new", self.cli(replay=True))
+        (self.work / "base.json").write_bytes(b"{}")
+        self.cli(replay=True, expected=1)
+        self.assertEqual(self.ask.call_count, 3)
 
     @patch.object(batch, "ENGINE", REAL_ENGINE)
     def test_dart_repair_is_a_separate_budgeted_call_and_replays(self):

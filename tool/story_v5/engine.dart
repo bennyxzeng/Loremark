@@ -7,12 +7,19 @@ import 'package:loremark/story_v5/ledger.dart';
 import 'package:loremark/story_v5/memory.dart';
 import 'package:loremark/story_v5/passage.dart';
 
+import 'archive.dart';
+
 /// One NDJSON request/reply at a time. Replay uses the exact same engine.
 void main(List<String> args) {
   try {
     final prompt = File('assets/story_v5/read.txt').readAsStringSync().trim();
+    require(
+      args.length == 1 || args.length == 2,
+      'Expected inputs and optional base archive',
+    );
+    final base = args.length == 2 ? readArchive(File(args[1])) : null;
     final chapters =
-        Directory(args.single)
+        Directory(args.first)
             .listSync()
             .whereType<File>()
             .where((f) => f.path.endsWith('.json'))
@@ -26,7 +33,7 @@ void main(List<String> args) {
       final input = stdin.readLineSync(encoding: utf8);
       if (input == null) throw const FormatException('Missing answer');
       return jsonDecode(input) as Json;
-    });
+    }, base: base);
     stdout.writeln(jsonEncode({'done': true, 'archive': archive}));
   } on Object catch (e) {
     stdout.writeln(jsonEncode({'error': e.toString()}));
@@ -34,12 +41,30 @@ void main(List<String> args) {
   }
 }
 
-Json buildStory(List<Json> chapters, String prompt, Json Function(Json) ask) {
-  final log = Ledger();
+Json buildStory(
+  List<Json> chapters,
+  String prompt,
+  Json Function(Json) ask, {
+  Json? base,
+}) {
+  final log = Ledger(prefix: base == null ? const [] : rowsOf(base, 'entries'));
   final memory = StoryMemory();
-  final repairs = <Json>[];
+  final repairs = <Json>[if (base != null) ...rowsOf(base, 'repairs')];
+  for (final entry in log.entries) {
+    memory.remember(entry);
+  }
   final passages = chapters.expand(Passage.split).toList();
   require(passages.isNotEmpty, 'No passages');
+  if (log.entries.isNotEmpty) {
+    require(
+      compareSeriesSections(
+            log.entries.last['section'],
+            passages.first.section,
+          ) <
+          0,
+      'New input overlaps the base archive',
+    );
+  }
   for (final p in passages) {
     final bg = memory.recall(p);
     final request = '$prompt\n背景 ${bg.text}\n正文 ${p.id}\n${p.body}';

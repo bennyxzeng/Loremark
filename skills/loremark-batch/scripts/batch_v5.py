@@ -34,6 +34,7 @@ def parse_args(argv):
     run = commands.add_parser("run", allow_abbrev=False)
     run.add_argument("work", type=Path)
     run.add_argument("--inputs", type=Path, required=True)
+    run.add_argument("--base", type=Path, help="previous completed V5 story.json, for new sections only")
     run.add_argument("--provider", choices=["openai"], required=True)
     run.add_argument("--api-billing-checked", action="store_true", required=True)
     run.add_argument("--model", choices=[MODEL], default=MODEL)
@@ -79,20 +80,27 @@ def inventory(directory, *, copy_to=None):
 def pin_batch(args):
     work = args.work
     manifest, inputs, calls = (safe(work / name) for name in ("batch.json", "inputs", "calls"))
+    base = safe(work / "base.json")
     if args.command == "run":
         original = args.inputs.resolve(strict=True)
         config = dict(version=5, provider=args.provider, model=args.model, effort=args.effort)
+        if args.base:
+            prefix = safe(args.base.absolute()).read_bytes()
+            config["base_sha256"] = digest(prefix)
         if not manifest.exists():
             if any(p.name != ".batch-v5.lock" for p in work.iterdir()):
                 raise ValueError("New batch requires an empty WORK.")
             inputs.mkdir()
             calls.mkdir()
+            if args.base:
+                save(base, prefix)
             save(work / "stages.json", {"ids": []})
             save(manifest, dict(config, chapters=inventory(original, copy_to=inputs)))
         elif load(manifest) != dict(config, chapters=inventory(original)):
             raise ValueError("Changed source or model settings.")
     pin = load(manifest)
     if (pin["version"] != 5 or pin["provider"] != "openai" or pin["model"] != MODEL
+            or pin.get("base_sha256") != (digest(base.read_bytes()) if base.exists() else None)
             or pin["chapters"] != inventory(inputs)
             or set(inputs.iterdir()) != {inputs / c["name"] for c in pin["chapters"]}):
         raise ValueError("Changed batch or copied inputs.")
@@ -215,9 +223,11 @@ def main(argv=None):
         with lock(args.work, name=".batch-v5.lock"):
             pin = pin_batch(args)
             env = {k: os.environ[k] for k in os.environ if k != "OPENAI_API_KEY"}
-            with subprocess.Popen([*ENGINE, str(args.work / "inputs")], cwd=REPO, env=env,
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                  text=True, encoding="utf-8") as engine:
+            command = [*ENGINE, str(args.work / "inputs")]
+            if (args.work / "base.json").exists():
+                command.append(str(args.work / "base.json"))
+            with subprocess.Popen(command, cwd=REPO, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, encoding="utf-8") as engine:
                 try:
                     dispatch(args, engine, pin)
                 finally:

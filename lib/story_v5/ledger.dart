@@ -5,6 +5,15 @@ import 'passage.dart';
 /// A single append-only ledger. Neither a later viewpoint nor a flashback
 /// edits a prior statement. Caller supplies only IDs actually in the prompt.
 class Ledger {
+  Ledger({List<Json> prefix = const []}) {
+    for (final entry in prefix) {
+      for (final name in rowsOf(entry, 'names')) {
+        _kinds[name['ref']] = name['kind'];
+      }
+      entries.add(entry);
+    }
+  }
+
   final entries = <Json>[];
   final _kinds = <String, String>{};
 
