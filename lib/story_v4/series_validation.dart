@@ -218,7 +218,14 @@ void checkOwners(Json row, Map<String, String> kinds) {
   }
 }
 
-void checkActive(Iterable<Json> records, IdentityGroups groups) {
+/// Apply uniqueness after all changes and reveals at the same boundary.
+/// Counts are diagnostic only. A legitimate fifth appointment must pass.
+Map<String, int> checkActive(
+  Iterable<Json> records,
+  IdentityGroups groups, {
+  bool legacyRelations = false,
+}) {
+  final appointments = <String, int>{};
   final seen = <Record>{};
   final counts = <String, int>{};
   String? canon(dynamic id) => id == null ? null : groups.canonical(id);
@@ -229,6 +236,16 @@ void checkActive(Iterable<Json> records, IdentityGroups groups) {
     if (type == 'core_traits') {
       final n = counts[owner!] = (counts[owner] ?? 0) + 1;
       require(n <= 3, 'Too many core traits for $owner');
+    }
+    if (!legacyRelations && r['category'] == 'hierarchy') {
+      final source = canon(r['source_id'])!;
+      final target = canon(r['target_id'])!;
+      require(
+        seen.add(('hierarchy', source, target, speaker)),
+        'Duplicate hierarchy $source -> $target for $speaker. Use supersede.',
+      );
+      appointments[source] = (appointments[source] ?? 0) + 1;
+      continue;
     }
     final key = switch (type) {
       'names' || 'disambiguators' => (type, r['entity_id']),
@@ -246,16 +263,25 @@ void checkActive(Iterable<Json> records, IdentityGroups groups) {
     };
     if (key != null) require(seen.add(key), 'Duplicate current fact $key');
   }
+  return appointments;
 }
 
 void checkTransition(
   SeriesTransition change,
   SeriesRecord target,
   Map<String, Json> records,
-  IdentityGroups groups,
-) {
+  IdentityGroups groups, {
+  bool legacyRelations = false,
+}) {
   final t = change.json;
   final old = target.json;
+  String? canon(dynamic id) => id == null ? null : groups.canonical(id);
+  if (!legacyRelations && t['attributed_to_id'] != null) {
+    require(
+      canon(t['attributed_to_id']) == canon(old['attributed_to_id']),
+      "cross_speaker_${t['action']}: ${target.id}",
+    );
+  }
   require(
     !target.explicit || t['assertion'] == 'explicit',
     'Weak change to ${target.id}',
@@ -268,25 +294,55 @@ void checkTransition(
       );
     case 'retract':
       require(target.type != 'names', 'Replace the primary name instead');
+      if (!legacyRelations && old['category'] == 'hierarchy') {
+        require(
+          t['assertion'] == 'explicit',
+          'Withdrawal needs explicit evidence',
+        );
+        final replaced = records.values.any(
+          (r) =>
+              r != old &&
+              r['category'] == 'hierarchy' &&
+              r['section_id'] == t['section_id'] &&
+              r['visible_from_paragraph_id'] ==
+                  t['visible_from_paragraph_id'] &&
+              [
+                'source_id',
+                'target_id',
+                'attributed_to_id',
+              ].every((k) => canon(old[k]) == canon(r[k])),
+        );
+        require(!replaced, 'Use supersede for a change of post');
+      }
     case 'supersede':
       final next = records[change.replacement];
       if (next == null ||
           next == old ||
           next['section_id'] != t['section_id'] ||
           next['resolved_by'] != null ||
-          next['type'] != target.type ||
-          (target.explicit && next['assertion'] != 'explicit')) {
+          next['type'] != target.type) {
         throw FormatException('Invalid replacement for ${target.id}');
       }
-      String? canon(dynamic id) => id == null ? null : groups.canonical(id);
       bool same(String k) => canon(old[k]) == canon(next[k]);
+      require(
+        same('attributed_to_id'),
+        'cross_speaker_supersede: ${target.id}',
+      );
+      if (target.type == 'relationships') {
+        require(
+          same('target_id'),
+          'cross_target_relationship_supersede: ${target.id}',
+        );
+      }
+      require(
+        !target.explicit || next['assertion'] == 'explicit',
+        'Invalid replacement for ${target.id}',
+      );
       final matches = switch (target.type) {
         'state_slots' => same('entity_id') && old['slot'] == next['slot'],
         'core_traits' => same('entity_id'),
         'relationships' =>
-          same('source_id') &&
-              same('target_id') &&
-              old['category'] == next['category'],
+          same('source_id') && old['category'] == next['category'],
         'names' ||
         'aliases' ||
         'disambiguators' => old['entity_id'] == next['entity_id'],
@@ -297,10 +353,7 @@ void checkTransition(
         }.containsAll([next['source_id'], next['target_id']]),
         _ => false,
       };
-      require(
-        matches && same('attributed_to_id'),
-        'Incompatible replacement for ${target.id}',
-      );
+      require(matches, 'Incompatible replacement for ${target.id}');
     default:
       throw FormatException("Invalid action ${t['action']}");
   }

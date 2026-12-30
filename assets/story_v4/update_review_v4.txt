@@ -8,3 +8,5 @@ link、retract、resolve、associate 的参数为 1～2 组 [段号,该段连续
 premature_text 的 through 是硬截止段。roster 只含当时已知称呼。只看本题授权段，禁止使用 forbidden 中的名称或词块，禁止借用后段人名、身份或结局。check_paraphrase 提醒检查意译是否超前。优先 rewrite_neutral，参数为授权段中连续中性短语。需要重新组织文字时用 [中性短语,[[段号,原文连续短引]]]，短语应保留引文中的实词。保留原证据和可见段，辨识标签最多 28 字。整行无独立价值可 drop，参数 null。只有 forbidden 为空且确认误报才 keep。不得删除必需的主名、时期或其他行依赖的记录。
 vital_reversal 核实死亡后存活的身份、时期和新证据。仅当确有明文证实复活、假死脱身或时期正确的倒叙才 confirm，参数同 link，须引用 confirm_at 中的证据段。存活行误写或时期误标用 drop，参数 null。无法安全裁决时不要确认。
 vital_status_recheck 根据 item 的旧安危和 scene 核对当事人。确证脱险或死亡才 update_vital，参数为 ["存活"或"死亡",[[段号,原文连续短引]]]。在场不代表脱险，昏迷抢救仍未明、仅有传闻或无授权依据时 keep。
+核对主归属 affiliation、通用头衔 role_or_title 和人物指向组织的 hierarchy。国籍、外派和具体职务只挂直属一层，同组织同视角合并职务，跨组织默认兼任，有明文调离才撤旧关系。临时代理和口头旧称不改长期格。
+只核实独立意识本体的生死，换壳沿用原 ID。载体或傀儡损毁、后来陈列或发现遗物、旧残骸、墓碑归场次或地点，不据此重判主体生死。死亡必须 explicit，reported 宣称与旁白隔离，禁止跨说话人替换。身份揭晓只代表读者知情，场次和单向 belief_or_pact 保留当事人当时的误判，不替其知情或拆回 ID。

@@ -11,6 +11,7 @@ typedef TimelineMerge = ({
   Json snapshot,
   Map<String, String> idMap,
   List<({Json dead, Json alive})> reversals,
+  List<Json> warnings,
 });
 
 /// All work happens on a private projection. The caller can append the
@@ -24,7 +25,7 @@ TimelineMerge mergeTimelineChapter({
   Set<String> keepOpen = const {},
   List<Json> sceneLinks = const [],
   int reviewVersion = 0,
-  bool legacyReplay = false,
+  bool replay = false,
   Set<String> droppedTags = const {},
 }) {
   final view = SeriesProjection();
@@ -33,7 +34,11 @@ TimelineMerge mergeTimelineChapter({
   }
   final chapter = TimelineChapter(
     view.timeline,
-    ChapterSource(sectionId, paragraphs, legacyReplay: legacyReplay),
+    ChapterSource(
+      sectionId,
+      paragraphs,
+      legacyReplay: replay && reviewVersion < 2,
+    ),
   );
   final data = chapter.prepare(draft);
   final ids = <String, String>{...chapter.ids};
@@ -63,7 +68,7 @@ TimelineMerge mergeTimelineChapter({
   }
   for (final table in ['names', 'disambiguators']) {
     final owners = rowsOf(data, table).map((r) => r['entity_id']).toSet();
-    if (table == 'disambiguators' && reviewVersion == 2) {
+    if (table == 'disambiguators' && reviewVersion >= 2) {
       require(
         droppedTags.every(
           (id) => entities.containsKey(id) && !owners.contains(id),
@@ -145,12 +150,16 @@ TimelineMerge mergeTimelineChapter({
       ),
   };
   final goals = [
-    if (reviewVersion == 2)
+    if (reviewVersion >= 2)
       for (final r in view.records.values)
         if (TimelineChapter.isGoal(r)) r,
   ];
   try {
-    view.append(section, validate: true);
+    view.append(
+      section,
+      validate: true,
+      legacyRelations: replay && reviewVersion < 3,
+    );
   } on TimelineReview catch (error) {
     // Only a rejected preview needs to address a specific draft edge or
     // transition. Never put local IDs in the immutable section.
@@ -178,6 +187,7 @@ TimelineMerge mergeTimelineChapter({
     snapshot: view.toJson(),
     idMap: ids,
     reversals: view.reversals,
+    warnings: view.hierarchyPeaks.values.toList(),
   );
 }
 
@@ -245,7 +255,7 @@ void _orderByVisibility(
     // A stray name must not hide its own violation by delaying a whole
     // tag, scene or state until the later link. Structural joins still wait.
     final guarded =
-        reviewVersion == 2 &&
+        reviewVersion >= 2 &&
         const {
           'disambiguators',
           'state_slots',
@@ -254,7 +264,7 @@ void _orderByVisibility(
           'scenes',
         }.contains(row['type']);
     final withdrawal =
-        reviewVersion == 2 &&
+        reviewVersion >= 2 &&
         row['action'] == 'retract' &&
         row['assertion'] == 'explicit' &&
         view.records[target]?['type'] == 'state_slots';

@@ -52,6 +52,7 @@ class ChapterAudit {
     'schema_version': timelineVersion,
     'section_id': _source.sectionId,
     'path': issues.isEmpty ? 'A' : 'A+',
+    'warnings': _trial.warnings,
     'cold_search': _search,
     'gap': _gap,
     'suspect_large_gap':
@@ -167,7 +168,7 @@ class ChapterAudit {
     visibleIds: visible,
     keepOpen: keep,
     sceneLinks: links,
-    reviewVersion: 2,
+    reviewVersion: currentReviewVersion,
     droppedTags: droppedTags,
   );
 

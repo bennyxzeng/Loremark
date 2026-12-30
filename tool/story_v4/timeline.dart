@@ -41,7 +41,11 @@ List<Json> _build(List<Json> chapters, {bool replay = false}) {
     final id = chapter['section_id'] as String;
     final keep = chapter['keep_open'] ?? [];
     if ((chapter.containsKey('review_version') &&
-            !const {1, 2}.contains(chapter['review_version'])) ||
+            !const {
+              1,
+              2,
+              currentReviewVersion,
+            }.contains(chapter['review_version'])) ||
         keep is! List ||
         keep.toSet().length != keep.length ||
         chapter.keys.any(
@@ -65,7 +69,7 @@ List<Json> _build(List<Json> chapters, {bool replay = false}) {
         draft: chapter['draft'],
         keepOpen: keep.cast<String>().toSet(),
         reviewVersion: chapter['review_version'] ?? 0,
-        legacyReplay: replay && chapter['review_version'] != 2,
+        replay: replay,
         droppedTags: stringsOf(
           chapter['dropped_tags'] ?? [],
           'dropped_tags',

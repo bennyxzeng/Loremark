@@ -122,7 +122,7 @@ class _Context {
       .where((s) => volumeOf(s) == volume)
       .take(3)
       .toList();
-  final orgs = <String>{}, bridges = <String>{};
+  final orgs = <String>{};
   late final briefingNames = index.mentionedNames(
     memory.briefing.map((entry) => entry.last),
   );
@@ -194,36 +194,18 @@ class _Context {
     }
   }
 
-  // Do not turn an organization into a new search seed. An explicit
-  // affiliation takes precedence over incidental hierarchy relationships.
+  // Only the primary affiliation can pull in an otherwise absent unit.
+  // A post or citizenship never makes both endpoints present.
   void _organizations() {
-    bool named(String id) =>
-        direct.contains(id) && index.kinds[id] == 'character';
-    void bridge(Json row, Iterable<String> refs) {
-      final units = refs.where((id) => index.kinds[id] == 'organization');
-      if (units.isEmpty) return;
-      orgs.addAll(index.expand(units));
-      bridges.add(row['id']);
-    }
-
-    final members = <String>{};
     for (final row in index.records.values) {
       if (row['slot'] == 'affiliation' &&
           SeriesRecord(row).explicit &&
-          named(row['entity_id'])) {
-        bridge(row, (row['related_entity_ids'] as List).cast<String>());
-        if (bridges.contains(row['id'])) {
-          members.add(index.canonical(row['entity_id']));
-        }
+          direct.contains(row['entity_id'])) {
+        final refs = (row['related_entity_ids'] as List).cast<String>();
+        orgs.addAll(
+          index.expand(refs.where((id) => index.kinds[id] == 'organization')),
+        );
       }
-    }
-    for (final row in index.records.values) {
-      if (row['category'] != 'hierarchy' || !SeriesRecord(row).explicit) {
-        continue;
-      }
-      final a = row['source_id'] as String, b = row['target_id'] as String;
-      if (named(a) && !members.contains(index.canonical(a))) bridge(row, [b]);
-      if (named(b) && !members.contains(index.canonical(b))) bridge(row, [a]);
     }
     for (final id in orgs) {
       note(id, 'organization');
@@ -271,8 +253,8 @@ class _Context {
               b = direct.contains(row['target_id']);
           if (a && b) {
             add(row, 'both_present');
-          } else if (bridges.contains(fact.id)) {
-            add(row, 'organization');
+          } else if (row['category'] == 'hierarchy') {
+            if (a || b) omitted[fact.id] = 'one_side_only';
           } else if (a || b) {
             final recentPact = recent.contains(row['section_id']);
             if (recentPact || events.contains(fact.id)) {

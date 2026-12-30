@@ -63,7 +63,7 @@ class TimelineChapter {
       return known;
     }
 
-    final witnesses = reviewVersion == 2
+    final witnesses = reviewVersion >= 2
         ? _witnesses(section, priorGoals, visibleGroups)
         : rowsOf(section, 'records');
     for (final row in witnesses) {
@@ -72,8 +72,8 @@ class TimelineChapter {
       final death = recordedVital(row) == '死亡';
       final closure =
           fact.type == 'scenes' &&
-          (reviewVersion == 2 || !fact.ongoing) &&
-          (reviewVersion == 2 ? _directClosure : _legacyClosure).hasMatch(
+          (reviewVersion >= 2 || !fact.ongoing) &&
+          (reviewVersion >= 2 ? _directClosure : _legacyClosure).hasMatch(
             row['summary'],
           );
       // Unversioned, hand-authored 10-1 archives used any same-chapter
@@ -217,7 +217,7 @@ class TimelineChapter {
     if (anchors.any((s) => s.runes.length >= 2 && text.contains(s))) {
       return true;
     }
-    if (version != 2) return false;
+    if (version < 2) return false;
     return [change['previous_goal'], ...?change['hooks'] as List?]
         .whereType<String>()
         .any((s) => s.runes.length >= 2 && anchors.any((a) => a.contains(s)));

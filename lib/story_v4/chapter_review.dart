@@ -232,7 +232,7 @@ extension _Review on ChapterAudit {
     return (
       chapter: <String, dynamic>{
         'section_id': _source.sectionId,
-        'review_version': 2,
+        'review_version': currentReviewVersion,
         if (droppedTags.isNotEmpty) 'dropped_tags': droppedTags.toList(),
         'paragraphs': _source.paragraphs,
         'draft': draft,

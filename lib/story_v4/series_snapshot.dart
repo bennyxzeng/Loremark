@@ -36,6 +36,7 @@ class SeriesProjection {
   // Private preview diagnostics only. Read the active values *before*
   // each paragraph, before a later value can hide a same-chapter death.
   final reversals = <({Json dead, Json alive})>[];
+  final hierarchyPeaks = <String, Json>{};
   final timeline = EraTimeline();
   final entities = <String, Json>{};
   final records = <String, Json>{};
@@ -56,7 +57,12 @@ class SeriesProjection {
     return _groups = result;
   }
 
-  void append(Json section, {int? through, bool validate = false}) {
+  void append(
+    Json section, {
+    int? through,
+    bool validate = false,
+    bool legacyRelations = false,
+  }) {
     require(
       section['schema_version'] == timelineVersion,
       'Expected a V4 section',
@@ -91,7 +97,8 @@ class SeriesProjection {
     collect('records', (e) => e.facts);
     collect('transitions', (e) => e.changes);
 
-    for (final event in events.values) {
+    for (final entry in events.entries) {
+      final event = entry.value;
       timeline.reveal(event.eras);
       if (section['era_id'] case String era when timeline.known(era)) {
         timeline.defaultEra = era;
@@ -134,7 +141,13 @@ class SeriesProjection {
         }
         final target = SeriesRecord(old);
         if (validate) {
-          checkTransition(change, target, records, groups);
+          checkTransition(
+            change,
+            target,
+            records,
+            groups,
+            legacyRelations: legacyRelations,
+          );
           timeline.checkTransition(change, target, records);
         }
         if (row['action'] == 'resolve') {
@@ -174,7 +187,26 @@ class SeriesProjection {
           }
         }
       }
-      if (validate) checkActive(records.values, groups);
+      if (validate) {
+        final totals = checkActive(
+          records.values,
+          groups,
+          legacyRelations: legacyRelations,
+        );
+        for (final count in totals.entries) {
+          if (count.value <= 4 ||
+              entities[count.key]?['kind'] != 'character' ||
+              count.value <= (hierarchyPeaks[count.key]?['count'] ?? 0)) {
+            continue;
+          }
+          hierarchyPeaks[count.key] = {
+            'kind': 'hierarchy_over_four',
+            'entity_id': count.key,
+            'count': count.value,
+            'paragraph_id': paragraphId(entry.key),
+          };
+        }
+      }
     }
     if (validate) require(introductions.isEmpty, 'Missing primary names');
   }

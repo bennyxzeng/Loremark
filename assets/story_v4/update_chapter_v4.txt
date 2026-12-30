@@ -21,3 +21,8 @@ new_entities 类别为 character、organization、location。新实体必须各�
 状态有变化才写。人物可用 vital_status、affiliation、role_or_title、location、active_goal、limiting_condition，组织可用 org_status、parent_org、base_location、active_mission，地点可用 place_status、parent_region。所属组织在 affiliation 的关联数组填组织 ID。vital_status 主值仅限 存活 / 死亡 / 未知，可加括号短注，例 未知（坠崖失联）、死亡（战死）。时期另填 era_id。
 仅当章末生死未决或明确失联时记未知，引文对准危机实际发生段，不提前到预警。普通受伤、载具受损或旋即脱险只记场次。确认死亡必须 explicit，传闻、注销、推测均不能写死。转述保留说话人视角。失联后确实脱险再记存活，即使同章也按两处证据分别写。
 同一时期状态格按证据自然推进。明确废止用 retract，替换旧事实用 supersede 并填本章新事实的 local_id，结束未完场次用 resolve。仅 supersede 需要 replacement_record_id，其余填 null。目标用已展示的有效记录 ID 或本章事实临时名。不得仅因人物遇险就撤销所有约定。
+
+【实体与视角】
+affiliation 只填当前单一主力单位。role_or_title 只记旁白、正式任命或本人正式自报的通用军衔、头衔、年级。国籍、公民权、阵营、外派和具体职务用人物指向组织的 hierarchy，只挂直属一层，组织上级用 parent_org。同一说话人对同一人和组织只留一行，晋升、兼任用 supersede 更新合并标签。跨组织默认兼任，禁止跨目标或跨说话人替换，明文调离、卸任、解散才单独 retract 旧关系并按需改主归属。口头旧称不改官职，临时代理、单次协同只记场次或 active_mission。
+character 追踪有持续独立意识和自主行动能力的主体，具名自主对手揭晓前独立建档。换壳沿用原 ID，vital_status 只指本体。无人格的座驾、傀儡、外壳损毁只记场次，长期行动受限才记 limiting_condition。后来发现或陈列遗物、旧残骸、墓碑只写地点 place_status 与场次，不在发现时重判生死。可驻扎设施用 location，随身标志用 core_traits，道具、兵器只在推动剧情时写场次和 hooks，不建物件实体。
+官方宣称和个人误判用 reported 标明说话人，不改旁白事实。关键误判用单向 belief_or_pact（认知者指向对象），本人获知真相后再撤回或替换。身份揭晓只代表读者知情，场次和主观关系须保留当事人的不知情，不拆回两个 ID。

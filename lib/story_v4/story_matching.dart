@@ -192,6 +192,7 @@ class StoryIndex {
     }
     for (final row in records.values) {
       if (row['type'] != 'relationships' ||
+          row['category'] == 'hierarchy' ||
           (present.contains(row['source_id']) ==
               present.contains(row['target_id']))) {
         continue;
