@@ -36,6 +36,15 @@ Set<(int, int)> _pairs(String text) {
   return result;
 }
 
+// Index half-overlapping runs from the original paragraph range. A quote
+// may never appear in the summary. Only the matching scene is sent.
+Iterable<String> _phrases(String text, {required int step}) sync* {
+  final chars = normalizedName(text).runes.toList();
+  for (var i = 0; i + 12 <= chars.length; i += step) {
+    yield String.fromCharCodes(chars, i, i + 12);
+  }
+}
+
 class Background {
   Background(this.text, this.visible);
   final String text;
@@ -48,13 +57,28 @@ class StoryMemory {
   final _view = ReadingView();
   final _termsByScene = <Set<(int, int)>>[];
   final _frequency = <int, int>{};
+  final _sourceScene = <String, int>{};
   List<String> _tail = [];
   int _lastChangeStart = 0;
 
   void remember(Json entry) {
     _lastChangeStart = _view.updates.length;
     _view.include(entry);
+    final paragraphs = (entry['paragraphs'] as Map).cast<String, String>();
     for (final row in rowsOf(entry, 'scenes')) {
+      final index = _termsByScene.length;
+      final last = paragraphNumber(row['end']);
+      final raw = StringBuffer();
+      for (var i = paragraphNumber(row['start']); i <= last; i++) {
+        raw.write(paragraphs[paragraphId(i)]!);
+      }
+      for (final phrase in _phrases(raw.toString(), step: 6)) {
+        _sourceScene.update(
+          phrase,
+          (old) => old == index ? index : -1,
+          ifAbsent: () => index,
+        );
+      }
       final text = (row['summary'] as String).toLowerCase();
       final terms = _pairs(text);
       _termsByScene.add(terms);
@@ -62,12 +86,18 @@ class StoryMemory {
         _frequency[term] = (_frequency[term] ?? 0) + 1;
       }
     }
-    _tail = (entry['paragraphs'] as Map).values
-        .cast<String>()
-        .toList()
-        .reversed
-        .take(8)
-        .toList();
+    _tail = paragraphs.values.toList().reversed.take(8).toList();
+  }
+
+  int? _quotedScene(String raw, int boundary) {
+    final hits = <int, int>{};
+    for (final phrase in _phrases(raw, step: 1).toSet()) {
+      final i = _sourceScene[phrase];
+      if (i != null && i >= 0 && i < boundary) hits[i] = (hits[i] ?? 0) + 1;
+    }
+    final ranked = [for (final h in hits.entries) (h.value.toDouble(), h.key)]
+      ..sort(_bestFirst);
+    return ranked.firstOrNull?.$2;
   }
 
   Background recall(Passage p) {
@@ -133,9 +163,9 @@ class StoryMemory {
       includeCast(row, 5.0 - recent.rows.length * 0.5);
       boundary--;
     }
-    // Prefer rare phrases over repeated settings or generic action words.
-    double rarity(int char) =>
-        log((scenes.length + 1) / (_frequency[char]! + 1));
+    // Keep relative weights stable when many unrelated scenes are added.
+    // Smoothing limits the influence of one-off characters such as digits.
+    double rarity(int char) => 1 / sqrt(_frequency[char]! + 3);
     final scored = <(double, int)>[];
     for (var i = 0; i < boundary; i++) {
       final terms = _termsByScene[i];
@@ -146,7 +176,13 @@ class StoryMemory {
       if (score > 0) scored.add((score / sqrt(terms.length), i));
     }
     scored.sort(_bestFirst);
-    for (final (_, i) in scored) {
+    // Reserve at most one of the existing slots for a repeated passage.
+    final quoted = _quotedScene(raw, boundary);
+    for (final i in [
+      ?quoted,
+      for (final (_, j) in scored)
+        if (j != quoted) j,
+    ]) {
       if (history.rows.length >= 6) break;
       if (history.add(sceneLine(scenes[i]))) includeCast(scenes[i], 2);
     }

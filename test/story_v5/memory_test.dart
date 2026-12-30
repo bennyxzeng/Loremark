@@ -10,6 +10,64 @@ import '../../tool/story_v5/engine.dart';
 import 'ledger_test.dart' show sample, draft;
 
 void main() {
+  Json scene(int index, String source, String summary) => {
+    'section': 'v$index.section-001',
+    'paragraphs': {'p0001': source},
+    'names': [
+      {'kind': '人物', 'ref': 'E$index', 'at': 'p0001', 'name': '信使$index'},
+    ],
+    'links': [],
+    'scenes': [
+      {
+        'start': 'p0001',
+        'end': 'p0001',
+        'mode': '主线',
+        'period': '秋天',
+        'summary': summary,
+        'present': ['E$index'],
+      },
+    ],
+    'changes': [],
+  };
+
+  test('unrelated volumes do not make stock phrases outrank a rare clue', () {
+    final memory = StoryMemory();
+    const clue = '瓷铃骨';
+    const chatter = '问起，近来，生活，如何，神情，改变，摇头，摆手，微笑，回答';
+    memory.remember(scene(1, '信使1放下了$clue。', '有人寄存了一串$clue，托付给最早到站的年轻信使。'));
+    final query = Passage('v999.section-001', {
+      'p0001': '$chatter。你听说过$clue吗？',
+    });
+    for (var i = 2; i <= 520; i++) {
+      memory.remember(
+        scene(i, '信使$i正在第$i间仓库。', i <= 35 ? chatter : '另一码头装船卸货。'),
+      );
+      if (i == 35 || i == 520) {
+        final bg = memory.recall(query);
+        expect(jsonDecode(bg.text)['旧场'].first.first, 'v1.section-001/p0001');
+        expect(bg.visible, contains('E1'));
+      }
+    }
+  });
+
+  test('a repeated line retrieves its scene without adding a second copy of the source', () {
+    const line = '海潮转向的时候，一定要把四扇蓝色窗户全都打开';
+    final memory = StoryMemory()
+      ..remember(scene(1, '信使1说：「$line」。', '守塔人叮嘱信使。'));
+    for (var i = 2; i <= 50; i++) {
+      memory.remember(scene(i, '信使$i送信去了。', '车站冬季照常发车。'));
+    }
+    final bg = memory.recall(
+      Passage('v51.section-001', {'p0001': '还记得这句话吗？$line！'}),
+    );
+    final past = jsonDecode(bg.text)['旧场'] as List;
+    expect(past.first.last, '守塔人叮嘱信使。');
+    expect(bg.text, isNot(contains('蓝色窗户')));
+    expect(bg.visible, contains('E1'));
+    expect(past.map((row) => row.first).toSet(), hasLength(past.length));
+    expect(bytes(bg.text), lessThanOrEqualTo(backgroundLimit));
+  });
+
   test('both ends of the last change survive a crowded roster', () {
     final memory = StoryMemory()
       ..remember({
@@ -70,6 +128,7 @@ void main() {
           'scenes': [
             {
               'start': 'p0001',
+              'end': 'p0001',
               'period': '冬季',
               'mode': '主线',
               'summary': text,
@@ -99,7 +158,9 @@ void main() {
       for (var n = 1; n <= 50; n++) {
         memory.remember({
           'section': 'v$n.section-002',
-          'paragraphs': {'p0001': '两人在码头。'},
+          'paragraphs': {
+            for (var j = 1; j <= 10; j++) paragraphId(j): '两人在码头。',
+          },
           'names': [
             if (n == 1) ...[
               {'kind': '人物', 'ref': 'E1', 'name': '阿汀', 'at': 'p0001'},
@@ -119,6 +180,7 @@ void main() {
               {
                 'present': ['E1', 'E2'],
                 'start': paragraphId(j),
+                'end': paragraphId(j),
                 'period': '冬季',
                 'mode': '主线',
                 'summary': n == 1 && j == 1
