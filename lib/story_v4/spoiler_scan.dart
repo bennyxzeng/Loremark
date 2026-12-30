@@ -1,15 +1,14 @@
 part of 'chapter_audit.dart';
 
+/// Two checks on free text that is visible early. A concrete name revealed
+/// later is forbidden. A later death, disappearance or identity link asks the
+/// reviewer to read the earlier tag, since only a reader can judge a paraphrase.
+/// Ordinary words are never matched. A summary may reuse them freely.
+///
 /// Only the chapter and its committed prefix participate. In particular
-/// neither name frequencies nor later changes come from a future chapter.
+/// neither names nor later changes come from a future chapter.
 class _SpoilerScan {
   _SpoilerScan(this.audit, this.merged) {
-    for (final p in source.paragraphs.entries) {
-      final n = paragraphNumber(p.key);
-      for (final pair in wordPairs(p.value).toSet()) {
-        (occurrences[pair] ??= []).add(n);
-      }
-    }
     final oldNames = before.history.values
         .where(_label)
         .map((r) => r['value'])
@@ -29,13 +28,6 @@ class _SpoilerScan {
     }
     for (final row in rows) {
       final at = _at(row);
-      final subjects = referencedEntities(row).map(before.canonical).toSet();
-      for (final who in subjects) {
-        final last = draftTerms[who] ??= {};
-        for (final pair in _terms(row)) {
-          last[pair] = max(last[pair] ?? 0, at);
-        }
-      }
       if (SeriesRecord(row).confirmedLink) {
         for (final who in [row['source_id'], row['target_id']]) {
           changes[before.canonical(who)] = at;
@@ -47,7 +39,6 @@ class _SpoilerScan {
       }
     }
   }
-  static final _particle = RegExp('[的了着过吗呢]');
   final ChapterAudit audit;
   final TimelineMerge merged;
   ChapterSource get source => audit._source;
@@ -58,44 +49,8 @@ class _SpoilerScan {
     ...before.records.values.where(_label),
     ...rows.where(_label),
   ];
-  late final scenes = rows.where((r) => r['type'] == 'scenes').toList();
-  final occurrences = <String, List<int>>{};
-  final draftTerms = <String, Map<String, int>>{};
   final names = <String, int>{};
   final changes = <String, int>{};
-  late final known = {
-    for (final r in before.history.values) ..._terms(r),
-    for (final s in audit._input.prefix)
-      for (final e in rowsOf(s, 'eras')) ..._terms(e),
-  };
-
-  Iterable<String> _terms(Json r) sync* {
-    for (final key in ['value', 'description', 'label', 'summary']) {
-      if (r[key] case String text) yield* wordPairs(text);
-    }
-    for (final hook in r['hooks'] ?? []) {
-      yield* wordPairs(hook);
-    }
-  }
-
-  // The permitted source is the cited paragraph(s) plus the preceding
-  // portion of that scene. An unrelated earlier scene grants no permission.
-  Set<String> _allowed(Json row, int at) {
-    final cites = audit._quotes(row).map(paragraphNumber).toSet();
-    final allowed = {...cites};
-    for (final s in scenes) {
-      if (row['type'] == 'scenes' && s != row) continue;
-      final start = paragraphNumber(s['start_paragraph_id']);
-      final end = paragraphNumber(s['end_paragraph_id']);
-      if (s != row && !cites.any((n) => start <= n && n <= end)) continue;
-      for (final n in source.paragraphs.keys.map(paragraphNumber)) {
-        if (start <= n && n <= min(at, end)) allowed.add(n);
-      }
-    }
-    return {
-      for (final n in allowed) ...wordPairs(source.paragraphs[paragraphId(n)]!),
-    };
-  }
 
   Iterable<({Json issue, List<String> anchors, int? from, int through})>
   risks() sync* {
@@ -162,33 +117,6 @@ class _SpoilerScan {
           lateNames.add(name);
         }
       }
-      final lateTerms = <String>{};
-      if (const {
-        'disambiguators',
-        'scenes',
-        'names',
-        'aliases',
-      }.contains(type)) {
-        final allowed = _allowed(row, at);
-        for (final pair in wordPairs(text)) {
-          // Pairs straddling a grammatical particle (e.g. 的大) are
-          // not independent content terms, even if seen only once.
-          if (_particle.hasMatch(pair) ||
-              allowed.contains(pair) ||
-              known.contains(pair)) {
-            continue;
-          }
-          final hits = occurrences[pair] ?? const <int>[];
-          final later = hits.isNotEmpty && hits.last > at;
-          // As in historical retrieval, suppress high-frequency pairs.
-          if (later &&
-                  (hits.length <= 2 ||
-                      pow(hits.length, 3) <= source.paragraphs.length) ||
-              subjects.any((id) => (draftTerms[id]?[pair] ?? 0) > at)) {
-            lateTerms.add(pair);
-          }
-        }
-      }
       // An era named after a person whose fate changes later is also
       // a label. Catch paraphrased outcomes without a genre vocabulary.
       final affected = type == 'eras'
@@ -203,11 +131,7 @@ class _SpoilerScan {
       final checkChange =
           affected &&
           !audit._quotes(row).any((p) => source.paragraphs[p]!.contains(text));
-      if (!checkChange && lateNames.isEmpty && lateTerms.isEmpty) continue;
-      // Don't repeat every adjacent pair of an already forbidden name.
-      lateTerms.removeWhere(
-        (term) => lateNames.any((name) => name.contains(term)),
-      );
+      if (!checkChange && lateNames.isEmpty) continue;
       final target = local[row['id'] ?? row['era_id']]!;
       final through = paragraphId(at);
       yield (
@@ -218,7 +142,7 @@ class _SpoilerScan {
           'value': text,
           'through': through,
           'roster': ownNames.toList(),
-          'forbidden': {...lateNames, ...lateTerms}.toList(),
+          'forbidden': lateNames.toList(),
           if (checkChange) 'check_paraphrase': true,
           'visible_ids': [target],
         },

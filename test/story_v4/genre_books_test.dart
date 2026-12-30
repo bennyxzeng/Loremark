@@ -62,7 +62,7 @@ void main() {
     book.append(first);
     expect(timelineCard(book.view, 'c001')['relationships'], hasLength(2));
     final second = Chapter('v1.section-002', ['阿梧遇到琴房来客。', '来客开口告白，署名青禾。'])
-      ..person('visitor', '琴房来客', 1, tag: '向阿梧告白的来客')
+      ..person('visitor', '琴房来客', 1, tag: '名叫青禾的来客')
       ..scene('visitor', 1, 1)['summary'] = '青禾走进琴房'
       ..add('aliases', 2, {
         'local_id': 'pen',
@@ -76,7 +76,7 @@ void main() {
       expect(q['paragraph_ids'], [p(1)]);
       return ['rewrite_neutral', '琴房来客'];
     });
-    expect(jsonEncode(book.at(1)), isNot(matches('告白|青禾')));
+    expect(jsonEncode(book.at(1)), isNot(contains('青禾')));
     expect(jsonEncode(book.at(2)), contains('青禾'));
     final third = Chapter('v1.section-003', ['阿梧和青禾约好下周合奏。'])
       ..scene('c001', 1, 1, open: true)['participant_ids'] = ['c001', 'c002'];
@@ -129,13 +129,18 @@ void main() {
       ).singleWhere((r) => r['slot'] == 'vital_status')['value'],
       '未知',
     );
-    final third = Chapter('v1.section-003', ['画师在窗边发呆。', '画师承认真凶是自己。'])
-      ..scene('c003', 1, 1)['summary'] = '真凶在窗边发呆'
+    final third = Chapter('v1.section-003', ['画师在窗边发呆。', '画师承认真凶是自己，本名沈砚。'])
+      ..scene('c003', 1, 1)['summary'] = '沈砚在窗边发呆'
+      ..add('aliases', 2, {
+        'local_id': 'real',
+        'entity_id': 'c003',
+        'value': '沈砚',
+      })
       ..slot('c003', '真凶', 2);
-    expect(book.inspect(third).issues.single['forbidden'], contains('真凶'));
+    expect(book.inspect(third).issues.single['forbidden'], ['沈砚']);
     book.append(third, (_) => ['rewrite_neutral', '画师在窗边发呆']);
-    expect(jsonEncode(book.at(1)), isNot(contains('真凶')));
-    expect(jsonEncode(book.at(2)), contains('真凶'));
+    expect(jsonEncode(book.at(1)), isNot(matches('真凶|沈砚')));
+    expect(jsonEncode(book.at(2)), allOf(contains('真凶'), contains('沈砚')));
     final fourth = Chapter('v1.section-004', ['画师拿出裂纹珐琅扣。门卫猜测画师就是林澈。'])
       ..scene('c003', 1, 1);
     final clue = rowsOf(

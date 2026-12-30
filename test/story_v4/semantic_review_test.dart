@@ -115,31 +115,77 @@ void main() {
     },
   );
 
-  test('S01 later prose, same-actor draft, and semantic-only outcome', () {
-    for (final word in ['告白', '真凶']) {
-      final c = Chapter(next, ['来客推门。', '窗边传来$word。'])
-        ..era('hall', '大厅', 1)
-        ..person('guest', '来客', 1, tag: '即将$word的客人')
-        ..scene('guest', 1, 1)['summary'] = '来客说出$word';
+  test(
+    'S01 a later outcome sends only the paraphrased tag to the reviewer',
+    () {
+      final c = Chapter(next, ['黑狗重伤后按下按钮。', '远处化作火海。'])
+        ..era('bridge', '桥头', 1)
+        ..person('dog', '黑狗', 1, tag: '同归于尽的队长')
+        ..slot('dog', '死亡（桥头）', 2, key: vital);
       final a = audit(c);
-      expect(a.issues, hasLength(2));
-      expect(a.issues.every((q) => q['forbidden'].contains(word)), isTrue);
-    }
-    final c = Chapter(next, ['黑狗重伤后按下按钮。', '远处化作火海。'])
-      ..era('bridge', '桥头', 1)
-      ..person('dog', '黑狗', 1, tag: '同归于尽的队长')
-      ..slot('dog', '死亡（桥头）', 2, key: vital);
-    final a = audit(c);
-    expect(a.issues.single['forbidden'], isEmpty);
-    expect(a.request, isNot(contains('化作火海')));
-    final good = a.finish(decisions(a, (_) => ['rewrite_neutral', '重伤后按下按钮']));
-    expect(jsonEncode(at([good.merged.section], 1)), isNot(contains('同归于尽')));
-    c.draft['disambiguators'].first['value'] = '重伤后按下按钮';
-    expect(audit(c).issues, isEmpty);
-    c.draft['disambiguators'].first['value'] = '炸桥的队长';
-    c.draft['state_slots'].single['value'] = '未知（炸桥）';
-    expect(audit(c).issues.single['forbidden'], contains('炸桥'));
-  });
+      expect(a.issues.single['forbidden'], isEmpty);
+      expect(a.request, isNot(contains('化作火海')));
+      final good = a.finish(
+        decisions(a, (_) => ['rewrite_neutral', '重伤后按下按钮']),
+      );
+      expect(jsonEncode(at([good.merged.section], 1)), isNot(contains('同归于尽')));
+      c.draft['disambiguators'].first['value'] = '重伤后按下按钮';
+      expect(audit(c).issues, isEmpty);
+      // Words shared with the later status stay a question for the reviewer.
+      c.draft['disambiguators'].first['value'] = '炸桥的队长';
+      c.draft['state_slots'].single['value'] = '未知（炸桥）';
+      final shared = audit(c).issues.single;
+      expect(shared['forbidden'], isEmpty);
+      expect(shared['check_paraphrase'], isTrue);
+    },
+  );
+
+  test(
+    'S01 ordinary words shared with later prose or drafts are never forbidden',
+    () {
+      final c =
+          Chapter(next, [
+              '阿衡说前方有暗礁，把船舵交给阿芦。',
+              '阿芦笑他是胆小鬼。',
+              '阿芦通报暗礁已过。',
+              '小艇失去讯号。',
+            ])
+            ..era('sea', '海上', 1)
+            ..person('heng', '阿衡', 1, tag: '通报暗礁并移交船舵者')
+            ..person('lu', '阿芦', 2, tag: '取笑阿衡的舵手')
+            ..scene('heng', 1, 2)['summary'] = '阿衡通报暗礁后移交船舵，阿芦取笑他'
+            ..add('relationships', 3, {
+              'local_id': 'tease',
+              'source_id': 'lu',
+              'target_id': 'heng',
+              'category': 'bond_or_stance',
+              'label': '取笑',
+              'description': '移交船舵后通报平安，称其胆小',
+            })
+            ..slot('lu', '未知（失去讯号）', 4, key: vital);
+      final a = audit(c);
+      final q = a.issues.single;
+      expect(q['target'], 'disambiguatorslu');
+      expect(q['forbidden'], isEmpty);
+      expect(q['check_paraphrase'], isTrue);
+      String tag(ChapterAudit a, List answer) =>
+          rowsOf(
+            a.finish(decisions(a, (_) => answer)).merged.section,
+            'records',
+          ).singleWhere(
+            (r) => r['type'] == 'disambiguators' && r['entity_id'] == 'c002',
+          )['value'];
+      expect(tag(a, ['keep', null]), '取笑阿衡的舵手');
+      // The reviewer cannot see that a later row also says 称其.
+      final rewrite = [
+        '笑阿衡，称其胆小鬼',
+        [
+          [p(2), '笑他是胆小鬼'],
+        ],
+      ];
+      expect(tag(a, ['rewrite_neutral', rewrite]), '笑阿衡，称其胆小鬼');
+    },
+  );
 
   test(
     'S03 two known names stay separate until the link, even in free text',
@@ -398,12 +444,13 @@ void main() {
   );
 
   test(
-    'S02 re-scan catches a different spoiler even with an authorized citation',
+    'S02 re-scan catches another late name even with an authorized citation',
     () {
-      final c = Chapter(next, ['水手按下按钮。', '那人名叫阿海。', '船舱爆炸。'])
+      final c = Chapter(next, ['水手按下按钮。', '那人名叫阿海。', '阿福冲进船舱。'])
         ..era('now', '码头', 1)
         ..person('sailor', '水手', 1, tag: '按下按钮的阿海')
-        ..person('visitor', '阿海', 2);
+        ..person('visitor', '阿海', 2)
+        ..person('mate', '阿福', 3);
       final a = audit(c);
       expect(a.issues.single['forbidden'], ['阿海']);
       Json rewrite(String value, int n, String quote) => decisions(
@@ -419,7 +466,7 @@ void main() {
         ],
       );
       expect(
-        () => a.finish(rewrite('按下按钮后船舱爆炸', 1, '按下按钮')),
+        () => a.finish(rewrite('按下按钮等阿福', 1, '按下按钮')),
         throwsFormatException,
       );
       expect(() => a.finish(rewrite('船舱水手', 3, '船舱')), throwsFormatException);

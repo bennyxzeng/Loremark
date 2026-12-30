@@ -99,7 +99,7 @@ extension _Review on ChapterAudit {
           });
         }
         if (q['kind'] == 'premature_text') {
-          require(q['forbidden'].isEmpty, 'Cannot keep forbidden text');
+          require(q['forbidden'].isEmpty, 'Cannot keep a forbidden name');
           checkedText.add(q['target']);
         }
         if (q['kind'] == 'vital_status_recheck') {
@@ -136,7 +136,7 @@ extension _Review on ChapterAudit {
             !(q['forbidden'] as List).cast<String>().any(
               rewritten.text.contains,
             ),
-            'Forbidden text for ${q['id']}',
+            'Forbidden name for ${q['id']}',
           );
           if (target['slot'] == 'vital_status') {
             require(
@@ -296,7 +296,7 @@ extension _Review on ChapterAudit {
     }
     for (final risk in _SpoilerScan(this, merged).risks()) {
       // Only the semantic paraphrase alert is adjudicable. Neither keep
-      // nor a simultaneous edit can waive a concrete forbidden name/term.
+      // nor a simultaneous edit can waive a concrete forbidden name.
       require(
         risk.issue['forbidden'].isEmpty &&
             checkedText.contains(risk.issue['target']),
