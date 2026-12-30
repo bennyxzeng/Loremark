@@ -2,13 +2,14 @@
 
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/loremark-batch/scripts"))
 import batch_v4 as batch  # noqa: E402
@@ -96,7 +97,8 @@ class BatchV4Test(unittest.TestCase):
 
     def cli(self, *extra, start=False, expected=0, limit=1, provider="claude"):
         args = ["run" if start else "resume", str(self.work), "--provider", provider,
-                "--subscription-checked", "--max-calls", str(limit), *extra]
+                "--api-billing-checked" if provider == "openai" else "--subscription-checked",
+                "--max-calls", str(limit), *extra]
         if start:
             args.extend(f"--chapter={path}" for path in self.inputs)
         out = io.StringIO()
@@ -105,6 +107,105 @@ class BatchV4Test(unittest.TestCase):
         self.assertEqual(code, expected, out.getvalue())
         self.assertNotIn("小兰", out.getvalue())
         return out.getvalue()
+
+    def mock_api(self, *answers):
+        connection = patch("http.client.HTTPSConnection")
+        self.addCleanup(connection.stop)
+        self.https = connection.start()
+        self.http = self.https.return_value
+        replies = []
+        for answer in answers:
+            message = dict(type="message", role="assistant", status="completed",
+                           content=[dict(type="output_text", text=answer)])
+            data = dict(status="completed", output=[dict(type="reasoning"), message],
+                        id="resp_1", model="gpt-test-snapshot",
+                        usage=dict(input_tokens=70, output_tokens=30, total_tokens=100,
+                                   input_tokens_details=dict(cached_tokens=25),
+                                   output_tokens_details=dict(reasoning_tokens=10)))
+            replies.append(Mock(status=200, **{"read.return_value": json.dumps(data).encode(),
+                                                "getheader.return_value": "req_1"}))
+        self.http.getresponse.side_effect = replies
+        return replies
+
+    @patch.dict(os.environ, OPENAI_API_KEY="")
+    def test_openai_local_key_only(self):
+        env = self.root / ".env"
+        with patch.object(batch.openai_api, "ENV_FILE", env):
+            self.mock_api(PLAIN)
+            self.assertIn("OPENAI_API_KEY", self.cli("--model=gpt-test", start=True, provider="openai", expected=1))
+            self.assertFalse((self.work / "calls" / FIRST / "draft/calling.json").exists())
+            env.write_text("OTHER=$(exit 1)\nexport OPENAI_API_KEY = 'sk-private' # local\n")
+            self.assertEqual(batch.openai_api.api_key(), "sk-private")
+            with patch.dict(os.environ, OPENAI_API_KEY="sk-other"):
+                self.assertEqual(batch.openai_api.api_key(), "sk-other")
+            self.assertIn("Complete", self.cli(provider="openai"))
+            self.assertFalse(os.environ["OPENAI_API_KEY"])
+            env.write_text("OPENAI_API_KEY=sk-private\nOPENAI_API_KEY=sk-other")
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                batch.openai_api.api_key()
+
+    def test_openai_billing_is_distinct_from_subscription(self):
+        for provider, flag in (("openai", "--subscription-checked"), ("codex", "--api-billing-checked")):
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                batch.parse_args(["resume", str(self.work), "--provider", provider, flag, "--max-calls=1"])
+        self.assertIn("--model", self.cli(start=True, expected=1, provider="openai"))
+        self.assertFalse(self.work.exists())
+
+    @patch.dict(os.environ, OPENAI_API_KEY="sk-private")
+    def test_openai_strict_schemas_limits_and_resume(self):
+        self.mock_api(DISPUTE, REVIEW)
+        self.assertIn("Paused", self.cli("--model=gpt-test", "--effort=high", "--draft-reserve=25000",
+                                        start=True, provider="openai"))
+        self.assertIn("Changed inputs", self.cli("--model=other", provider="openai", expected=1))
+        self.assertIn("Complete", self.cli(provider="openai"))
+        self.assertIn("Complete", self.cli(provider="openai"))
+        self.assertEqual(self.http.request.call_count, 2)
+        self.https.assert_called_with("api.openai.com", timeout=1800)
+        for call, folder, reserve in zip(self.http.request.call_args_list, (self.bundle, self.bundle / "review"),
+                                         (25000, 12000), strict=True):
+            method, endpoint, body, headers = call.args
+            self.assertEqual((method, endpoint), ("POST", "/v1/responses"))
+            self.assertEqual(headers["Authorization"], "Bearer sk-private")
+            data = json.loads(body)
+            self.assertEqual(data["input"], (folder / "request.txt").read_text())
+            self.assertEqual(data["model"], "gpt-test")
+            self.assertEqual(data["reasoning"], {"effort": "high"})
+            self.assertEqual(data["max_output_tokens"], reserve)
+            self.assertFalse(data["store"])
+            self.assertEqual(data["truncation"], "disabled")
+            self.assertEqual(data["text"]["format"], dict(type="json_schema", name="LoremarkV4", strict=True,
+                                                          schema=batch.load(folder / "schema.json")))
+        rows = [json.loads(line) for line in (self.work / "journal.jsonl").read_text().splitlines()]
+        self.assertEqual([r["total_tokens"] for r in rows if r["event"] == "response"], [100, 100])
+        self.assertEqual(rows[-1]["tokens"], dict(uncached_input_tokens=90, cache_write_tokens=0,
+                                                 cache_read_tokens=50, output_tokens=60, total_tokens=200))
+        for path in self.work.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"sk-private", path.read_bytes())
+        self.SubscriptionCLI.assert_not_called()
+        self.ask.assert_not_called()
+
+    @patch.dict(os.environ, OPENAI_API_KEY="sk-private")
+    def test_openai_truncation_and_error_privacy(self):
+        reply, error, refusal = self.mock_api(PLAIN, "sk-private", PLAIN)
+        data = json.loads(reply.read.return_value)
+        data.update(status="incomplete", incomplete_details=dict(reason="max_output_tokens"))
+        reply.read.return_value = json.dumps(data).encode()
+        self.assertIn("max_tokens", self.cli("--model=gpt-test", provider="openai", start=True, expected=1))
+        self.assertIn("max_tokens", self.cli(provider="openai", expected=1))
+        self.http.request.assert_called_once()
+        self.assertEqual((self.work / "calls" / FIRST / "draft/truncated.raw").read_text(), PLAIN)
+        error.status = 401
+        ask = batch.openai_api.OpenAI("gpt-test", None).ask
+        with self.assertRaisesRegex(RuntimeError, "HTTP 401") as failure:
+            ask("private", timeout=5, schema="{}", max_output_tokens=20)
+        self.assertNotIn("sk-private", str(failure.exception))
+        error.read.assert_not_called()
+        data = json.loads(refusal.read.return_value)
+        data["output"][1]["content"] = [{"type": "refusal", "refusal": "private"}]
+        refusal.read.return_value = json.dumps(data).encode()
+        with self.assertRaisesRegex(RuntimeError, "refused"):
+            ask("private", timeout=5, schema="{}", max_output_tokens=20)
 
     def test_one_review_limit_and_resume(self):
         self.ask.side_effect = [(DISPUTE, USAGE), (REVIEW, USAGE)]

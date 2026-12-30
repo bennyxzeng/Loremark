@@ -202,6 +202,26 @@ python3 test/story_v3/batch_v3_test.py
 dart analyze lib/story_v4 tool/story_v4 test/story_v4
 ```
 
+### OpenAI API
+
+用 [OpenAI 平台](https://platform.openai.com/api-keys) 的项目密钥直连 Responses API。只在明确同意把原文和检索出的背景发送给 OpenAI，并核对项目计费和预算后运行。它与 Codex 订阅分开计费。此入口与 Claude 共用 V4 工作包、审计和恢复流程。旧的 `tool/story_update/run.dart` 和手机端仍使用各自的配置。
+
+1. 在仓库根目录新建 `.env`（已有文件就直接编辑，可参考 [.env.example](../../.env.example)）。单独一行填 `OPENAI_API_KEY=你的密钥`，在 macOS 上运行 `chmod 600 .env`。不要把密钥发到聊天、写进命令或提交到 Git。
+2. 运行 `python3 skills/loremark-batch/scripts/openai_api.py`。只检查本地能否读取配置，不联网，不验证有效性、权限或余额。非空环境变量优先，其次读取仓库的 `.env`。脚本不执行文件内容、不向环境注入变量。订阅 CLI 不读取这个文件，无需 `source`。
+3. [从 EPUB 取章节](#从-epub-取章节)，为这次测试选新的私有目录。把 `model` 设为账户可用且支持[结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs)的模型 ID，`window` 设为核实过的窗口。若要指定推理强度，在首次运行加模型支持的 `--effort`，省略则不发送该参数。
+
+下面示例从新系列首章开始。每次只运行一条 Python 命令。第一条最多调用一次，只有暂停并确认可以继续时才运行第二条。接续其他卷时在 `run` 增加 `--archive` 和 `--memory`。
+
+```sh
+batch=skills/loremark-batch/scripts/batch_v4.py
+private_run=.scratch/loremark-v4/gpt-v1
+python3 "$batch" run "$private_run" --chapter="$inputs/v1.section-003.json" \
+  --provider=openai --api-billing-checked --model="$model" --window-tokens="$window" --max-calls=1
+python3 "$batch" resume "$private_run" --provider=openai --api-billing-checked --max-calls=1
+```
+
+`--api-billing-checked` 仅表示已核对费用。`--max-calls` 是本次调用次数上限，不是金额或累计预算。请求固定发往 `https://api.openai.com/v1/responses`，设置 `store=false`、`truncation=disabled`，用各阶段输出预留值限制 `max_output_tokens`（含推理）。拒答、截断、网络异常或缺失用量时停机，先查 API 用量和本地收据，不能假定失败免费。不要通过新建批次自动重发。
+
 ## 10-5 防剧透和语义复核
 
 沿用上面的 `advance` 和批处理入口。`check` 使用同一套审计规则，有疑点时返回整份题单。初稿和复核提示词均有更新，已按旧提示词导出的工作目录不能混用新版答复。
@@ -239,11 +259,12 @@ dart analyze lib/story_v4 tool/story_v4 test/story_v4
 
 | 批处理入口 | 传法 | 实际约束 |
 | --- | --- | --- |
+| OpenAI API | `text.format` 的 `json_schema` 和 `strict: true` | 由 OpenAI 按 Schema 约束输出 |
 | Codex | `--output-schema` | 由 OpenAI 按 Schema 约束输出 |
 | Claude Code | `--json-schema` | 模型按 Schema 提交一次回答，CLI 在本地核对，不保证一次写对 |
 | Antigravity | 不传 | 只靠提示词。`agy --json-schema` 不约束模型，还会自动追问并重复计费 |
 
-三种入口的回答都要再过本地解码。漏写或多写字段时停机，`stopped.json` 写明表、行号和字段名，原答保存在 `reply/answer.raw`，不自动重试。Claude Code 拒收的回答也会取回保存。改为对象格式之前导出的工作目录不能继续回填，须新建目录。已提交的归档不受影响，仍可回放。
+各入口的回答都要再过本地解码。漏写或多写字段时停机，`stopped.json` 写明表、行号和字段名，原答保存在 `reply/answer.raw`，不自动重试。Claude Code 拒收的回答也会取回保存。改为对象格式之前导出的工作目录不能继续回填，须新建目录。已提交的归档不受影响，仍可回放。
 
 ## 10-7 发送前检查
 
@@ -259,7 +280,7 @@ dart analyze lib/story_v4 tool/story_v4 test/story_v4
 
 ### 费用和校准数据
 
-批处理的 response 按调用记录四笔互斥计数，committed 记录每章汇总以及各阶段告警。Claude 的 input_tokens 已排除缓存，其他两个客户端从输入减去缓存读写，输出已包含思考。同一份答复在恢复时只记复用。单章或单次调用超过 100000 时标出 `token_observation_exceeded` 和估计主因。先看输出是否达到 20000，再看复核包大小、背景和正文大小，不据此停机。
+批处理的 response 按调用记录四笔互斥计数，committed 记录每章汇总以及各阶段告警。Claude 的 input_tokens 已排除缓存，其他客户端从输入减去缓存读写，输出已包含思考。同一份答复在恢复时只记复用。单章或单次调用超过 100000 时标出 `token_observation_exceeded` 和估计主因。先看输出是否达到 20000，再看复核包大小、背景和正文大小，不据此停机。
 
 手动运行时，回填初稿、复核或交接各自可加 `--usage=counts.json`，每次只写本次调用的四项实际值。例如下方模拟数据合计 95000。缺少准确计数时省略此参数。交接结果的费用收据与工作包放在一起，不改写时间轴或交接历史。
 

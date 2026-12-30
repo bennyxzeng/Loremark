@@ -1,27 +1,31 @@
 ---
 name: loremark-batch
-description: Run or resume a Loremark EPUB Story Map through an explicitly requested Claude Code, Codex or Antigravity CLI. Use for CLI 批处理、命令行续跑、单章批处理对照, including claude -p, codex exec and agy -p. For ordinary analysis in the current chat, use loremark-analyze.
+description: Run or resume a Loremark EPUB Story Map through an explicitly requested Claude Code, Codex or Antigravity CLI, or the OpenAI API for V4. Use for CLI 批处理、命令行续跑、单章批处理对照, including claude -p, codex exec and agy -p. For ordinary analysis in the current chat, use loremark-analyze.
 ---
 
 # Loremark Batch
 
-Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. For an explicit V4 batch or a V4 work directory, use the [Series V4 workflow](#series-v4). Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
+Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. For an explicit OpenAI API batch, V4 batch or V4 work directory, use the [Series V4 workflow](#series-v4). Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
 
 ## Identify the run
 
 - For status, inspection or packaging alone, go directly to [offline checks and packaging](../../tool/story_update/README.md#查看进度和打包). These operations need no model login or calls.
-- Use this workflow when the user requests CLI execution or continuation of an existing batch. A client or model name alone is ambiguous. For ordinary analysis in this chat or a desktop continuation, use [loremark-analyze](../loremark-analyze/SKILL.md). Resolve conflicting instructions before sending text.
+- Use this workflow when the user requests CLI execution, a V4 API run or continuation of an existing batch. A client or model name alone is ambiguous. For ordinary analysis in this chat or a desktop continuation, use [loremark-analyze](../loremark-analyze/SKILL.md). Resolve conflicting instructions before sending text.
 - Check the intended EPUB, scope, volume order and existing work. A batch has `batch.json`, a provider journal or `trial.json`. Both workflows can have `progress.json`. With only desktop progress, leave that directory intact. A model comparison can use its committed history as a read-only trial source.
 - For 2.x use a new, separate directory under ignored `.scratch/loremark-analyze/` for each volume, model or trial. V3 stores several volumes under a single series root. Keep the original EPUB and complete store. A lone `story_model.json` cannot resume a run.
 
 ## Before sending text
 
-Confirm the selected service is authorized to receive the chapter and prior history. Use the [CLI batch guide](../../tool/story_update/README.md#cli-批处理) to check login, available allowance and overage settings. Pass `--subscription-checked` only after verification. It cannot prevent paid overages. Leave account settings unchanged. Never switch providers automatically or supply API keys.
+Confirm the selected service is authorized to receive the chapter and prior history. Never switch providers automatically. Keep API credentials out of commands, logs and chat.
+
+- **OpenAI API (V4 only)** requires explicit paid API authorization, scope and a call budget. Follow the [API guide](../../tool/story_v4/README.md#openai-api). Check local configuration with `python3 skills/loremark-batch/scripts/openai_api.py`, never read or print the key yourself. Use `--provider=openai --api-billing-checked` only after confirming API billing and budget. Do not infer this permission from Codex access or a GPT model name.
+- **Subscription CLIs** use the [CLI batch guide](../../tool/story_update/README.md#cli-批处理) to check login, available allowance and overage settings. Pass `--subscription-checked` only after verification. It cannot prevent paid overages. Leave account settings unchanged.
 
 Always pass `--provider`. For a new run or trial, set `model_args` in Bash or zsh for the selected provider only.
 
 | Provider | Model arguments |
 | --- | --- |
+| `openai` (V4 only) | `model_args=(--model "$model")`, add `--effort` only when requested and supported |
 | `claude` | `model_args=()` uses the fixed Claude Opus 5.6 at high effort |
 | `codex` | `model_args=(--model "$model" --effort "$effort")` using a model available to the account |
 | `antigravity` | `model_args=(--model "$model" --effort "$effort")` using a compatible pair from `agy models` |
@@ -30,13 +34,13 @@ Use the requested model and effort. If effort is unspecified, omit the effort fl
 
 ## Series V4
 
-Use [the V4 guide](../../tool/story_v4/README.md) and `skills/loremark-batch/scripts/batch_v4.py`. The batch reads chapter files, not an EPUB, so cut them from the user's book first. Never hand-write or convert chapter text yourself.
+Use [the V4 guide](../../tool/story_v4/README.md) and `skills/loremark-batch/scripts/batch_v4.py`. The batch reads chapter files, not an EPUB, so cut them from the user's book first. Never hand-write or convert chapter text yourself. Set `billing=--subscription-checked` for subscription clients or `billing=--api-billing-checked` for the paid API. On resume use the same provider and billing flag with the original work directory and a fresh call limit. Omit model arguments on resume.
 
 ```sh
 dart tool/story_v4/chapters.dart --epub="$epub"   # list section numbers
 dart tool/story_v4/chapters.dart --epub="$epub" --volume=v1 --sections=003,004 --out="$inputs"
 python3 skills/loremark-batch/scripts/batch_v4.py run "$work" --chapter="$inputs/v1.section-003.json" \
-  --archive="$archive" --window-tokens="$window" --provider="$provider" --subscription-checked \
+  --archive="$archive" --window-tokens="$window" --provider="$provider" "$billing" "${model_args[@]}" \
   --max-calls=2 --pause-on-large-gap
 ```
 

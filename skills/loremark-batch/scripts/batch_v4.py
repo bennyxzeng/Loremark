@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import claude_print
+import openai_api
 import subscription_cli
 from batch import single_object
 from batch_io import client, digest, load, lock, provider_options, safe, save
@@ -24,8 +25,10 @@ WINDOW_KEYS = ("window-tokens", "draft-reserve", "review-reserve", "buffer-perce
 
 
 def token_counts(provider, usage):
-    """Claude reports cache traffic separately. The other CLIs include it in input."""
+    """Claude reports cache traffic separately. The other providers include it in input."""
     incoming, output = usage["input_tokens"], usage["output_tokens"]
+    if provider == "openai" and not {"cached_input_tokens", "total_tokens"} <= usage.keys():
+        raise ValueError("Missing OpenAI token counts. Inspect the saved response.")
     if provider == "claude":
         written = usage.get("cache_creation_input_tokens", 0)
         read = usage.get("cache_read_input_tokens", 0)
@@ -38,7 +41,7 @@ def token_counts(provider, usage):
     total = sum(result.values())
     if (any(type(n) is not int or n < 0 for n in result.values())
             or usage.get("total_tokens", total) != total):
-        raise ValueError("Inconsistent CLI token counts. Inspect the saved response.")
+        raise ValueError("Inconsistent token counts. Inspect the saved response.")
     return dict(result, total_tokens=total)
 
 
@@ -58,14 +61,19 @@ def parse_args(argv):
     parser.add_argument("--accept-large-gap", metavar="SECTION", help="resume a paused section after inspection")
     parser.add_argument("--accept-long-section", metavar="SECTION")
     parser.add_argument("--accept-oversized-review", metavar="SECTION")
-    parser.add_argument("--provider", choices=("claude", "codex", "antigravity", "agy"), required=True)
+    parser.add_argument("--provider", choices=("claude", "codex", "antigravity", "agy", "openai"), required=True)
     parser.add_argument("--model")
     parser.add_argument("--effort")
-    parser.add_argument("--subscription-checked", required=True, action="store_true",
-                        help="confirm account, remaining subscription allowance and overage settings")
+    billing = parser.add_mutually_exclusive_group(required=True)
+    billing.add_argument("--subscription-checked", action="store_true",
+                         help="confirm account, remaining subscription allowance and overage settings")
+    billing.add_argument("--api-billing-checked", action="store_true",
+                         help="confirm authorization and budget for paid OpenAI API calls")
     parser.add_argument("--max-calls", required=True, type=int, help="new turns this invocation, including A+")
     parser.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args(argv)
+    if (args.provider == "openai") != args.api_billing_checked:
+        parser.error("OpenAI API requires --api-billing-checked. CLI providers require --subscription-checked.")
     if any(n is not None and n <= 0 for n in (args.max_calls, args.timeout, args.soft_bytes, args.max_request_bytes)):
         parser.error("Call, time and size limits must be positive.")
     if args.command == "run" and (not args.chapter or args.accept_large_gap or args.accept_long_section
@@ -87,7 +95,10 @@ def fingerprint(path):
 
 
 def settings(args, previous):
-    model, effort = provider_options(args, previous)
+    if args.provider == "openai":
+        model, effort = openai_api.options(args.model or previous.get("model"), args.effort or previous.get("effort"))
+    else:
+        model, effort = provider_options(args, previous)
     chapters = []
     volume, number = None, 0
     for path in args.chapter or [item["path"] for item in previous["chapters"]]:
@@ -175,7 +186,7 @@ class Batch:
             self.log("reuse", **fields)
             text = receipt["text"]
         elif marker.exists() or answer.exists():
-            raise ValueError(f"Unknown call outcome at {call}. Check subscription usage. No automatic retry.")
+            raise ValueError(f"Unknown call outcome at {call}. Check provider usage. No automatic retry.")
         else:
             window = status[stage + "_window"]
             for reason in window["warnings"]:
@@ -196,14 +207,18 @@ class Batch:
                 print("Paused at --max-calls.")
                 return None
             if self.ask is None:
-                self.ask = client(self.args, self.pin)
+                if self.pin["provider"] == "openai":
+                    self.ask = openai_api.OpenAI(self.pin["model"], self.pin["effort"]).ask
+                else:
+                    self.ask = client(self.args, self.pin)
             self.remaining -= 1
             save(marker, fields)
             self.log("calling", **fields)
             started = time.monotonic()
             warning = None
             try:
-                text, metadata = self.ask(request.decode(), timeout=self.args.timeout, schema=schema.decode())
+                limits = {"max_output_tokens": window["reserve"]} if self.pin["provider"] == "openai" else {}
+                text, metadata = self.ask(request.decode(), timeout=self.args.timeout, schema=schema.decode(), **limits)
                 check_length(metadata, text)
             except OutputLimit as error:
                 save(call / "truncated.raw", error.answer.encode())
@@ -332,13 +347,14 @@ class Batch:
 
 def run(args):
     if args.command == "run":
+        pin = settings(args, {})
         args.work.mkdir(mode=0o700, parents=True)
     with lock(args.work, name=".batch-v4.lock"):
         path = args.work / "batch.json"
-        previous = load(path) if args.command == "resume" else {}
-        pin = settings(args, previous)
         if args.command == "run":
             save(path, pin)
+        else:
+            pin = settings(args, load(path))
         Batch(args, pin).run()
 
 
