@@ -1,0 +1,182 @@
+"""Offline V5 transport tests. A tiny NDJSON child stands in for Dart."""
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/loremark-batch/scripts"))
+import batch_v5 as batch  # noqa: E402
+
+REAL_ENGINE = batch.ENGINE
+ENGINE = """
+import json, sys
+from pathlib import Path
+answers = []
+for file in sorted(Path(sys.argv[1]).glob('*.json'), key=lambda p: int(p.stem[1:].split('.')[0])):
+    row = json.loads(file.read_bytes())
+    task = dict(id=file.stem, request=row["paragraphs"]["p0001"], schema={"type":"object"},
+                max_output_tokens=20000, background_bytes=0)
+    print(json.dumps(task), flush=True)
+    answer = json.loads(input())
+    if answer.get("invalid"):
+        print(json.dumps({"error":"private error"}), flush=True)
+        sys.exit(1)
+    answers.append(answer)
+print(json.dumps({"done":True, "archive":{"answers":answers}}), flush=True)
+"""
+USAGE = dict(input_tokens=4000, output_tokens=3000, total_tokens=7000, cached_input_tokens=2000,
+             reasoning_output_tokens=1000)
+
+
+class BatchV5Test(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.work = self.root / "work"
+        self.inputs = self.root / "sources"
+        self.inputs.mkdir()
+        self.first = self.work / "calls" / "v2.section-002"
+        self.chapter(10)
+        self.chapter(2)
+        for key, value in [("ENGINE", [sys.executable, "-c", ENGINE]), ("OpenAI", None)]:
+            handle = patch.object(batch, key, value) if value else patch.object(batch, key)
+            self.addCleanup(handle.stop)
+            setattr(self, key, handle.start())
+        self.ask = self.OpenAI.return_value.ask
+        self.ask.return_value = ('{\n  "name": "小兰"\n}', {"usage": USAGE})
+
+    def chapter(self, n, text="原文"):
+        section = f"v{n}.section-002"
+        batch.save(self.inputs / f"{section}.json", {"section_id": section, "paragraphs": {"p0001": text + section}})
+
+    def cli(self, *, replay=False, calls=2, usd="100", expected=0, effort="high"):
+        argv = ["replay" if replay else "run", str(self.work)]
+        if not replay:
+            argv.extend([f"--inputs={self.inputs}", "--provider=openai", "--api-billing-checked",
+                         "--model=gpt-6.2-sol", f"--effort={effort}", f"--max-calls={calls}", f"--max-usd={usd}"])
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            code = batch.main(argv)
+        self.assertEqual(code, expected, out.getvalue())
+        for private in ("小兰", "原文", "private error"):
+            self.assertNotIn(private, out.getvalue())
+        return out.getvalue()
+
+    def test_numeric_order_pause_restart_and_offline_replay(self):
+        self.assertIn("--max-calls", self.cli(calls=1))
+        self.assertFalse((self.work / "story.json").exists())
+        self.OpenAI.assert_called_once_with(batch.MODEL, "high")
+        self.ask.assert_called_once_with("原文v2.section-002", schema='{"type":"object"}',
+                                         max_output_tokens=20000, timeout=1800)
+        self.assertEqual(batch.load(self.first / "reply.json")["text"], self.ask.return_value[0])
+        self.assertIn("14000 tokens", self.cli(calls=1))
+        self.assertEqual(self.ask.call_count, 2)
+        self.assertEqual(batch.load(self.work / "story.json"), {"answers": [{"name": "小兰"}] * 2})
+        self.assertEqual((self.first / "reply.json").stat().st_mode & 0o077, 0)
+        self.OpenAI.reset_mock()
+        self.assertIn("0 new", self.cli())
+        self.inputs.rename(self.root / "moved")
+        self.assertIn("0 new", self.cli(replay=True))
+        self.OpenAI.assert_not_called()
+
+    def test_call_cap_is_cumulative_for_cost_and_reserves_output(self):
+        self.assertIn("--max-usd", self.cli(usd="0.20"))
+        self.OpenAI.assert_not_called()
+        self.assertIn("--max-usd", self.cli(usd="0.24"))
+        self.assertEqual(self.ask.call_count, 1)
+        self.assertIn("--max-usd", self.cli(usd="0.24"))
+        self.assertEqual(self.ask.call_count, 1)
+        self.assertIn("0.080000", self.cli(usd="1"))
+
+    def test_authorization_and_dollar_limits(self):
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            batch.parse_args(["run", str(self.work), f"--inputs={self.inputs}", "--provider=openai", "--max-calls=1"])
+        for usd in ["nan", "inf", "100.01", "0", "-3", "oops"]:
+            with self.assertRaises(SystemExit):
+                self.cli(usd=usd)
+        self.OpenAI.assert_not_called()
+
+    def test_modified_settings_source_or_work_copy_stop(self):
+        self.cli(calls=1)
+        self.assertIn("Changed", self.cli(effort="medium", expected=1))
+        self.chapter(10, "new")
+        self.assertIn("Changed", self.cli(expected=1))
+        self.chapter(10)
+        (self.work / "inputs" / "v2.section-002.json").write_bytes(b"{}")
+        self.cli(expected=1)
+        self.assertEqual(self.ask.call_count, 1)
+
+    def test_no_resend_after_unknown_outcome(self):
+        self.ask.side_effect = RuntimeError("network")
+        self.cli(expected=1)
+        self.assertTrue((self.first / "request.json").exists())
+        self.assertIn("Unknown call outcome", self.cli(expected=1))
+        self.first.rename(self.root / "hidden")
+        self.assertIn("Missing", self.cli(expected=1))
+        self.assertEqual(self.ask.call_count, 1)
+
+    def test_no_charge_after_changed_request_or_receipt(self):
+        self.cli(calls=1)
+        for name in ("request.json", "reply.json"):
+            path = self.first / name
+            original = path.read_bytes()
+            data = batch.load(path)
+            data["injected"] = True
+            batch.save(path, data)
+            self.cli(expected=1)
+            path.write_bytes(original)
+        self.assertEqual(self.ask.call_count, 1)
+
+    def test_replay_refuses_modified_archive_or_deleted_stage(self):
+        self.cli()
+        self.OpenAI.reset_mock()
+        (self.work / "story.json").write_bytes(b"{}")
+        self.assertIn("Archive differs", self.cli(replay=True, expected=1))
+        self.first.rename(self.root / "removed")
+        self.assertIn("Missing", self.cli(expected=1))
+        self.OpenAI.assert_not_called()
+
+    def test_stop_on_missing_or_invalid_usage_even_after_resume(self):
+        self.ask.return_value = ("{}", {"usage": {}})
+        self.assertIn("usage", self.cli(expected=1))
+        self.assertIn("usage", self.cli(expected=1))
+        self.assertEqual(self.ask.call_count, 1)
+        for change in (dict(cached_input_tokens=5000), dict(total_tokens=7001), dict(output_tokens=True),
+                       dict(reasoning_output_tokens=3100), dict(input_tokens=98000, total_tokens=101000)):
+            with self.assertRaises(ValueError):
+                batch.check_usage({"usage": dict(USAGE, **change)}, 20000)
+
+    def test_engine_error_or_invalid_model_object_not_retried(self):
+        self.ask.return_value = ('{"invalid":true}', {"usage": USAGE})
+        self.assertIn("rejected", self.cli(expected=1))
+        self.assertIn("rejected", self.cli(expected=1))
+        self.assertTrue((self.work / "engine-error.json").is_file())
+        self.assertEqual(self.ask.call_count, 1)
+
+    def test_preflight_counts_utf8_bytes_schema_and_output(self):
+        self.chapter(2, "雪" * 25300)
+        self.assertIn("100K", self.cli(expected=1))
+        self.OpenAI.assert_not_called()
+
+    @patch.object(batch, "ENGINE", REAL_ENGINE)
+    def test_dart_repair_is_a_separate_budgeted_call_and_replays(self):
+        scene = dict(end="p0001", period="雨季", mode="主线", present=[], summary="原文")
+        valid = json.dumps(dict(names=[], links=[], scenes=[scene], changes=[]))
+        self.ask.side_effect = [(answer, {"usage": USAGE}) for answer in ("{}", valid, valid)]
+        self.assertIn(".repair", self.cli(calls=1))
+        self.assertIn("21000 tokens", self.cli(calls=2))
+        story = batch.load(self.work / "story.json")
+        self.assertEqual(len(story["repairs"]), 1)
+        self.assertEqual([row["section"] for row in story["entries"]], ["v2.section-002", "v10.section-002"])
+        self.assertIn("0 new", self.cli(replay=True))
+        self.assertEqual(self.ask.call_count, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

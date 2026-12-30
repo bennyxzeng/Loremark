@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Run or replay a V5 series. Dart owns reading order and validates every answer."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from batch import single_object
+from batch_io import digest, load, lock, safe, save
+from openai_api import OpenAI
+
+REPO = Path(__file__).resolve().parents[3]
+ENGINE = ["dart", "tool/story_v5/engine.dart"]
+MODEL = "gpt-6.2-sol"
+LIMIT = 100_000
+# Conservative Sol standard rates: charge all input at the 30-minute write
+# rate ($2.50/M), output including reasoning at $10/M. No cache discount.
+UNITS_PER_USD = 400_000
+
+
+def compact(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", allow_abbrev=False)
+    run.add_argument("work", type=Path)
+    run.add_argument("--inputs", type=Path, required=True)
+    run.add_argument("--provider", choices=["openai"], required=True)
+    run.add_argument("--api-billing-checked", action="store_true", required=True)
+    run.add_argument("--model", choices=[MODEL], default=MODEL)
+    run.add_argument("--effort", choices=["low", "medium", "high"], default="high")
+    run.add_argument("--max-calls", required=True, type=int, help="new calls this invocation")
+    run.add_argument("--max-usd", default="100", help="cumulative estimated cost limit for WORK (up to 100)")
+    commands.add_parser("replay").add_argument("work", type=Path)
+    args = parser.parse_args(argv)
+    if args.command == "run":
+        try:
+            budget = Decimal(args.max_usd)
+        except InvalidOperation:
+            parser.error("Expected a dollar amount.")
+        if args.max_calls <= 0 or not budget.is_finite() or not 0 < budget <= 100:
+            parser.error("Positive call limit and a budget in (0, 100] required.")
+        args.budget = int(budget * UNITS_PER_USD)
+    if args.work.is_symlink():
+        parser.error("WORK cannot be a symlink.")
+    args.work = args.work.resolve()
+    return args
+
+
+def inventory(directory, *, copy_to=None):
+    def position(path):
+        match = re.fullmatch(r"v([1-9][0-9]*)\.section-([0-9]{3,})", path.stem)
+        if not match or not int(match[2]) or str(int(match[2])).zfill(3) != match[2]:
+            raise ValueError("Invalid chapter file name.")
+        return int(match[1]), int(match[2])
+
+    files = []
+    for path in sorted(directory.glob("v*.section-*.json"), key=position):
+        raw = safe(path).read_bytes()
+        if single_object(raw.decode()).get("section_id") != path.stem:
+            raise ValueError("Chapter file name and section_id differ.")
+        files.append(dict(name=path.name, sha256=digest(raw)))
+        if copy_to:
+            save(copy_to / path.name, raw)
+    if not files:
+        raise ValueError("No chapter inputs.")
+    return files
+
+
+def pin_batch(args):
+    work = args.work
+    manifest, inputs, calls = (safe(work / name) for name in ("batch.json", "inputs", "calls"))
+    if args.command == "run":
+        original = args.inputs.resolve(strict=True)
+        config = dict(version=5, provider=args.provider, model=args.model, effort=args.effort)
+        if not manifest.exists():
+            if any(p.name != ".batch-v5.lock" for p in work.iterdir()):
+                raise ValueError("New batch requires an empty WORK.")
+            inputs.mkdir()
+            calls.mkdir()
+            save(work / "stages.json", {"ids": []})
+            save(manifest, dict(config, chapters=inventory(original, copy_to=inputs)))
+        elif load(manifest) != dict(config, chapters=inventory(original)):
+            raise ValueError("Changed source or model settings.")
+    pin = load(manifest)
+    if (pin["version"] != 5 or pin["provider"] != "openai" or pin["model"] != MODEL
+            or pin["chapters"] != inventory(inputs)
+            or set(inputs.iterdir()) != {inputs / c["name"] for c in pin["chapters"]}):
+        raise ValueError("Changed batch or copied inputs.")
+    return digest(manifest.read_bytes())
+
+
+def check_usage(metadata, reserve):
+    usage = metadata.get("usage", {})
+    incoming, output, total, cached = (usage.get(k) for k in (
+        "input_tokens", "output_tokens", "total_tokens", "cached_input_tokens"))
+    reasoning = usage.get("reasoning_output_tokens", 0)
+    if (any(type(n) is not int or n < 0 for n in (incoming, output, total, cached, reasoning))
+            or not incoming or not output or cached > incoming or reasoning > output or total != incoming + output
+            or output > reserve or total > LIMIT):
+        raise ValueError("Missing, inconsistent or excessive usage. Inspect the saved receipt.")
+    return total, incoming + 4 * output
+
+
+def dispatch(args, engine, pin):
+    work = args.work
+    calls, story = safe(work / "calls"), safe(work / "story.json")
+    index = work / "stages.json"
+    stages = load(index)["ids"]
+    if not isinstance(stages, list) or set(stages) != {p.name for p in calls.iterdir()}:
+        raise ValueError("Missing or unexpected call directory. No automatic retry.")
+    seen = set()
+    api = None
+    new = spent = tokens = peak = 0
+    while True:
+        line = engine.stdout.readline()
+        if not line:
+            raise ValueError("Dart engine stopped before completion.")
+        task = single_object(line)
+        if "error" in task:
+            if args.command == "run":
+                save(work / "engine-error.json", task)
+            raise ValueError("Dart rejected a stage. Inspect the private batch and saved replies.")
+        if task.get("done") is True:
+            engine.stdin.close()
+            if (engine.stdout.read() or engine.wait() or len(stages) != len(seen)
+                    or not seen or not isinstance(task["archive"], dict)):
+                raise ValueError("Incomplete engine output or unmatched receipts.")
+            archive = compact(task["archive"])
+            if args.command == "replay" or story.exists():
+                if story.read_bytes() != archive:
+                    raise ValueError("Archive differs from replay.")
+            else:
+                save(story, archive)
+            print(f"Complete · {len(seen)} calls ({new} new) · {tokens} tokens · peak {peak} · "
+                  f"estimated <= ${spent / UNITS_PER_USD:.6f}", flush=True)
+            return
+
+        key = task["id"]
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,179}", key) or key in seen:
+            raise ValueError("Invalid or repeated stage ID.")
+        seen.add(key)
+        request, schema, reserve = task["request"], compact(task["schema"]), task["max_output_tokens"]
+        upper = len(request.encode()) + len(schema) + 4096
+        if (not request or not isinstance(task["schema"], dict) or type(reserve) is not int
+                or not 0 < reserve <= 20000 or upper + reserve > LIMIT):
+            raise ValueError(f"Invalid request or over 100K at {key}.")
+        folder = safe(calls / key)
+        prompt, reply = safe(folder / "request.json"), safe(folder / "reply.json")
+        sent = compact(dict(task, batch_sha256=pin, number=len(seen)))
+        fresh = len(seen) > len(stages)
+        if not fresh:
+            if key != stages[len(seen) - 1]:
+                raise ValueError("Changed request order.")
+            if not reply.exists():
+                raise ValueError(f"Unknown call outcome at {key}. Check provider usage. No automatic retry.")
+            if prompt.read_bytes() != sent:
+                raise ValueError(f"Changed request at {key}.")
+        else:
+            if story.exists() or args.command == "replay":
+                raise ValueError(f"Missing or out-of-order receipt at {key}.")
+            if new >= args.max_calls or spent + upper + 4 * reserve > args.budget:
+                reason = "--max-calls" if new >= args.max_calls else "--max-usd"
+                print(f"Paused before {key} at {reason} · {new} new · estimated <= ${spent / UNITS_PER_USD:.6f}",
+                      flush=True)
+                return
+            if api is None:
+                api = OpenAI(args.model, args.effort)
+            folder.mkdir()
+            save(prompt, sent)
+            # A second marker outside the folder detects a removed final call
+            # even if the process died before writing its reply.
+            stages.append(key)
+            save(index, {"ids": stages})
+            print(f"Calling {len(seen)} · {key} · background {task['background_bytes']} B", flush=True)
+            started = time.monotonic()
+            text, metadata = api.ask(request, schema=schema.decode(), max_output_tokens=reserve, timeout=1800)
+            data = dict(request_sha256=digest(sent), answer_sha256=digest(text.encode()),
+                        text=text, metadata=metadata, elapsed_s=time.monotonic() - started)
+            save(reply, dict(data, sha256=digest(compact(data))))
+            new += 1
+
+        data = load(reply)
+        checksum = data.pop("sha256")
+        text = data["text"]
+        if (checksum != digest(compact(data)) or data["request_sha256"] != digest(sent)
+                or data["answer_sha256"] != digest(text.encode())):
+            raise ValueError(f"Receipt mismatch at {key}.")
+        total, units = check_usage(data["metadata"], reserve)
+        spent += units
+        tokens += total
+        peak = max(peak, total)
+        if fresh:
+            print(f"Saved {key} · {total} tokens · {data['elapsed_s']:.1f}s · "
+                  f"cumulative <= ${spent / UNITS_PER_USD:.6f}", flush=True)
+        engine.stdin.write(compact(single_object(text)).decode() + "\n")
+        engine.stdin.flush()
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    prior = os.umask(0o077)
+    try:
+        if args.command == "run":
+            args.work.mkdir(parents=True, exist_ok=True)
+        with lock(args.work, name=".batch-v5.lock"):
+            pin = pin_batch(args)
+            env = {k: os.environ[k] for k in os.environ if k != "OPENAI_API_KEY"}
+            with subprocess.Popen([*ENGINE, str(args.work / "inputs")], cwd=REPO, env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  text=True, encoding="utf-8") as engine:
+                try:
+                    dispatch(args, engine, pin)
+                finally:
+                    if engine.poll() is None:
+                        engine.terminate()
+        return 0
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError) as error:
+        print(f"Stopped · {error}", file=sys.stderr)
+        return 1
+    finally:
+        os.umask(prior)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
