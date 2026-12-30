@@ -76,14 +76,18 @@ class Ledger {
       require(choices.contains(row[field]), 'Invalid $field: ${row[field]}');
     }
 
+    // Models often group changes by actor. The last record used by recall
+    // must be the last one read. Preserve the writer's order within a paragraph.
+    for (final table in [names, links, updates]) {
+      final index = {for (final (i, row) in table.indexed) row: i};
+      table.sort((a, b) {
+        final order = position(a['at']).compareTo(position(b['at']));
+        return order != 0 ? order : index[a]!.compareTo(index[b]!);
+      });
+    }
     for (final row in names) {
       anchor(row, 'name');
       check(row, 'kind', kinds);
-    }
-    // Allocate by first mention, not by how the writer orders the cast at
-    // the end of the passage. Don't expose model-chosen IDs to readers.
-    names.sort((a, b) => position(a['at']).compareTo(position(b['at'])));
-    for (final row in names) {
       final key = textOf(row['ref'], 'ref');
       if (RegExp(r'^n[1-9][0-9]*$').hasMatch(key) && !local.containsKey(key)) {
         final id = 'E${_kinds.length + added.length + 1}';
@@ -156,10 +160,10 @@ class Ledger {
   }
 }
 
-/// Never project a final alias list back in time. Literal mentions and
-/// evidence-backed identity links unlock at their own paragraph. Generated
-/// prose (including period labels and participant lists) can depend on *any*
-/// paragraph the writer saw, so unlock it only at the end of that request.
+/// An added name on an existing ID asserts an identity even with no link.
+/// Until the writer's entire passage is read, show only the first literal
+/// label of each new ID and explicit, anchored links. All other labels and
+/// generated prose can depend on the last paragraph of the request.
 class ReadingView {
   final names = <Json>[],
       links = <Json>[],
@@ -169,17 +173,21 @@ class ReadingView {
 
   void include(Json entry, {int? through}) {
     final section = entry['section'] as String;
+    final partial = through != null && paragraphNumber(entry['last']) > through;
+    final known = partial
+        ? {for (final row in names) row['ref'] as String}
+        : null;
     for (final row in rowsOf(entry, 'names')) {
-      if (through == null || paragraphNumber(row['at']) <= through) {
-        names.add({'section': section, ...row});
-      }
+      if (through != null && paragraphNumber(row['at']) > through) continue;
+      if (known != null && !known.add(row['ref'])) continue;
+      names.add({'section': section, ...row});
     }
     for (final row in rowsOf(entry, 'links')) {
       if (through != null && paragraphNumber(row['at']) > through) continue;
       links.add({'section': section, ...row});
       groups.link(row['a'], row['b']);
     }
-    if (through != null && paragraphNumber(entry['last']) > through) return;
+    if (partial) return;
     for (final row in rowsOf(entry, 'scenes')) {
       scenes.add({'section': section, ...row});
     }

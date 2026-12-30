@@ -50,6 +50,66 @@ Json draft() => {
 };
 
 void main() {
+  test('a shared ref cannot silently reveal an alias mid-passage', () {
+    final answer = draft();
+    answer['names'][0]['ref'] = 'n1';
+    answer['scenes'][1]['present'] = ['n1'];
+    answer['changes'][0]['who'] = 'n1';
+    answer['links'] = [];
+    final log = Ledger()..append(sample, answer, {});
+    final later = Passage('v2.section-001', {
+      'p0001': '捡到一张林茵的名片。',
+      'p0002': '林茵就是那位旅客。',
+    });
+    log.append(
+      later,
+      {
+        'names': [
+          {'ref': 'E1', 'kind': '人物', 'name': '林茵', 'at': 'p0001'},
+        ],
+        'links': [],
+        'scenes': [
+          {
+            ...answer['scenes'][0] as Json,
+            'end': 'p0002',
+            'present': ['E1'],
+          },
+        ],
+        'changes': [],
+      },
+      {'E1'},
+    );
+    List<String> labels(Passage p, String at) => ReadingView.at(
+      log.entries,
+      p.section,
+      at,
+    ).names.map((row) => row['name'] as String).toList();
+    expect(labels(sample, 'p0002'), ['旅客']);
+    expect(labels(sample, sample.last), ['旅客', '阿汀']);
+    expect(labels(later, later.first), ['旅客', '阿汀']);
+    expect(labels(later, later.last), ['旅客', '阿汀', '林茵']);
+    expect(labels(sample, 'p0002'), ['旅客']);
+  });
+
+  test('changes follow paragraph order, retaining ties and the raw draft', () {
+    final answer = draft();
+    final change = answer['changes'].single as Json;
+    answer['changes'] = [
+      {...change, 'at': 'p0004', 'quote': '绿伞', 'text': '拿伞'},
+      for (var i = 0; i < 50; i++) {...change, 'text': '记录$i'},
+      {...change, 'at': 'p0001', 'quote': '旅客', 'text': '进站', 'who': 'n1'},
+    ];
+    final raw = jsonEncode(answer);
+    final log = Ledger()..append(sample, answer, {});
+    final view = ReadingView.at(log.entries, sample.section, sample.last);
+    expect(view.updates.map((r) => r['text']), [
+      '进站',
+      for (var i = 0; i < 50; i++) '记录$i',
+      '拿伞',
+    ]);
+    expect(jsonEncode(answer), raw);
+  });
+
   test('literal identity is reversible, even when an early summary leaks', () {
     final log = Ledger();
     final raw = draft(), original = jsonEncode(raw);
