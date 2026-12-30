@@ -284,8 +284,9 @@ class ReadingView {
   throw FormatException('Unprocessed reading position $section/$at');
 }
 
-/// Resolve a scene or change locator from the background. Scene boundaries
-/// themselves are annotations, so only a finished passage can be expanded.
+/// Open the scene containing any reader-visible source anchor, including
+/// a name or link on a character card. Scene boundaries are annotations,
+/// so only a finished passage can be expanded.
 Json sceneSource(
   List<Json> entries,
   String section,

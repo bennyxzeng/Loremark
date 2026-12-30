@@ -53,6 +53,39 @@ Json _scene(String end, String text) => {
 };
 
 void main() {
+  test('a name on a card locates details even without a cast credit', () {
+    final p = Passage(_section, {
+      'p0001': '旧相册上写着阿汀的名字。',
+      'p0002': '照片里的她梳着鱼骨辫。',
+      'p0003': '我这才知道，阿汀曾来过北站。',
+    });
+    final answer = _scene(p.last, '翻看相册后，我发现阿汀来过北站。');
+    rowsOf(answer, 'scenes').single['present'] = <String>[];
+    answer['names'] = [
+      {'ref': 'n1', 'kind': '人物', 'name': '阿汀', 'at': p.first},
+    ];
+    final log = Ledger()..append(p, answer, {});
+    final early = ReadingView.at(log.entries, _section, p.first);
+    final name = early.names.single;
+    final locator = "${name['section']}/${name['at']}";
+    expect(
+      () => sceneSource(log.entries, _section, p.first, locator),
+      throwsFormatException,
+    );
+    final window = readingWindow(log.entries, _section, 'p0002');
+    expect(window['paragraphs']['p0002'], p.source['p0002']);
+    expect(window['paragraphs'], isNot(contains('p0003')));
+    final card = ReadingView.at(
+      log.entries,
+      _section,
+      p.last,
+    ).snapshot(entity: name['ref']);
+    expect(card['scenes'], isEmpty);
+    expect(jsonEncode(card), isNot(contains('鱼骨辫')));
+    final source = sceneSource(log.entries, _section, p.last, locator);
+    expect(source['paragraphs'], p.source);
+  });
+
   test('a visible scene or change opens only its own original range', () {
     final records = rowsOf(_story(), 'entries');
     final window = readingWindow(records, _section, 'p0002');
