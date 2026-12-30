@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:loremark/story_v4/chapter_audit.dart';
 import 'package:loremark/story_v4/chapter_request.dart';
 import 'package:loremark/story_v4/compact_codec.dart';
 import 'package:loremark/story_v4/context_retriever.dart';
@@ -33,6 +34,39 @@ void main() {
     log = checkedSections(readObject(archive));
   });
   tearDown(() => temp.deleteSync(recursive: true));
+  test('V03 all 25 questions stay in one packet or stop together', () {
+    final chapter =
+        Chapter('v1.section-001', [
+            for (var i = 1; i <= 25; i++) '来客翻开第$i页。',
+            '来客叫青禾。',
+          ])
+          ..era('study', '书房', 1)
+          ..person('guest', '来客', 1)
+          ..add('aliases', 26, {
+            'local_id': 'pen',
+            'entity_id': 'guest',
+            'value': '青禾',
+          });
+    for (var i = 1; i <= 25; i++) {
+      chapter.scene('guest', i, i)['summary'] = '青禾翻开第$i页';
+    }
+    ChapterAudit make(int reserve) => auditChapter(
+      chapterRequest(
+        sections: [],
+        sectionId: chapter.id,
+        paragraphs: chapter.paragraphs,
+        window: RequestWindow(tokens: 200000, reviewReserve: reserve),
+      ),
+      compact(chapter),
+    );
+    final audit = make(12000);
+    final packet = jsonDecode(audit.request.split('\nREVIEW\n').last);
+    expect(packet['questions'], hasLength(25));
+    expect(packet['paragraphs'], hasLength(25));
+    expect(audit.plan['review_window']['warnings'], ['oversized_review']);
+    expect(() => make(199000).request, throwsFormatException);
+    expect(() => audit.finish(), throwsFormatException);
+  });
   test(
     'V03 full input estimate, output reserves and separate packet limits',
     () {

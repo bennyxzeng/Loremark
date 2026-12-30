@@ -346,8 +346,15 @@ class BatchV4Test(unittest.TestCase):
         self.assertIn("Paused at v1.section-003", self.cli("--model=test", "--pause-on-large-gap",
                                                          start=True, provider="codex", limit=6))
         self.assertEqual(self.SubscriptionCLI.return_value.ask.call_count, 3)
+        self.assertIn("Paused at v1.section-003", self.cli("--accept-large-gap=" + FIRST, provider="codex"))
+        self.assertEqual(self.SubscriptionCLI.return_value.ask.call_count, 3)
         self.assertIn("Complete", self.cli("--accept-large-gap=v1.section-003", provider="codex"))
         self.assertEqual(self.SubscriptionCLI.return_value.ask.call_count, 4)
+        archive = self.work / "archives/v1.section-003.json"
+        rebuilt = self.root / "rebuilt.json"
+        subprocess.run(["dart", "tool/story_v4/timeline.dart", "rebuild", f"--input={archive}",
+                        f"--out={rebuilt}"], cwd=batch.REPO, capture_output=True, check=True)
+        self.assertEqual(archive.read_bytes(), rebuilt.read_bytes())
         self.ask.assert_not_called()
 
 

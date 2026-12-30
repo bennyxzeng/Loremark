@@ -66,6 +66,7 @@ void main() {
           sections: log,
           sectionId: 'v${v + 1}.section-001',
           paragraphs: {p(1): '小岚起航。'},
+          softBytes: null,
         );
         expect(
           ctx.visibleIds,
@@ -87,6 +88,13 @@ void main() {
         final trimming = audit.plan['trimming'];
         expect(trimming['removed'], contains(scene));
         expect(trimming['recalled'], contains(scene));
+        expect(trimming['recalled_count'], trimming['recalled'].length);
+        expect(trimming['recalled'], [
+          for (final q in audit.issues)
+            if (q['kind'] == 'cold_scene' &&
+                trimming['removed'].containsKey(q['target']))
+              q['target'],
+        ]);
         expect(trimming['recalled_count'], lessThanOrEqualTo(2));
         audit.finish({
           'decisions': [
@@ -105,7 +113,7 @@ void main() {
       expect(reports.last['bytes'], lessThan(reports.first['bytes'] + 50));
       expect(reports.map((r) => r['visible']).toSet(), hasLength(1));
       if (const bool.fromEnvironment('SAVE_V4_CALIBRATION')) {
-        final file = File('.scratch/loremark-v3/context-v4-calibration.json');
+        final file = File('$calibrationDir/context-v4-calibration.json');
         file.parent.createSync(recursive: true);
         file.writeAsStringSync(jsonEncode(reports));
       }

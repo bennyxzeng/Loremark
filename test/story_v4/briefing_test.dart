@@ -345,7 +345,7 @@ void main() {
     }
     expect(sizes, everyElement(lessThan(sizes.first + 80)));
     if (const bool.fromEnvironment('SAVE_V4_CALIBRATION')) {
-      final file = File('.scratch/loremark-v3/briefing-v4-calibration.json');
+      final file = File('$calibrationDir/briefing-v4-calibration.json');
       file.parent.createSync(recursive: true);
       file.writeAsStringSync(jsonEncode(reports));
     }

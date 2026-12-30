@@ -249,3 +249,16 @@ dart tool/story_v4/series_bundle.dart volume-report --volume=v1 --work="$work" \
 - chapters 按章列出正文、候选和实际背景、初稿与复核字节、四笔用量和削减后再次入选的记录。known_tokens 只统计有凭据的部分，cost_complete 为 false 时全卷 total_tokens 为 null。review_categories 按未完事项、名称碰撞、冷库、时序、防剧透与安危分组。共用一次复核的费用只能按包内题数均摊估计，change_rate 按非 keep 决定计算，不能证明决定正确。
 - preview 只组装下一卷章前请求，不写入原文或推进阅读位置。按已揭晓身份、状态格和说话人检查出现在背景中的并列现值。时序未定也可能导致值不同，标红后需人工核查，程序不会擅自排序。另列失效提要及背景是否同时超过 45000 B 和本卷峰值的两倍。自由文本含义与缺失事实仍需抽查。
 - 真实验证须逐步确认额度和样本。先监督 3～5 个难章，再用新库对照《86》前两卷与《终将成为你》。记录每次大缺口的章节、涉及主体和场次、被削及捞回 ID、A+ 能否修复，人工归入误报、前召回遗漏或结构性大缺口。积累约 20～30 章、排除前两类后才评估。结构性缺口低于 3% 或 30 章内至多一次时保留 A/A+。达到 5% 或连续两卷出现严重错档，还要离线对照证明确能修好且成本可接受，才考虑整章 B。每卷体检后汇报，下一卷另行授权。
+
+### 离线复测
+
+[三组短篇夹具](../../test/story_v4/genre_books_test.dart)按章模拟校园告白、纪念馆疑案和五城复活。[体检回归](../../test/story_v4/volume_report_test.dart)包含不可比时期的并列状态、同卷软告警及 14 卷逐次交接、回放和逐字节重建。以下命令可将两条压力曲线另存，不覆盖旧实验。
+
+```sh
+calibration=$(mktemp -d)
+flutter test --no-pub --dart-define=SAVE_V4_CALIBRATION=true \
+  --dart-define=V4_CALIBRATION_DIR="$calibration" test/story_v4
+python3 test/story_v4/batch_v4_test.py
+```
+
+背景曲线在无软线时测量。另外故意把软线压到 1 B，逐卷核对被削 ID 与实际进入复核的冷库 ID 的交集。这个极端样本只检查计数，不用来决定 45000 B 是否合适。

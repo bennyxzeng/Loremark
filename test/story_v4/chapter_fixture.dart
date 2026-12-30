@@ -2,6 +2,11 @@ import 'package:loremark/story_v4/compact_codec.dart';
 import 'package:loremark/story_v4/series_merge.dart';
 import 'package:loremark/story_v4/series_model.dart';
 
+const calibrationDir = String.fromEnvironment(
+  'V4_CALIBRATION_DIR',
+  defaultValue: '.scratch/loremark-v3',
+);
+
 String p(int n) => 'p${n.toString().padLeft(4, '0')}';
 
 class Chapter {
