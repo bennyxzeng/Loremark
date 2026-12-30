@@ -42,12 +42,12 @@ class ChapterTerms {
   }
 
   final occurrences = <String, Set<String>>{};
-  late final _numbered = _normalizeNumbers(text);
+  late final _numbered = normalizeIdentifiers(text);
   bool exact(String term, {bool numbered = false}) {
     final key = normalizedName(term);
     if (key.isEmpty) return false;
     if (numbered && _hasNumber(key)) {
-      return _numbered.contains(_normalizeNumbers(key));
+      return _numbered.contains(normalizeIdentifiers(key));
     }
     return text.contains(key);
   }
@@ -231,10 +231,20 @@ bool _identifier(String text, Match m) =>
 bool _hasNumber(String text) =>
     _numberToken.allMatches(text).any((m) => _identifier(text, m));
 
-String _normalizeNumbers(String text) => text.replaceAllMapped(
-  _numberToken,
-  (m) => _identifier(text, m) ? _parseNumberToken(m[0]!).toString() : m[0]!,
-);
+final _latinCode = RegExp(r'[a-zA-Z]{2}$');
+
+/// V4 additionally recognizes adjacent Latin codes and delimits numbers so
+/// that 13 cannot match the beginning of 130. Preserve V3 matching by default.
+String normalizeIdentifiers(String text, {bool codeBoundaries = false}) =>
+    text.replaceAllMapped(_numberToken, (m) {
+      final latin =
+          codeBoundaries &&
+          m.start >= 2 &&
+          _latinCode.hasMatch(text.substring(m.start - 2, m.start));
+      if (!latin && !_identifier(text, m)) return m[0]!;
+      final number = _parseNumberToken(m[0]!);
+      return codeBoundaries ? '#$number#' : number.toString();
+    });
 
 List<BigInt> _extractNumbers(String text) => [
   for (final match in _numberToken.allMatches(text))
@@ -291,8 +301,8 @@ bool similarNames(String a, String b, {bool numbered = true}) {
   if (x == y) return true;
   if (numbered) {
     if (_distinctNumbers(x, y)) return false;
-    x = _normalizeNumbers(x);
-    y = _normalizeNumbers(y);
+    x = normalizeIdentifiers(x);
+    y = normalizeIdentifiers(y);
     if (x == y) return true;
   }
   final left = x.runes.toList(), right = y.runes.toList();

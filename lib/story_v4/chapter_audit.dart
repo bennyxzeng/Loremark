@@ -1,8 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
 
-import '../story_v3/story_matching.dart'
-    show normalizedName, similarNames, weakCharacterName;
 import 'chapter_request.dart';
 import 'compact_codec.dart';
 import 'context_retriever.dart';

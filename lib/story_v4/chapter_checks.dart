@@ -1,28 +1,5 @@
 part of 'chapter_audit.dart';
 
-bool _collision(String a, String b, String kind) {
-  if (weakCharacterName(a) || weakCharacterName(b)) return false;
-  if (similarNames(a, b, numbered: kind != 'character')) return true;
-  if (kind != 'organization') return false;
-  // A shortened organization name can retain non-adjacent characters.
-  // Treat only a substantial ordered subsequence as a question, never a link.
-  final x = normalizedName(a), y = normalizedName(b);
-  final (short, long) = x.length < y.length ? (x, y) : (y, x);
-  if (short.runes.length < 3 ||
-      long.length > short.length * 4 ||
-      !long.startsWith(short[0])) {
-    return false;
-  }
-  var at = 0;
-  for (final rune in short.runes) {
-    final ch = String.fromCharCode(rune);
-    final next = long.indexOf(ch, at);
-    if (next < 0) return false;
-    at = next + ch.length;
-  }
-  return true;
-}
-
 bool _label(Json row) => row['type'] == 'names' || row['type'] == 'aliases';
 int _at(Json row) => paragraphNumber(row['visible_from_paragraph_id']);
 
@@ -39,7 +16,7 @@ extension _Checks on ChapterAudit {
         final x = current.canonical(who), y = current.canonical(other);
         if (x == y ||
             kind != current.kinds[other] ||
-            !_collision(row['value'], old['value'], kind) ||
+            !current.collides(row, old) ||
             !seen.add(x.compareTo(y) < 0 ? (x, y) : (y, x))) {
           continue;
         }

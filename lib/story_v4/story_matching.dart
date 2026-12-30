@@ -1,8 +1,16 @@
 import 'dart:math';
 
 import '../story_v3/story_matching.dart'
-    show ChapterTerms, namePairs, normalizedName, weakCharacterName;
+    show
+        ChapterTerms,
+        namePairs,
+        normalizedName,
+        normalizeIdentifiers,
+        similarNames;
+import '../story_v3/story_matching.dart' as v3 show weakCharacterName;
 import 'series_model.dart';
+
+part 'name_matching.dart';
 
 /// Index only an already bounded V4 projection. Document frequencies, name
 /// ambiguity and identity expansion must all be computed on the same prefix.
@@ -28,8 +36,13 @@ class StoryIndex {
       if (const {'names', 'aliases', 'disambiguators'}.contains(r.type)) {
         (labels[r.subject] ??= []).add(row);
         if (r.type == 'names') names[r.subject] = row['value'];
-        final key = normalizedName(row['value']);
-        (owners[key] ??= {}).add(canonical(r.subject));
+        final kind = kinds[r.subject]!;
+        final key = _nameKey(row['value'], kind);
+        final owner = canonical(r.subject);
+        (owners[key] ??= {}).add(owner);
+        if (kind != 'character' && r.type != 'disambiguators') {
+          _shortNames.index(kind, key, owner);
+        }
       }
     }
     for (final row in rowsOf(snapshot, 'history')) {
@@ -43,6 +56,7 @@ class StoryIndex {
     }
   }
 
+  final _shortNames = _ShortNames();
   final kinds = <String, String>{}, names = <String, String>{};
   final groups = <String, Set<String>>{}, owners = <String, Set<String>>{};
   final labels = <String, List<Json>>{};
@@ -84,15 +98,17 @@ class StoryIndex {
   Set<String> mentionedNames(Iterable<String> texts) {
     if (texts.isEmpty) return {};
     final body = texts.map(normalizedName).join('\n');
+    final codes = _codeText(texts);
     return {
       for (final entry in labels.entries)
         if (entry.value.any((row) {
-          final name = normalizedName(row['value']);
+          final kind = kinds[entry.key]!;
+          final name = _nameKey(row['value'], kind);
           return row['type'] != 'disambiguators' &&
               name.isNotEmpty &&
-              !weakCharacterName(name) &&
+              (kind != 'character' || !weakCharacterName(name)) &&
               owners[name]?.length == 1 &&
-              body.contains(name);
+              (kind == 'character' ? body : codes).contains(name);
         }))
           entry.key,
     };
@@ -105,37 +121,34 @@ class StoryIndex {
     Iterable<String> milestones = const [],
   }) {
     final terms = ChapterTerms(paragraphs);
-    final raw = paragraphs.join('\n').toLowerCase();
+    final query = _NameQuery(terms, paragraphs);
     final direct = <String>{}, hints = <String>{}, ambiguous = <String>{};
     final mentions = <String>{};
     for (final entry in labels.entries) {
       final id = entry.key;
-      final person = kinds[id] == 'character';
+      final kind = kinds[id]!;
+      final person = kind == 'character';
       for (final row in entry.value) {
-        final value = row['value'] as String;
-        final key = normalizedName(value);
-        if (key.isEmpty) continue;
+        final key = _nameKey(row['value'], kind);
         final tag = row['type'] == 'disambiguators';
-        if (tag && key.runes.length < 3) continue;
-        if (!terms.exact(key, numbered: !person)) {
-          if (!tag && terms.approximate(key, numbered: !person)) hints.add(id);
+        if (key.isEmpty || (tag && key.runes.length < 3)) continue;
+        if (person && weakCharacterName(key)) {
+          // Only a contextual clue, never an exact personal identity.
+          if (key.runes.length == 1 && query.actor(key)) hints.add(id);
           continue;
         }
-        final weak = person && weakCharacterName(key);
-        // A one-character personal name can stand alone as an actor. Never
-        // promote an arbitrary substring of a longer word or a common title.
-        final actor =
-            key.runes.length == 1 &&
-            (terms.repeatedActor(value) ||
-                RegExp(
-                  '(?:^|的|[^\\p{L}\\p{N}])${RegExp.escape(key)}(?=说|与|和|在|从|走|看|想|问|回想|[，。！？：、]|\$)',
-                  unicode: true,
-                  multiLine: true,
-                ).hasMatch(raw));
-        final shared = (owners[key]?.length ?? 0) > 1;
-        if (shared && !weak) ambiguous.add(id);
-        if ((weak && !actor) || shared) {
-          if (!weak || key.runes.length > 1 || actor) hints.add(id);
+        if (!(person ? terms.text : query.codes).contains(key)) {
+          if (!tag &&
+              (person
+                  ? terms.approximate(key)
+                  : query.candidate(_shortNames, kind, key))) {
+            hints.add(id);
+          }
+          continue;
+        }
+        if ((owners[key]?.length ?? 0) > 1) {
+          ambiguous.add(id);
+          hints.add(id);
         } else {
           direct.add(id);
           mentions.add(key);

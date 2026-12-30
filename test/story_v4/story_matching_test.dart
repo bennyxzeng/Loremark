@@ -63,7 +63,10 @@ void main() {
             ..person('lan', '岚', 1))
           .commit(chapters);
       final cast = StoryIndex(seriesSnapshot(chapters));
-      expect(cast.search(['十二岁的岚回想起哥哥。']).direct, {'c001'});
+      final actor = cast.search(['十二岁的岚回想起哥哥。']);
+      expect(actor.direct, isEmpty);
+      expect(actor.hints, {'c001'});
+      expect(cast.search(['山岚在山谷中飘散。']).hints, isEmpty);
       expect(cast.search(['山岚在山谷中飘散。']).direct, isEmpty);
     },
   );
