@@ -43,7 +43,9 @@ python3 "$batch" run "$work" --inputs="$inputs" --provider=openai --api-billing-
 python3 "$batch" replay "$work" --report
 ```
 
-Repeat the same run command on a budget pause, with a fresh approved call limit. The dollar estimate is cumulative per work directory. Count all directories against the user's total budget. One fully received invalid draft may trigger a separately metered correction. Never resubmit an unknown call, change an existing reply or silently switch models. Only run replay after completion. Check both actual receipt totals and paragraph-bounded views with `tool/story_v5/inspect.dart`. Report any corrections, semantic gaps, delayed visibility or unverified boundaries separately from mechanical completion.
+On a planned pause, resume within the remaining authorization. The call limit applies per invocation. A new work directory needs an explicit dollar limit, and a resumed run inherits the last limit unless changed explicitly. The dollar estimate is cumulative per work directory. Count all directories against the user's total budget. One fully received invalid draft may trigger a separately metered correction. Never resubmit an unknown call, change an existing reply or silently switch models. Only run replay after completion.
+
+Check both actual receipt totals and paragraph-bounded views with `tool/story_v5/inspect.dart`. A partial passage can expose the first literal label and explicit links while withholding classifications, extra aliases and generated text. For an exact cutoff, `inspect.dart STORY SECTION PARAGRAPH --prefix=NEW_DIR` exports completed history and at most one pending excerpt offline. The optional [prefix run](../../tool/story_v5/README.md#读到片中时) uses the same model protocol and a separate budget. It can continue at the next paragraph of the same chapter. Never splice its newly assigned IDs into the original archive. Report corrections, semantic gaps, delayed visibility and paid prefix calls separately from mechanical completion.
 
 ## Series V4
 
