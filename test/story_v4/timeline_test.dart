@@ -531,225 +531,215 @@ void main() {
     );
   });
 
-  test(
-    'non-current facts keep null era_id instead of inheriting mainline era, while legacy v3 replays unchanged',
-    () {
-      start();
-      final c =
-          Chapter('v1.section-002', [
-              '卷首语摘自多年后的回忆录。',
-              '作者署名小岚。',
-              '她曾闪回旧港的学徒时光。',
-              '梦中她驾驶飞艇。',
-              '预兆指向终局。',
-              '战场上，小岚已是船长。',
-            ], era: 'front')
-            ..era('front', '前线', 6, after: 'e001')
-            ..scene('c001', 1, 2, time: 'unknown')
-            ..slot('c001', '学徒', 3, time: 'flashback')
-            ..slot('c001', '旧港学徒', 3, time: 'flashback', era: 'e001')
-            ..scene('c001', 4, 4, time: 'hypothetical')
-            ..slot('c001', '终局征兆', 5, time: 'future')
-            ..slot('c001', '船长', 6);
-      final legacy = mergeTimelineChapter(
-        sections: log,
-        sectionId: c.id,
-        paragraphs: c.paragraphs,
-        draft: c.draft,
-        reviewVersion: 3,
-      );
-      final legacyEpigraph = rowsOf(
-        legacy.section,
-        'records',
-      ).singleWhere((r) => r['temporal_context'] == 'unknown');
-      expect(legacyEpigraph['era_id'], 'e002');
-      expect(legacyEpigraph['visible_from_paragraph_id'], p(6));
+  test('non-current facts keep null era_id instead of inheriting mainline era, while legacy v3 replays unchanged', () {
+    start();
+    final c =
+        Chapter('v1.section-002', [
+            '卷首语摘自多年后的回忆录。',
+            '作者署名小岚。',
+            '她曾闪回旧港的学徒时光。',
+            '梦中她驾驶飞艇。',
+            '预兆指向终局。',
+            '战场上，小岚已是船长。',
+          ], era: 'front')
+          ..era('front', '前线', 6, after: 'e001')
+          ..scene('c001', 1, 2, time: 'unknown')
+          ..slot('c001', '学徒', 3, time: 'flashback')
+          ..slot('c001', '旧港学徒', 3, time: 'flashback', era: 'e001')
+          ..scene('c001', 4, 4, time: 'hypothetical')
+          ..slot('c001', '终局征兆', 5, time: 'future')
+          ..slot('c001', '船长', 6);
+    final legacy = mergeTimelineChapter(
+      sections: log,
+      sectionId: c.id,
+      paragraphs: c.paragraphs,
+      draft: c.draft,
+      reviewVersion: 3,
+    );
+    final legacyEpigraph = rowsOf(
+      legacy.section,
+      'records',
+    ).singleWhere((r) => r['temporal_context'] == 'unknown');
+    expect(legacyEpigraph['era_id'], 'e002');
+    expect(legacyEpigraph['visible_from_paragraph_id'], p(6));
 
-      final merged = c.commit(log);
-      final epigraph = rowsOf(
+    final merged = c.commit(log);
+    final epigraph = rowsOf(
+      merged.section,
+      'records',
+    ).singleWhere((r) => r['temporal_context'] == 'unknown');
+    expect(epigraph['era_id'], isNull);
+    expect(epigraph['visible_from_paragraph_id'], p(2));
+    final flashbacks = rowsOf(
+      merged.section,
+      'records',
+    ).where((r) => r['temporal_context'] == 'flashback').toList();
+    expect(flashbacks.singleWhere((r) => r['value'] == '学徒')['era_id'], isNull);
+    expect(
+      flashbacks.singleWhere((r) => r['value'] == '旧港学徒')['era_id'],
+      'e001',
+    );
+    expect(
+      rowsOf(
         merged.section,
         'records',
-      ).singleWhere((r) => r['temporal_context'] == 'unknown');
-      expect(epigraph['era_id'], isNull);
-      expect(epigraph['visible_from_paragraph_id'], p(2));
-      final flashbacks = rowsOf(
+      ).singleWhere((r) => r['temporal_context'] == 'hypothetical')['era_id'],
+      isNull,
+    );
+    expect(
+      rowsOf(
         merged.section,
         'records',
-      ).where((r) => r['temporal_context'] == 'flashback').toList();
-      expect(
-        flashbacks.singleWhere((r) => r['value'] == '学徒')['era_id'],
-        isNull,
-      );
-      expect(
-        flashbacks.singleWhere((r) => r['value'] == '旧港学徒')['era_id'],
-        'e001',
-      );
-      expect(
-        rowsOf(
-          merged.section,
-          'records',
-        ).singleWhere((r) => r['temporal_context'] == 'hypothetical')['era_id'],
-        isNull,
-      );
-      expect(
-        rowsOf(
-          merged.section,
-          'records',
-        ).singleWhere((r) => r['temporal_context'] == 'future')['era_id'],
-        isNull,
-      );
-      checkBoundary(
-        log,
-        c.id,
-        2,
-        (s) => expect(jsonEncode(s['history']), isNot(contains('回忆录'))),
-        (s) {
-          expect(jsonEncode(s['history']), contains('回忆录'));
-          expect(jsonEncode(s), isNot(contains('前线')));
-        },
-      );
-    },
-  );
+      ).singleWhere((r) => r['temporal_context'] == 'future')['era_id'],
+      isNull,
+    );
+    checkBoundary(
+      log,
+      c.id,
+      2,
+      (s) => expect(jsonEncode(s['history']), isNot(contains('回忆录'))),
+      (s) {
+        expect(jsonEncode(s['history']), contains('回忆录'));
+        expect(jsonEncode(s), isNot(contains('前线')));
+      },
+    );
+  });
 
-  test(
-    'new entities debut on their earliest alias with computed display_name and safe rollback',
-    () {
-      final lines = List.generate(35, (i) => '第${i + 1}段。');
-      lines[0] = '战区开战。';
-      lines[9] = '送葬者收到。';
-      lines[17] = '管制一号已转交指挥权，由送葬者负责现场指挥。';
-      lines[18] = '这次还是老样子啊，「死神」。';
-      lines[33] = '喂，辛。送葬者。';
-      final c = Chapter('v1.section-001', lines, era: 'front')
-        ..era('front', '前线', 1)
-        ..draft['new_entities'] = [
-          {'local_id': 'shin', 'kind': 'character'},
-        ]
-        ..add('aliases', 10, {
-          'local_id': 'a_undertaker',
-          'entity_id': 'shin',
-          'value': '送葬者',
-        })
-        ..add('disambiguators', 18, {
-          'local_id': 'd_shin',
-          'entity_id': 'shin',
-          'value': '接掌战队现场指挥的驾驶员',
-        })
-        ..add('aliases', 19, {
-          'local_id': 'a_reaper',
-          'entity_id': 'shin',
-          'value': '死神',
-        })
-        ..add('names', 34, {
-          'local_id': 'n_shin',
-          'entity_id': 'shin',
-          'value': '辛',
-        });
+  test('new entities debut on their earliest alias with computed display_name and safe rollback', () {
+    final lines = List.generate(35, (i) => '第${i + 1}段。');
+    lines[0] = '战区开战。';
+    lines[9] = '送葬者收到。';
+    lines[17] = '管制一号已转交指挥权，由送葬者负责现场指挥。';
+    lines[18] = '这次还是老样子啊，「死神」。';
+    lines[33] = '喂，辛。送葬者。';
+    final c = Chapter('v1.section-001', lines, era: 'front')
+      ..era('front', '前线', 1)
+      ..draft['new_entities'] = [
+        {'local_id': 'shin', 'kind': 'character'},
+      ]
+      ..add('aliases', 10, {
+        'local_id': 'a_undertaker',
+        'entity_id': 'shin',
+        'value': '送葬者',
+      })
+      ..add('disambiguators', 18, {
+        'local_id': 'd_shin',
+        'entity_id': 'shin',
+        'value': '接掌战队现场指挥的驾驶员',
+      })
+      ..add('aliases', 19, {
+        'local_id': 'a_reaper',
+        'entity_id': 'shin',
+        'value': '死神',
+      })
+      ..add('names', 34, {
+        'local_id': 'n_shin',
+        'entity_id': 'shin',
+        'value': '辛',
+      });
 
-      final legacy = mergeTimelineChapter(
-        sections: log,
-        sectionId: c.id,
-        paragraphs: c.paragraphs,
-        draft: c.draft,
-        reviewVersion: 3,
-      );
-      expect(
-        timelineCard(
-          seriesSnapshot([legacy.section], sectionId: c.id, paragraphId: p(10)),
-          'c001',
-        )['entities'],
-        isEmpty,
-      );
+    final legacy = mergeTimelineChapter(
+      sections: log,
+      sectionId: c.id,
+      paragraphs: c.paragraphs,
+      draft: c.draft,
+      reviewVersion: 3,
+    );
+    expect(
+      timelineCard(
+        seriesSnapshot([legacy.section], sectionId: c.id, paragraphId: p(10)),
+        'c001',
+      )['entities'],
+      isEmpty,
+    );
 
-      c.commit(log);
-      final p9 = at(log, c.id, 9);
-      final p10 = at(log, c.id, 10);
-      final p18 = at(log, c.id, 18);
-      final p19 = at(log, c.id, 19);
-      final p33 = at(log, c.id, 33);
-      final p34 = at(log, c.id, 34);
+    c.commit(log);
+    final p9 = at(log, c.id, 9);
+    final p10 = at(log, c.id, 10);
+    final p18 = at(log, c.id, 18);
+    final p19 = at(log, c.id, 19);
+    final p33 = at(log, c.id, 33);
+    final p34 = at(log, c.id, 34);
 
-      expect(timelineCard(p9, 'c001')['entities'], isEmpty);
-      expect(timelineCard(p9, 'c001')['display_name'], isNull);
+    expect(timelineCard(p9, 'c001')['entities'], isEmpty);
+    expect(timelineCard(p9, 'c001')['display_name'], isNull);
 
-      final card10 = timelineCard(p10, 'c001');
-      expect(card10['entities'], hasLength(1));
-      expect(card10['display_name'], '送葬者');
-      expect(card10['names'], isEmpty);
-      expect(rowsOf(card10, 'aliases').map((r) => r['value']), ['送葬者']);
-      final midIndex = StoryIndex(p10);
-      expect(midIndex.names['c001'], '送葬者');
-      expect(midIndex.search(['送葬者回应呼叫。']).direct, {'c001'});
+    final card10 = timelineCard(p10, 'c001');
+    expect(card10['entities'], hasLength(1));
+    expect(card10['display_name'], '送葬者');
+    expect(card10['names'], isEmpty);
+    expect(rowsOf(card10, 'aliases').map((r) => r['value']), ['送葬者']);
+    final midIndex = StoryIndex(p10);
+    expect(midIndex.names['c001'], '送葬者');
+    expect(midIndex.search(['送葬者回应呼叫。']).direct, {'c001'});
 
-      final card18 = timelineCard(p18, 'c001');
-      expect(card18['display_name'], '送葬者');
-      expect(
-        rowsOf(card18, 'disambiguators').single['value'],
-        '接掌战队现场指挥的驾驶员',
-      );
+    final card18 = timelineCard(p18, 'c001');
+    expect(card18['display_name'], '送葬者');
+    expect(rowsOf(card18, 'disambiguators').single['value'], '接掌战队现场指挥的驾驶员');
 
-      final card19 = timelineCard(p19, 'c001');
-      expect(card19['display_name'], '送葬者');
-      expect(rowsOf(card19, 'aliases').map((r) => r['value']), ['送葬者', '死神']);
+    final card19 = timelineCard(p19, 'c001');
+    expect(card19['display_name'], '送葬者');
+    expect(rowsOf(card19, 'aliases').map((r) => r['value']), ['送葬者', '死神']);
 
-      expect(jsonEncode(p33), isNot(contains('辛')));
-      expect(timelineCard(p33, 'c001')['display_name'], '送葬者');
+    expect(jsonEncode(p33), isNot(contains('辛')));
+    expect(timelineCard(p33, 'c001')['display_name'], '送葬者');
 
-      final card34 = timelineCard(p34, 'c001');
-      expect(card34['display_name'], '辛');
-      expect(rowsOf(card34, 'names').single['value'], '辛');
-      expect(rowsOf(card34, 'aliases').map((r) => r['value']), ['送葬者', '死神']);
+    final card34 = timelineCard(p34, 'c001');
+    expect(card34['display_name'], '辛');
+    expect(rowsOf(card34, 'names').single['value'], '辛');
+    expect(rowsOf(card34, 'aliases').map((r) => r['value']), ['送葬者', '死神']);
 
-      expect(jsonEncode(at(log, c.id, 33)), jsonEncode(p33));
-      expect(jsonEncode(at(log, c.id, 9)), jsonEncode(p9));
+    expect(jsonEncode(at(log, c.id, 33)), jsonEncode(p33));
+    expect(jsonEncode(at(log, c.id, 9)), jsonEncode(p9));
 
-      // Existing entities gaining a late alias keep early facts unblocked.
-      final follow = Chapter('v1.section-002', ['辛出击。', '外号白骑士。'])
-        ..slot('c001', '出击队员', 1)
-        ..add('aliases', 2, {
-          'local_id': 'a_knight',
-          'entity_id': 'c001',
-          'value': '白骑士',
-        });
-      follow.commit(log);
-      expect(
-        rowsOf(timelineCard(at(log, follow.id, 1), 'c001'), 'state_slots')
-            .single['value'],
-        '出击队员',
-      );
+    // Existing entities gaining a late alias keep early facts unblocked.
+    final follow = Chapter('v1.section-002', ['辛出击。', '外号白骑士。'])
+      ..slot('c001', '出击队员', 1)
+      ..add('aliases', 2, {
+        'local_id': 'a_knight',
+        'entity_id': 'c001',
+        'value': '白骑士',
+      });
+    follow.commit(log);
+    expect(
+      rowsOf(
+        timelineCard(at(log, follow.id, 1), 'c001'),
+        'state_slots',
+      ).single['value'],
+      '出击队员',
+    );
 
-      // Unreviewed build still shields an early row that leaks a late primary name.
-      final leaky = Chapter('v1.section-001', lines, era: 'front')
-        ..era('front', '前线', 1)
-        ..draft['new_entities'] = [
-          {'local_id': 'shin', 'kind': 'character'},
-        ]
-        ..add('aliases', 10, {
-          'local_id': 'a_undertaker',
-          'entity_id': 'shin',
-          'value': '送葬者',
-        })
-        ..add('disambiguators', 18, {
-          'local_id': 'd_shin',
-          'entity_id': 'shin',
-          'value': '辛接掌现场指挥',
-        })
-        ..add('names', 34, {
-          'local_id': 'n_shin',
-          'entity_id': 'shin',
-          'value': '辛',
-        });
-      final shielded = leaky.commit([]);
-      expect(
-        jsonEncode(
-          seriesSnapshot(
-            [shielded.section],
-            sectionId: leaky.id,
-            paragraphId: p(18),
-          ),
+    // Unreviewed build still shields an early row that leaks a late primary name.
+    final leaky = Chapter('v1.section-001', lines, era: 'front')
+      ..era('front', '前线', 1)
+      ..draft['new_entities'] = [
+        {'local_id': 'shin', 'kind': 'character'},
+      ]
+      ..add('aliases', 10, {
+        'local_id': 'a_undertaker',
+        'entity_id': 'shin',
+        'value': '送葬者',
+      })
+      ..add('disambiguators', 18, {
+        'local_id': 'd_shin',
+        'entity_id': 'shin',
+        'value': '辛接掌现场指挥',
+      })
+      ..add('names', 34, {
+        'local_id': 'n_shin',
+        'entity_id': 'shin',
+        'value': '辛',
+      });
+    final shielded = leaky.commit([]);
+    expect(
+      jsonEncode(
+        seriesSnapshot(
+          [shielded.section],
+          sectionId: leaky.id,
+          paragraphId: p(18),
         ),
-        isNot(contains('辛')),
-      );
-    },
-  );
+      ),
+      isNot(contains('辛')),
+    );
+  });
 }

@@ -23,17 +23,6 @@ class _SpoilerScan {
         final n = paragraphNumber(p.key);
         if (firstPos == null || n < firstPos) firstPos = n;
       }
-      if (name.runes.length == 1) {
-        if (label['type'] == 'names') {
-          singleNames.add((
-            who: before.canonical(label['entity_id']),
-            name: name,
-            reveal: _at(label),
-            firstPos: firstPos,
-          ));
-        }
-        continue;
-      }
       if (name.runes.length < 2) continue;
       final reveal = max(_at(label), firstPos ?? 0);
       names[name] = min(names[name] ?? reveal, reveal);
@@ -73,8 +62,6 @@ class _SpoilerScan {
   final occurrences = <String, List<int>>{};
   final draftTerms = <String, Map<String, int>>{};
   final names = <String, int>{};
-  final singleNames =
-      <({String who, String name, int reveal, int? firstPos})>[];
   final changes = <String, int>{};
   late final known = {
     for (final r in before.history.values) ..._terms(r),
@@ -173,19 +160,6 @@ class _SpoilerScan {
               (id) => joined.canonical(id) == joined.canonical(who),
             )) {
           lateNames.add(name);
-        }
-      }
-      for (final entry in singleNames) {
-        if (entry.reveal <= at ||
-            ownNames.contains(entry.name) ||
-            !text.contains(entry.name)) {
-          continue;
-        }
-        if ((entry.firstPos == null || entry.firstPos! > at) &&
-            subjects.any(
-              (id) => joined.canonical(id) == joined.canonical(entry.who),
-            )) {
-          lateNames.add(entry.name);
         }
       }
       final lateTerms = <String>{};

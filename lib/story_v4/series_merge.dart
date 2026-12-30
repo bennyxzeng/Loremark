@@ -119,7 +119,6 @@ TimelineMerge mergeTimelineChapter({
     view,
     chapter.starts,
     entities.values.toSet(),
-    paragraphs,
     reviewVersion,
   );
   final fresh = <String, String>{};
@@ -232,7 +231,6 @@ void _orderByVisibility(
   SeriesProjection view,
   Map<String, int> starts,
   Set<String> newEntities,
-  Map<String, String> paragraphs,
   int reviewVersion,
 ) {
   final legacyV3 = reviewVersion > 0 && reviewVersion < 4;
@@ -293,17 +291,6 @@ void _orderByVisibility(
       (introducers[r['entity_id']] ??= []).add(r);
     }
   }
-  final firstCharPos = <String, int?>{};
-  int? charFirst(String ch) => firstCharPos.putIfAbsent(ch, () {
-    int? first;
-    for (final p in paragraphs.entries) {
-      if (!p.value.contains(ch)) continue;
-      final n = paragraphNumber(p.key);
-      if (first == null || n < first) first = n;
-    }
-    return first;
-  });
-
   final introDeps = <Json, Set<String>>{};
   for (final row in rows) {
     final target = row['target_record_id'];
@@ -329,11 +316,15 @@ void _orderByVisibility(
         row['action'] == 'retract' &&
         row['assertion'] == 'explicit' &&
         view.records[target]?['type'] == 'state_slots';
-    final rowText = [
-      for (final key in ['value', 'label', 'description', 'summary'])
-        if (row[key] case String s) s,
+    // The text guard does not scan these two fields.
+    final unscanned = [
+      if (row['label'] case String s) s,
       if (row['hooks'] case List hooks) ...hooks.cast<String>(),
-      for (final e in rowsOf(row, 'evidence')) e['quote'] as String,
+    ];
+    final rowText = [
+      ...unscanned,
+      for (final key in ['value', 'description', 'summary'])
+        if (row[key] case String s) s,
     ];
     for (final ref in refs) {
       if (legacyV3) {
@@ -343,20 +334,13 @@ void _orderByVisibility(
         if (!labels.contains(row)) {
           (introDeps[row] ??= {}).add(ref);
         }
-        // In unreviewed chapters (or transitions not scanned by A+), keep
-        // a row that already mentions a late primary name from leaking it.
-        if ((reviewVersion == 0 || row['action'] != null) &&
-            row['type'] != 'names') {
-          final primary = primaryNames[ref];
-          if (primary != null && primary != row) {
-            final name = primary['value'] as String;
-            final unseenSingle =
-                name.runes.length == 1 &&
-                (charFirst(name) == null || charFirst(name)! > points[row]!);
-            if ((name.runes.length >= 2 || unseenSingle) &&
-                rowText.any((s) => s.contains(name))) {
-              after(row, primary);
-            }
+        // A row that spells out the newcomer's late name waits for it. Late
+        // aliases in scanned text go to review instead of being delayed.
+        for (final label in labels) {
+          final text = label['type'] == 'names' ? rowText : unscanned;
+          if (row['type'] != 'names' &&
+              text.any((s) => s.contains(label['value']))) {
+            after(row, label);
           }
         }
       }

@@ -4,8 +4,8 @@ part of 'chapter_audit.dart';
 /// question's scope, or a neutral text replacement. IDs come from code.
 extension _Review on ChapterAudit {
   // A string is an extract. A composed neutral phrase needs separate
-  // literal support from this question. Update evidence so rewritten text
-  // stays backed by its supporting quotes without shifting visibility later.
+  // literal support from this question. Return that support so the stored
+  // evidence still backs the rewritten text.
   ({String text, List<List<String>>? evidence}) _neutralText(
     Json q,
     Json target,
@@ -158,7 +158,15 @@ extension _Review on ChapterAudit {
           }
           target[q['field']] = rewritten.text;
           if (rewritten.evidence case final evidence?) {
-            target['evidence'] = evidence;
+            // Keep the original last citation if the new support is earlier,
+            // so a rewrite never surfaces before the row it replaces.
+            int at(dynamic pair) => _source.position(pair.first);
+            final last = (target['evidence'] as List).reduce(
+              (a, b) => at(a) >= at(b) ? a : b,
+            );
+            target['evidence'] = evidence.any((e) => at(e) >= at(last))
+                ? evidence
+                : [evidence.first, last];
           }
           checkedText.add(q['target']);
         }
