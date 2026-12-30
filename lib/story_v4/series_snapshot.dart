@@ -77,6 +77,8 @@ class SeriesProjection {
     final introductions = {
       for (final e in rowsOf(section, 'entities')) e['id'] as String: e,
     };
+    final added = introductions.keys.toSet();
+    final named = <String>{};
     final events = SplayTreeMap<int, _Boundary>();
     void collect(String table, List<Json> Function(_Boundary) select) {
       for (final r in rowsOf(section, table)) {
@@ -127,11 +129,12 @@ class SeriesProjection {
       for (final row in event.facts) {
         final fact = SeriesRecord(row);
         history.add(row);
-        if (fact.type == 'names') {
+        if (fact.type == 'names' || fact.type == 'aliases') {
           if (introductions.remove(fact.subject) case final entity?) {
             entities[fact.subject] = entity;
           }
         }
+        if (fact.type == 'names') named.add(fact.subject);
         if (!fact.current) continue;
         if (fact.confirmedLink) _groups = null;
         if (fact.type == 'state_slots') timeline.track(row);
@@ -213,7 +216,12 @@ class SeriesProjection {
         }
       }
     }
-    if (validate) require(introductions.isEmpty, 'Missing primary names');
+    if (validate) {
+      require(
+        introductions.isEmpty && added.every(named.contains),
+        'Missing primary names',
+      );
+    }
   }
 
   Json toJson() => {

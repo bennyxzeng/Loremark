@@ -216,14 +216,33 @@ Json timelineCard(Json snapshot, String entityId) {
     if (row['era_id'] != null) 'era_label': labels[row['era_id']],
   };
   final records = rowsOf(snapshot, 'records');
+  final entities = [
+    for (final e in rowsOf(snapshot, 'entities'))
+      if (ids.contains(e['id'])) e,
+  ];
+  final names = [
+    for (final r in records)
+      if (r['type'] == 'names' && ids.contains(r['entity_id'])) tagged(r),
+  ];
+  final aliases = [
+    for (final r in records)
+      if (r['type'] == 'aliases' && ids.contains(r['entity_id'])) tagged(r),
+  ];
+  String? displayName;
+  if (entities.isNotEmpty) {
+    final canonical = ids.reduce((a, b) => a.compareTo(b) < 0 ? a : b);
+    final best =
+        names.where((r) => r['entity_id'] == canonical).lastOrNull ??
+        names.lastOrNull ??
+        aliases.firstOrNull;
+    displayName = best?['value'] as String? ?? canonical;
+  }
   return {
-    'entities': [
-      for (final e in rowsOf(snapshot, 'entities'))
-        if (ids.contains(e['id'])) e,
-    ],
+    'display_name': displayName,
+    'entities': entities,
+    'names': names,
+    'aliases': aliases,
     for (final type in [
-      'names',
-      'aliases',
       'disambiguators',
       'state_slots',
       'core_traits',

@@ -549,4 +549,72 @@ void main() {
       expect(states(result.merged.snapshot), ['死亡']);
     },
   );
+
+  test(
+    'S01 single-character late primary name is caught without flagging common earlier chars',
+    () {
+      final lines = [
+        '一人守夜，战场静默。',
+        '送葬者收到指令。',
+        '一人值班的哨兵确认防线，送葬者接掌现场指挥。',
+        '喂，辛。一也在这里。',
+      ];
+      final c = Chapter(next, lines, era: 'front')
+        ..era('front', '前线', 1)
+        ..draft['new_entities'] = [
+          {'local_id': 'shin', 'kind': 'character'},
+          {'local_id': 'yi', 'kind': 'character'},
+        ]
+        ..add('aliases', 2, {
+          'local_id': 'a_undertaker',
+          'entity_id': 'shin',
+          'value': '送葬者',
+        })
+        ..add('disambiguators', 3, {
+          'local_id': 'd_shin',
+          'entity_id': 'shin',
+          'value': '辛接掌现场指挥',
+        })
+        ..add('names', 4, {
+          'local_id': 'n_shin',
+          'entity_id': 'shin',
+          'value': '辛',
+        })
+        ..add('aliases', 1, {
+          'local_id': 'a_guard',
+          'entity_id': 'yi',
+          'value': '哨兵',
+          'evidence': [
+            [p(3), '哨兵'],
+          ],
+        })
+        ..add('disambiguators', 3, {
+          'local_id': 'd_yi',
+          'entity_id': 'yi',
+          'value': '一人值班的哨兵',
+        })
+        ..add('names', 4, {
+          'local_id': 'n_yi',
+          'entity_id': 'yi',
+          'value': '一',
+        });
+      final a = audit(c);
+      expect(a.issues, hasLength(1));
+      final q = a.issues.single;
+      expect(q['target'], 'd_shin');
+      expect(q['through'], p(3));
+      expect(q['forbidden'], contains('辛'));
+      expect(q['roster'], ['送葬者']);
+      final checked = a.finish(
+        decisions(a, (_) => ['rewrite_neutral', '送葬者接掌现场指挥']),
+      );
+      final mid = at([checked.merged.section], 3);
+      expect(jsonEncode(mid), isNot(contains('辛')));
+      expect(timelineCard(mid, 'c001')['display_name'], '送葬者');
+      expect(
+        timelineCard(at([checked.merged.section], 4), 'c001')['display_name'],
+        '辛',
+      );
+    },
+  );
 }

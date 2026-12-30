@@ -55,6 +55,14 @@ class StoryIndex {
         }
       }
     }
+    for (final id in kinds.keys) {
+      names[id] ??=
+          labels[id]
+              ?.where((r) => r['type'] == 'aliases')
+              .map((r) => r['value'] as String)
+              .firstOrNull ??
+          id;
+    }
     for (final row in rowsOf(snapshot, 'history')) {
       final r = SeriesRecord(row);
       history[r.id] = row;

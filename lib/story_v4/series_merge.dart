@@ -113,7 +113,15 @@ TimelineMerge mergeTimelineChapter({
     facts.isNotEmpty || changes.isNotEmpty || chapter.eras.isNotEmpty,
     'Empty chapter delta',
   );
-  _orderByVisibility(facts, changes, view, chapter.starts, reviewVersion);
+  _orderByVisibility(
+    facts,
+    changes,
+    view,
+    chapter.starts,
+    entities.values.toSet(),
+    paragraphs,
+    reviewVersion,
+  );
   final fresh = <String, String>{};
   for (final row in facts) {
     final local = row.remove('local_id') as String;
@@ -223,8 +231,11 @@ void _orderByVisibility(
   List<Json> changes,
   SeriesProjection view,
   Map<String, int> starts,
+  Set<String> newEntities,
+  Map<String, String> paragraphs,
   int reviewVersion,
 ) {
+  final legacyV3 = reviewVersion > 0 && reviewVersion < 4;
   final rows = [...facts, ...changes];
   final order = {for (final (i, row) in rows.indexed) row: i};
   final byId = {for (final r in facts) r['local_id']: r};
@@ -232,6 +243,17 @@ void _orderByVisibility(
   final dependencies = <Json, Set<Json>>{};
   void after(Json row, Json? other) {
     if (other != null && other != row) (dependencies[row] ??= {}).add(other);
+  }
+
+  for (final row in rows) {
+    points[row] = [
+      starts[row['era_id']] ?? 0,
+      for (final e in rowsOf(row, 'evidence'))
+        paragraphNumber(e['paragraph_id']),
+      if (row['reveal_paragraph_id'] case String reveal)
+        paragraphNumber(reveal),
+      if (row['end_paragraph_id'] case String end) paragraphNumber(end),
+    ].reduce(max);
   }
 
   final replacements = <String>{};
@@ -247,29 +269,43 @@ void _orderByVisibility(
     }
   }
   final names = <String, Set<String>>{};
-  final introductions = <String, Json>{};
+  final primaryNames = <String, Json>{};
+  final introducers = <String, List<Json>>{};
   final renames = <String, Json>{};
   final links = facts.where((row) => SeriesRecord(row).confirmedLink).toList();
   for (final r in [...view.records.values, ...facts]) {
     if (r['type'] == 'names' || r['type'] == 'aliases') {
       (names[r['entity_id']] ??= {}).add(r['value']);
     }
-    if (r['type'] == 'names' && r['local_id'] != null) {
-      final index = replacements.contains(r['local_id'])
-          ? renames
-          : introductions;
-      index[r['entity_id']] = r;
+    if (r['local_id'] == null) continue;
+    final isReplacement = replacements.contains(r['local_id']);
+    if (r['type'] == 'names') {
+      if (isReplacement) {
+        renames[r['entity_id']] = r;
+      } else {
+        primaryNames[r['entity_id']] = r;
+        (introducers[r['entity_id']] ??= []).add(r);
+      }
+    } else if (!legacyV3 &&
+        r['type'] == 'aliases' &&
+        !isReplacement &&
+        newEntities.contains(r['entity_id'])) {
+      (introducers[r['entity_id']] ??= []).add(r);
     }
   }
+  final firstCharPos = <String, int?>{};
+  int? charFirst(String ch) => firstCharPos.putIfAbsent(ch, () {
+    int? first;
+    for (final p in paragraphs.entries) {
+      if (!p.value.contains(ch)) continue;
+      final n = paragraphNumber(p.key);
+      if (first == null || n < first) first = n;
+    }
+    return first;
+  });
+
+  final introDeps = <Json, Set<String>>{};
   for (final row in rows) {
-    points[row] = [
-      starts[row['era_id']] ?? 0,
-      for (final e in rowsOf(row, 'evidence'))
-        paragraphNumber(e['paragraph_id']),
-      if (row['reveal_paragraph_id'] case String reveal)
-        paragraphNumber(reveal),
-      if (row['end_paragraph_id'] case String end) paragraphNumber(end),
-    ].reduce(max);
     final target = row['target_record_id'];
     final old = byId[target] ?? view.records[target];
     final refs = {
@@ -293,8 +329,37 @@ void _orderByVisibility(
         row['action'] == 'retract' &&
         row['assertion'] == 'explicit' &&
         view.records[target]?['type'] == 'state_slots';
+    final rowText = [
+      for (final key in ['value', 'label', 'description', 'summary'])
+        if (row[key] case String s) s,
+      if (row['hooks'] case List hooks) ...hooks.cast<String>(),
+      for (final e in rowsOf(row, 'evidence')) e['quote'] as String,
+    ];
     for (final ref in refs) {
-      after(row, introductions[ref]);
+      if (legacyV3) {
+        after(row, primaryNames[ref]);
+      } else if (introducers[ref] case final labels?) {
+        // Wait for at least one visible name or alias of a new entity.
+        if (!labels.contains(row)) {
+          (introDeps[row] ??= {}).add(ref);
+        }
+        // In unreviewed chapters (or transitions not scanned by A+), keep
+        // a row that already mentions a late primary name from leaking it.
+        if ((reviewVersion == 0 || row['action'] != null) &&
+            row['type'] != 'names') {
+          final primary = primaryNames[ref];
+          if (primary != null && primary != row) {
+            final name = primary['value'] as String;
+            final unseenSingle =
+                name.runes.length == 1 &&
+                (charFirst(name) == null || charFirst(name)! > points[row]!);
+            if ((name.runes.length >= 2 || unseenSingle) &&
+                rowText.any((s) => s.contains(name))) {
+              after(row, primary);
+            }
+          }
+        }
+      }
       if (!guarded && !withdrawal && row['type'] != 'names') {
         after(row, renames[ref]);
       }
@@ -321,16 +386,20 @@ void _orderByVisibility(
       // A shared callsign isn't a reveal. Preserve the separate early
       // introduction if this identity already uses that name in its own
       // right. A later alias cannot grant retrospective permission.
-      final primary = introductions[own];
-      final shared =
-          reviewVersion != 0 &&
-              primary != null &&
-              rowsOf(
-                primary,
-                'evidence',
-              ).every((e) => paragraphNumber(e['paragraph_id']) <= points[row]!)
-          ? primary['value']
-          : null;
+      final shared = <String>{};
+      if (reviewVersion != 0) {
+        final ownLabels = legacyV3
+            ? [?primaryNames[own]]
+            : introducers[own] ?? const <Json>[];
+        for (final label in ownLabels) {
+          if ((legacyV3 || points[label]! <= points[row]!) &&
+              rowsOf(label, 'evidence').every(
+                (e) => paragraphNumber(e['paragraph_id']) <= points[row]!,
+              )) {
+            shared.add(label['value'] as String);
+          }
+        }
+      }
       final text = [
         for (final key in ['value', 'label', 'description', 'summary'])
           if (!guarded || key == 'label')
@@ -341,13 +410,15 @@ void _orderByVisibility(
       ];
       if ((refs.contains(a) && refs.contains(b)) ||
           text.any(
-            (s) => other.any((name) => name != shared && s.contains(name)),
+            (s) =>
+                other.any((name) => !shared.contains(name) && s.contains(name)),
           )) {
         after(row, link);
       }
     }
   }
-  // Monotone propagation handles joint reveals and two-way replacements.
+  // Monotone propagation handles joint reveals, two-way replacements, and
+  // earliest-visible entity introductions.
   var changed = true;
   while (changed) {
     changed = false;
@@ -355,6 +426,15 @@ void _orderByVisibility(
       for (final other in entry.value) {
         if (points[entry.key]! < points[other]!) {
           points[entry.key] = points[other]!;
+          changed = true;
+        }
+      }
+    }
+    for (final entry in introDeps.entries) {
+      for (final ref in entry.value) {
+        final earliest = introducers[ref]!.map((r) => points[r]!).reduce(min);
+        if (points[entry.key]! < earliest) {
+          points[entry.key] = earliest;
           changed = true;
         }
       }

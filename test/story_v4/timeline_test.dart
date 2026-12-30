@@ -5,6 +5,7 @@ import 'package:loremark/story_v4/era_timeline.dart';
 import 'package:loremark/story_v4/series_merge.dart';
 import 'package:loremark/story_v4/series_model.dart';
 import 'package:loremark/story_v4/series_snapshot.dart';
+import 'package:loremark/story_v4/story_matching.dart';
 
 import 'chapter_fixture.dart';
 
@@ -606,6 +607,148 @@ void main() {
           expect(jsonEncode(s['history']), contains('回忆录'));
           expect(jsonEncode(s), isNot(contains('前线')));
         },
+      );
+    },
+  );
+
+  test(
+    'new entities debut on their earliest alias with computed display_name and safe rollback',
+    () {
+      final lines = List.generate(35, (i) => '第${i + 1}段。');
+      lines[0] = '战区开战。';
+      lines[9] = '送葬者收到。';
+      lines[17] = '管制一号已转交指挥权，由送葬者负责现场指挥。';
+      lines[18] = '这次还是老样子啊，「死神」。';
+      lines[33] = '喂，辛。送葬者。';
+      final c = Chapter('v1.section-001', lines, era: 'front')
+        ..era('front', '前线', 1)
+        ..draft['new_entities'] = [
+          {'local_id': 'shin', 'kind': 'character'},
+        ]
+        ..add('aliases', 10, {
+          'local_id': 'a_undertaker',
+          'entity_id': 'shin',
+          'value': '送葬者',
+        })
+        ..add('disambiguators', 18, {
+          'local_id': 'd_shin',
+          'entity_id': 'shin',
+          'value': '接掌战队现场指挥的驾驶员',
+        })
+        ..add('aliases', 19, {
+          'local_id': 'a_reaper',
+          'entity_id': 'shin',
+          'value': '死神',
+        })
+        ..add('names', 34, {
+          'local_id': 'n_shin',
+          'entity_id': 'shin',
+          'value': '辛',
+        });
+
+      final legacy = mergeTimelineChapter(
+        sections: log,
+        sectionId: c.id,
+        paragraphs: c.paragraphs,
+        draft: c.draft,
+        reviewVersion: 3,
+      );
+      expect(
+        timelineCard(
+          seriesSnapshot([legacy.section], sectionId: c.id, paragraphId: p(10)),
+          'c001',
+        )['entities'],
+        isEmpty,
+      );
+
+      c.commit(log);
+      final p9 = at(log, c.id, 9);
+      final p10 = at(log, c.id, 10);
+      final p18 = at(log, c.id, 18);
+      final p19 = at(log, c.id, 19);
+      final p33 = at(log, c.id, 33);
+      final p34 = at(log, c.id, 34);
+
+      expect(timelineCard(p9, 'c001')['entities'], isEmpty);
+      expect(timelineCard(p9, 'c001')['display_name'], isNull);
+
+      final card10 = timelineCard(p10, 'c001');
+      expect(card10['entities'], hasLength(1));
+      expect(card10['display_name'], '送葬者');
+      expect(card10['names'], isEmpty);
+      expect(rowsOf(card10, 'aliases').map((r) => r['value']), ['送葬者']);
+      final midIndex = StoryIndex(p10);
+      expect(midIndex.names['c001'], '送葬者');
+      expect(midIndex.search(['送葬者回应呼叫。']).direct, {'c001'});
+
+      final card18 = timelineCard(p18, 'c001');
+      expect(card18['display_name'], '送葬者');
+      expect(
+        rowsOf(card18, 'disambiguators').single['value'],
+        '接掌战队现场指挥的驾驶员',
+      );
+
+      final card19 = timelineCard(p19, 'c001');
+      expect(card19['display_name'], '送葬者');
+      expect(rowsOf(card19, 'aliases').map((r) => r['value']), ['送葬者', '死神']);
+
+      expect(jsonEncode(p33), isNot(contains('辛')));
+      expect(timelineCard(p33, 'c001')['display_name'], '送葬者');
+
+      final card34 = timelineCard(p34, 'c001');
+      expect(card34['display_name'], '辛');
+      expect(rowsOf(card34, 'names').single['value'], '辛');
+      expect(rowsOf(card34, 'aliases').map((r) => r['value']), ['送葬者', '死神']);
+
+      expect(jsonEncode(at(log, c.id, 33)), jsonEncode(p33));
+      expect(jsonEncode(at(log, c.id, 9)), jsonEncode(p9));
+
+      // Existing entities gaining a late alias keep early facts unblocked.
+      final follow = Chapter('v1.section-002', ['辛出击。', '外号白骑士。'])
+        ..slot('c001', '出击队员', 1)
+        ..add('aliases', 2, {
+          'local_id': 'a_knight',
+          'entity_id': 'c001',
+          'value': '白骑士',
+        });
+      follow.commit(log);
+      expect(
+        rowsOf(timelineCard(at(log, follow.id, 1), 'c001'), 'state_slots')
+            .single['value'],
+        '出击队员',
+      );
+
+      // Unreviewed build still shields an early row that leaks a late primary name.
+      final leaky = Chapter('v1.section-001', lines, era: 'front')
+        ..era('front', '前线', 1)
+        ..draft['new_entities'] = [
+          {'local_id': 'shin', 'kind': 'character'},
+        ]
+        ..add('aliases', 10, {
+          'local_id': 'a_undertaker',
+          'entity_id': 'shin',
+          'value': '送葬者',
+        })
+        ..add('disambiguators', 18, {
+          'local_id': 'd_shin',
+          'entity_id': 'shin',
+          'value': '辛接掌现场指挥',
+        })
+        ..add('names', 34, {
+          'local_id': 'n_shin',
+          'entity_id': 'shin',
+          'value': '辛',
+        });
+      final shielded = leaky.commit([]);
+      expect(
+        jsonEncode(
+          seriesSnapshot(
+            [shielded.section],
+            sectionId: leaky.id,
+            paragraphId: p(18),
+          ),
+        ),
+        isNot(contains('辛')),
       );
     },
   );
