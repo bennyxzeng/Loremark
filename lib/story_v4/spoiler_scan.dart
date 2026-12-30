@@ -146,7 +146,11 @@ class _SpoilerScan {
           if (checkChange) 'check_paraphrase': true,
           'visible_ids': [target],
         },
-        anchors: [...audit._quotes(row), through],
+        // A summary covers its whole scene. Quotes near the end alone would
+        // leave the reviewer no source for the first half.
+        anchors: type == 'scenes'
+            ? source.paragraphs.keys.toList()
+            : [...audit._quotes(row), through],
         from: type == 'scenes'
             ? source.position(row['start_paragraph_id'])
             : null,

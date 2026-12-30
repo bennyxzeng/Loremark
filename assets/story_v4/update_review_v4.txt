@@ -6,7 +6,7 @@ name_collision 对照 candidate_profile 和 dossier 的时期、所属、辨识�
 related_open 只有明确失效时才用 retract 撤回约定或目标，或用 resolve 结束未完场次。逐条判断，证据不能早于 witness。不要因一人遇险就关闭全场。
 cold_scene 如果确实呼应旧戏用 associate，不凭词块命中关闭旧戏。不确定用 keep。
 link、remap、retract、resolve、associate 须填 1～2 条 evidence。只能引用本题所列本章原文，每条最多 300 字，不能早于 from。
-premature_text 的 through 是硬截止段。roster 只含当时已知称呼。只看本题授权段，禁止使用 forbidden 中的名称，禁止借用后段人名、身份或结局。check_paraphrase 提醒检查意译是否超前。优先 rewrite_neutral，text 填授权段中连续中性短语，evidence 填 []。需要重新组织文字时 text 填新写的中性短语，evidence 填 1～2 条依据，短语应保留引文中的实词。改写会同步更新该行引文，不得把可见段推迟到 through 之后，辨识标签最多 28 字。整行无独立价值可 drop，无参数。只有 forbidden 为空且确认误报才 keep。不得删除必需的主名、时期或其他行依赖的记录。
+premature_text 的 through 是硬截止段。roster 只含当时已知称呼。只看本题授权段，禁止使用 forbidden 中的名称，禁止借用后段人名、身份或结局。check_paraphrase 提醒检查意译是否超前。优先 rewrite_neutral，text 填授权段中连续中性短语，evidence 填 []。需要重新组织文字时 text 填新写的中性短语，evidence 填 1～2 条依据，短语应保留引文中的实词。改写会同步更新该行引文，不得把可见段推迟到 through 之后，辨识标签最多 28 字。table 为 scenes 时授权整场原文，摘要只改掉超前内容，保留本场其余要点，不要缩成一句摘录。整行无独立价值可 drop，无参数。只有 forbidden 为空且确认误报才 keep。不得删除必需的主名、时期或其他行依赖的记录。
 vital_reversal 核实死亡后存活的身份、时期和新证据。仅当确有明文证实复活、假死脱身或时期正确的倒叙才 confirm，evidence 同 link，须引用 confirm_at 中的证据段。存活行误写或时期误标用 drop，无参数。无法安全裁决时不要确认。
 vital_status_recheck 根据 item 的旧安危和 scene 核对当事人。确证脱险或死亡才 update_vital，text 填 存活 或 死亡，evidence 填 1～2 条依据。在场不代表脱险，昏迷抢救仍未明、仅有传闻或无授权依据时 keep。
 核对主归属 affiliation、通用头衔 role_or_title 和人物指向组织的 hierarchy。国籍、外派和具体职务只挂直属一层，同组织同视角合并职务，跨组织默认兼任，有明文调离才撤旧关系。临时代理和口头旧称不改长期格。

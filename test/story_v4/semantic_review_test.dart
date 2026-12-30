@@ -661,6 +661,52 @@ void main() {
     expect(timelineCard(at(log, 10), 'c002')['display_name'], '辛');
   });
 
+  test(
+    'S02 a scene question authorizes the whole scene and nothing outside',
+    () {
+      final c =
+          Chapter(next, [
+              '前一晚无事。',
+              '阿衡清点小艇。',
+              '雾气漫上甲板。',
+              '有人敲响铜钟。',
+              '铜钟停了。',
+              '众人各自回舱。',
+              '阿衡锁上舱门。',
+              '敲钟的人叫阿芦。',
+            ])
+            ..era('sea', '海上', 1)
+            ..person('heng', '阿衡', 2)
+            ..person('lu', '阿芦', 8);
+      c.scene('heng', 2, 7)
+        ..['summary'] = '阿衡清点小艇，阿芦敲响铜钟，阿衡锁上舱门'
+        ..['evidence'] = [
+          [p(7), '阿衡锁上舱门'],
+        ];
+      final a = audit(c);
+      expect(a.issues.single['forbidden'], ['阿芦']);
+      expect(a.issues.single['paragraph_ids'], [
+        for (var i = 2; i <= 7; i++) p(i),
+      ]);
+      final rewrite = [
+        '阿衡清点小艇，有人敲响铜钟，阿衡锁上舱门',
+        [
+          [p(2), '阿衡清点小艇'],
+          [p(4), '有人敲响铜钟'],
+        ],
+      ];
+      final scene = rowsOf(
+        a
+            .finish(decisions(a, (_) => ['rewrite_neutral', rewrite]))
+            .merged
+            .section,
+        'records',
+      ).singleWhere((r) => r['type'] == 'scenes');
+      expect(scene['summary'], rewrite.first);
+      expect(scene['visible_from_paragraph_id'], p(7));
+    },
+  );
+
   test('S02 premature_text includes earlier cited paragraphs, syncs rewritten evidence and bounds scenes', () {
     final lines = List.generate(16, (i) => '过场第${i + 1}段。');
     lines[0] = 'Alpha leader进入战区开战。';
