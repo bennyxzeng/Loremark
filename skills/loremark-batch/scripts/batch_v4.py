@@ -17,8 +17,10 @@ import claude_print
 import subscription_cli
 from batch import single_object
 from batch_io import client, digest, load, lock, provider_options, safe, save
+from output_limit import OutputLimit, check_length
 
 REPO = Path(__file__).resolve().parents[3]
+WINDOW_KEYS = ("window-tokens", "draft-reserve", "review-reserve", "buffer-percent", "tokens-per-byte")
 
 
 def parse_args(argv):
@@ -30,8 +32,12 @@ def parse_args(argv):
     parser.add_argument("--memory", type=Path, help="prior checked V4 handoffs")
     parser.add_argument("--soft-bytes", type=int)
     parser.add_argument("--max-request-bytes", type=int)
+    for key in WINDOW_KEYS:
+        parser.add_argument("--" + key, type=float if key == "tokens-per-byte" else int)
     parser.add_argument("--pause-on-large-gap", action="store_true", default=None)
     parser.add_argument("--accept-large-gap", metavar="SECTION", help="resume a paused section after inspection")
+    parser.add_argument("--accept-long-section", metavar="SECTION")
+    parser.add_argument("--accept-oversized-review", metavar="SECTION")
     parser.add_argument("--provider", choices=("claude", "codex", "antigravity", "agy"), required=True)
     parser.add_argument("--model")
     parser.add_argument("--effort")
@@ -42,8 +48,9 @@ def parse_args(argv):
     args = parser.parse_args(argv)
     if any(n is not None and n <= 0 for n in (args.max_calls, args.timeout, args.soft_bytes, args.max_request_bytes)):
         parser.error("Call, time and size limits must be positive.")
-    if args.command == "run" and (not args.chapter or args.accept_large_gap):
-        parser.error("run requires --chapter and cannot accept a gap in advance.")
+    if args.command == "run" and (not args.chapter or args.accept_large_gap or args.accept_long_section
+                                  or args.accept_oversized_review):
+        parser.error("run requires --chapter. Inspect warnings before accepting on resume.")
     if args.provider == "agy":
         args.provider = "antigravity"
     if args.work.is_symlink():
@@ -73,12 +80,18 @@ def settings(args, previous):
             raise ValueError("Supply chapters of one volume in ascending order. Handoffs are separate.")
         volume, number = match[1], int(match[2])
         chapters.append(dict(source, section_id=section))
+    window = {**previous.get("window", {})}
+    for key in WINDOW_KEYS:
+        value = getattr(args, key.replace("-", "_"))
+        if value is not None:
+            window[key] = value
     pin = dict(version=4, work=str(args.work), provider=args.provider, model=model, effort=effort, chapters=chapters,
+               window=window,
                archive=fingerprint(args.archive or (previous.get("archive") or {}).get("path")),
                memory=fingerprint(args.memory or (previous.get("memory") or {}).get("path")),
                soft_bytes=args.soft_bytes or previous.get("soft_bytes"),
                max_request_bytes=args.max_request_bytes or previous.get("max_request_bytes"),
-               pause_on_large_gap=args.pause_on_large_gap or previous.get("pause_on_large_gap", False))
+               pause_on_large_gap=args.pause_on_large_gap or previous.get("pause_on_large_gap", True))
     if args.command == "resume" and pin != previous:
         raise ValueError("Changed inputs, baseline or provider settings. Restore the pinned batch.")
     return pin
@@ -91,6 +104,12 @@ def dart(options, pause):
         command.append("--pause-on-large-gap")
     run = subprocess.run(command, cwd=REPO, capture_output=True)
     if run.returncode:
+        # Surface numeric diagnostics only. Other Dart exceptions may quote
+        # private input or a malformed reply.
+        if b"Request exceeds input window" in run.stderr:
+            raise ValueError(single_object(run.stderr.decode())["error"])
+        if b"Suspected max_tokens" in run.stderr:
+            raise ValueError(f"Suspected max_tokens truncation. Check output limit at {options['out']}.")
         raise ValueError(f"Dart stopped. Inspect {options['out']} and verify the original inputs.")
     return single_object(run.stdout.decode())
 
@@ -121,6 +140,8 @@ class Batch:
         call = safe(self.work / "calls" / section / stage)
         call.mkdir(parents=True, exist_ok=True)
         marker, reply, answer = (safe(call / name) for name in ("calling.json", "reply.json", "answer.raw"))
+        if safe(call / "stopped.json").exists():
+            raise ValueError(f"Stopped after max_tokens truncation at {call}. No automatic retry.")
         if reply.exists():
             receipt = load(reply)
             if (load(marker) != fields or any(receipt[k] != v for k, v in fields.items())
@@ -131,6 +152,20 @@ class Batch:
         elif marker.exists() or answer.exists():
             raise ValueError(f"Unknown call outcome at {call}. Check subscription usage. No automatic retry.")
         else:
+            window = status[stage + "_window"]
+            for reason in window["warnings"]:
+                self.log("warning", reason=reason, window=window, **fields)
+                print(f"Warning · {section} · {reason} · body {status['section_bytes']} B · "
+                      f"{stage} {len(request)} B · {status.get('issues', 0)} questions · "
+                      f"input estimate {window['estimated_input_tokens']}/{window['safe_input_tokens']}")
+                if reason == "long_section_yellow":
+                    continue
+                flag = "accept_long_section" if stage == "draft" else "accept_oversized_review"
+                if getattr(self.args, flag) != section:
+                    self.log("paused", reason=reason, **fields)
+                    print(f"Paused before sending. Inspect first, then resume --{flag.replace('_', '-')}={section}.")
+                    return None
+                self.log("accepted_warning", reason=reason, **fields)
             if not self.remaining:
                 self.log("paused", reason="max_calls", **fields)
                 print("Paused at --max-calls.")
@@ -144,10 +179,16 @@ class Batch:
             warning = None
             try:
                 text, metadata = self.ask(request.decode(), timeout=self.args.timeout)
+                check_length(metadata, text)
+            except OutputLimit as error:
+                save(call / "truncated.raw", error.answer.encode())
+                save(call / "stopped.json", dict(error=str(error), automatic_retries=0))
+                self.log("stopped", reason="max_tokens", **fields)
+                raise
             except (claude_print.UsageWarning, subscription_cli.UsageWarning) as error:
                 warning = error
                 text, metadata = error.answer, error.metadata
-            except (RuntimeError, OSError, KeyboardInterrupt):
+            except (RuntimeError, OSError, KeyboardInterrupt, subprocess.TimeoutExpired):
                 self.log("uncertain", **fields)
                 raise
             stats = dict(fields, answer_sha256=digest(text.encode()), answer_bytes=len(text.encode()),
@@ -189,7 +230,8 @@ class Batch:
             output = safe(self.work / "archives" / f"{section}.json")
             options = {"out": bundle, "save": output, "chapter": item["path"], "archive": archive,
                        "memory": (self.pin["memory"] or {}).get("path"),
-                       "soft-bytes": self.pin["soft_bytes"], "max-request-bytes": self.pin["max_request_bytes"]}
+                       "soft-bytes": self.pin["soft_bytes"], "max-request-bytes": self.pin["max_request_bytes"],
+                       "provider": self.pin["provider"], "model": self.pin["model"], **self.pin["window"]}
             # Later inputs or the preceding output may have been edited
             # while a previous chapter's model calls were in flight.
             if (digest(safe(Path(item["path"])).read_bytes()) != item["sha256"]
@@ -258,7 +300,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("Interrupted. Inspect receipts and check usage before resuming.", file=sys.stderr)
         return 130
-    except (OSError, KeyError, ValueError, TypeError, RuntimeError) as exc:
+    except (OSError, KeyError, ValueError, TypeError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f"Stopped: {exc}", file=sys.stderr)
         return 1
     return 0

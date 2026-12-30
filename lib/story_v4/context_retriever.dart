@@ -22,6 +22,7 @@ ChapterContext chapterContext({
   List<Json> handoffs = const [],
   int? softBytes = defaultSoftBytes,
   bool Function(String background)? fits,
+  void Function(int backgroundBytes)? onOverflow,
 }) {
   ChapterSource(sectionId, paragraphs);
   require(softBytes == null || softBytes > 0, 'Expected positive softBytes');
@@ -50,7 +51,7 @@ ChapterContext chapterContext({
     volumeOf(sectionId),
   );
   builder.select();
-  return builder.render(softBytes, fits);
+  return builder.render(softBytes, fits, onOverflow);
 }
 
 enum _Trim { weakHistory, crossVolumeOpen, oneSided }
@@ -471,7 +472,11 @@ class _Context {
     }
   }
 
-  ChapterContext render(int? softBytes, bool Function(String)? fits) {
+  ChapterContext render(
+    int? softBytes,
+    bool Function(String)? fits,
+    void Function(int)? onOverflow,
+  ) {
     final removed = <_Trim>{};
     var result = _pack(removed);
     final original = byteCount(result.text);
@@ -488,6 +493,7 @@ class _Context {
     }
     final size = byteCount(result.text);
     if (!withinWindow) {
+      onOverflow?.call(size);
       throw FormatException(
         'Request exceeds input window after trimming optional rows (background $size bytes). No chapter text or required content was truncated.',
       );

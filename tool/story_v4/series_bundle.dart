@@ -8,6 +8,7 @@ import 'package:loremark/story_v4/chapter_request.dart';
 import 'package:loremark/story_v4/compact_codec.dart';
 import 'package:loremark/story_v4/context_retriever.dart';
 import 'package:loremark/story_v4/era_timeline.dart';
+import 'package:loremark/story_v4/request_window.dart';
 import 'package:loremark/story_v4/series_files.dart';
 import 'package:loremark/story_v4/series_model.dart';
 import 'package:loremark/story_v4/series_validation.dart';
@@ -25,7 +26,30 @@ dart tool/story_v4/series_bundle.dart export|check --out=DIR
 dart tool/story_v4/series_bundle.dart export-briefing|commit-briefing
   --archive=ARCHIVE.json --volume=v1 --out=DIR [--memory=PREVIOUS.json]
   [--backfill=f000001,f000002] [--answer=ANSWER.json --save=NEW.json (commit only)]
+All stages: [--provider=NAME --model=ID --window-tokens=N --tokens-per-byte=0.60 --buffer-percent=15]
+  [--draft-reserve=32000 --review-reserve=12000 --briefing-reserve=16000 --max-request-bytes=N]
 ''';
+
+RequestWindow _window(Map<String, String> options) {
+  const defaults = RequestWindow();
+  int number(String key, int fallback) =>
+      options[key] == null ? fallback : int.parse(options[key]!);
+  return RequestWindow(
+    provider: options['provider'],
+    model: options['model'],
+    tokens: number('window-tokens', defaults.tokens),
+    draftReserve: number('draft-reserve', defaults.draftReserve),
+    reviewReserve: number('review-reserve', defaults.reviewReserve),
+    briefingReserve: number('briefing-reserve', defaults.briefingReserve),
+    tokensPerByte: options['tokens-per-byte'] == null
+        ? defaults.tokensPerByte
+        : double.parse(options['tokens-per-byte']!),
+    bufferPercent: number('buffer-percent', defaults.bufferPercent),
+    maxBytes: options['max-request-bytes'] == null
+        ? null
+        : int.parse(options['max-request-bytes']!),
+  );
+}
 
 void main(List<String> args) {
   if (args.isEmpty || args.first == '--help') {
@@ -63,6 +87,15 @@ Json runBundle(List<String> args) {
           'archive',
           'memory',
           'out',
+          'provider',
+          'model',
+          'window-tokens',
+          'tokens-per-byte',
+          'buffer-percent',
+          'draft-reserve',
+          'review-reserve',
+          'briefing-reserve',
+          'max-request-bytes',
           if (briefing) ...[
             'volume',
             'backfill',
@@ -70,7 +103,6 @@ Json runBundle(List<String> args) {
             if (!advance) 'section',
             'chapter',
             'soft-bytes',
-            'max-request-bytes',
           ],
           if (check || commit || advance) 'answer',
           if (commit || advance) 'save',
@@ -113,10 +145,12 @@ Json runBundle(List<String> args) {
         earlier: earlier,
         backfill: options['backfill']?.split(',') ?? [],
       );
+      final window = _window(options)
+          .check('briefing', byteCount(plan.request.request));
       final files = {
         'request.txt': plan.request.request,
         'schema.json': jsonEncode(plan.request.schema),
-        'manifest.json': jsonEncode(plan.manifest),
+        'manifest.json': jsonEncode({...plan.manifest, 'window': window}),
       };
       if (raw == null) {
         _writeBundle(dir, files);
@@ -124,14 +158,12 @@ Json runBundle(List<String> args) {
           'ok': true,
           'out': dir.path,
           'coverage': plan.request.coverage,
+          'window': window,
           'request_bytes': byteCount(plan.request.request),
         };
       }
       _verifyBundle(dir, files);
-      final answer = jsonDecode(utf8.decode(raw));
-      if (answer is! Json) {
-        throw const FormatException('Expected a briefing object');
-      }
+      final answer = _object(raw);
       final memory = plan.commit(answer);
       writeArchive(save!, memory);
       return {
@@ -189,9 +221,7 @@ Json runBundle(List<String> args) {
     softBytes: options.containsKey('soft-bytes')
         ? int.parse(need('soft-bytes'))
         : defaultSoftBytes,
-    maxRequestBytes: options.containsKey('max-request-bytes')
-        ? int.parse(need('max-request-bytes'))
-        : null,
+    window: _window(options),
   );
   final manifest = {
     'schema_version': timelineVersion,
@@ -219,6 +249,8 @@ Json runBundle(List<String> args) {
     'section_id': id,
     'out': dir.path,
     'background_bytes': req.metrics['selected_bytes'],
+    'section_bytes': req.metrics['section_bytes'],
+    'window': req.metrics['window'],
     'request_bytes': req.metrics['request_bytes'],
   };
 }

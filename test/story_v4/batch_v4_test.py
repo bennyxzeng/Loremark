@@ -94,6 +94,57 @@ class BatchV4Test(unittest.TestCase):
         self.assertEqual(sum(r["event"] == "committed" for r in rows), 1)
         self.assertEqual(len(batch.load(self.archive)["sections"]), 1)
 
+    def test_v03_yellow_sends_intact_red_needs_section_approval(self):
+        self.chapter(FIRST, ["小兰水手" + "x" * 110000 + "尾段"])
+        self.chapter(SECOND, ["小兰" + "y" * 160000 + "末尾"])
+        self.ask.side_effect = [(PLAIN, USAGE), (delta(SECOND, state_slots=[
+            ["job", "c001", "role_or_title", "水手", [], None, "current", "explicit",
+             None, [["p0001", "小兰"]]]]), USAGE)]
+        output = self.cli("--window-tokens=200000", start=True, limit=4)
+        self.assertIn("long_section_yellow", output)
+        self.assertIn("long_section_red", output)
+        self.assertIn("x" * 110000 + "尾段", self.ask.call_args.args[0])
+        self.assertIn("Changed inputs", self.cli("--window-tokens=300000", expected=1))
+        self.assertIn("Paused", self.cli("--accept-long-section=" + FIRST))
+        self.ask.assert_called_once()
+        self.assertIn("Complete", self.cli("--accept-long-section=" + SECOND))
+        self.assertIn("y" * 160000 + "末尾", self.ask.call_args.args[0])
+
+    def test_v03_review_only_pause_and_no_duplicate_draft(self):
+        self.chapter(FIRST, ["小兰水手约好明天再见。" + "x" * 45000, "小兰去世。"])
+        self.ask.side_effect = [(DISPUTE, USAGE), (REVIEW, USAGE)]
+        self.assertIn("oversized_review", self.cli(start=True, limit=2))
+        self.ask.assert_called_once()
+        self.assertFalse(self.archive.exists())
+        self.assertIn("Complete", self.cli("--accept-oversized-review=" + FIRST))
+        self.assertIn("x" * 45000, self.ask.call_args.args[0])
+        self.assertEqual(self.ask.call_count, 2)
+
+    def test_v03_window_stops_before_any_call(self):
+        self.chapter(FIRST, ["小兰水手" + "x" * 160000])
+        output = self.cli("--window-tokens=100000", start=True, expected=1)
+        for key in ("section_bytes", "background_bytes", "estimated_input_tokens", "safe_input_tokens"):
+            self.assertIn(key, output)
+        self.assertFalse(self.archive.exists())
+        self.preflight.assert_not_called()
+        self.ask.assert_not_called()
+
+    def test_v03_provider_limit_is_fatal_even_with_complete_json(self):
+        self.ask.return_value = PLAIN, dict(USAGE, stop_reason="max_tokens")
+        self.assertIn("max_tokens", self.cli(start=True, expected=1))
+        self.assertIn("max_tokens", self.cli(expected=1))
+        self.assertEqual((self.work / "calls" / FIRST / "draft/truncated.raw").read_text(), PLAIN)
+        self.ask.assert_called_once()
+        self.assertFalse(self.archive.exists())
+
+    def test_v03_partial_json_is_preserved_and_never_retried(self):
+        self.ask.return_value = '{"partial":{}', USAGE
+        self.assertIn("max_tokens", self.cli(start=True, expected=1))
+        self.assertIn("max_tokens", batch.load(self.bundle / "stopped.json")["error"])
+        self.cli(expected=1)
+        self.ask.assert_called_once()
+        self.assertFalse(self.archive.exists())
+
     def test_five_appointments_are_a_local_warning_without_an_extra_call(self):
         clubs = ["学生会", "茶道部", "合唱团", "航模组", "摄影社"]
         self.chapter(FIRST, ["小兰水手加入了" + "、".join(clubs)])

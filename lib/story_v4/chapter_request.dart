@@ -4,6 +4,7 @@ import 'chapter_audit.dart';
 import 'compact_codec.dart';
 import 'context_retriever.dart';
 import 'era_timeline.dart';
+import 'request_window.dart';
 import 'series_files.dart';
 import 'series_merge.dart';
 import 'series_model.dart';
@@ -18,10 +19,12 @@ class ChapterRequest {
     this.prefix,
     this.paragraphs,
     this.metrics,
+    this.window,
   );
   final String request, sectionId;
   final ChapterContext context;
   final Json metrics;
+  final RequestWindow window;
   final List<Json> prefix;
   final Map<String, String> paragraphs;
 
@@ -43,12 +46,14 @@ ChapterRequest chapterRequest({
   List<Json> handoffs = const [],
   int? softBytes = defaultSoftBytes,
   int? maxRequestBytes,
+  RequestWindow? window,
   bool Function(String request)? fitsWindow,
 }) {
   require(
-    maxRequestBytes == null || maxRequestBytes > 0,
-    'Expected positive request limit',
+    maxRequestBytes == null || window == null,
+    'Set maxBytes on the supplied window',
   );
+  final budget = window ?? RequestWindow(maxBytes: maxRequestBytes);
   final prefix = sections
       .where((s) => compareSeriesSections(s['section_id'], sectionId) < 0)
       .toList();
@@ -57,11 +62,18 @@ ChapterRequest chapterRequest({
   final source = {for (final id in ids) id: paragraphs[id]!};
   final header = '${storyPrompt("chapter")}\n$chapterHeaders\nBACKGROUND\n';
   final body = 'NEW_SECTION $sectionId\n${jsonEncode(source)}\n';
+  final sectionBytes = source.values.fold<int>(0, (n, s) => n + byteCount(s));
   String assemble(String bg) => '$header$bg\n$body';
+  final fixed = byteCount(assemble(''));
+  Json check(int background) => budget.check(
+    'draft',
+    fixed + background,
+    section: sectionBytes,
+    background: background,
+  );
   bool fits(String bg) {
-    final text = assemble(bg);
-    return (maxRequestBytes == null || byteCount(text) <= maxRequestBytes) &&
-        (fitsWindow == null || fitsWindow(text));
+    return budget.fits('draft', fixed + byteCount(bg)) &&
+        (fitsWindow == null || fitsWindow(assemble(bg)));
   }
 
   final context = chapterContext(
@@ -70,13 +82,16 @@ ChapterRequest chapterRequest({
     paragraphs: source,
     handoffs: handoffs,
     softBytes: softBytes,
-    fits: maxRequestBytes != null || fitsWindow != null ? fits : null,
+    fits: fits,
+    onOverflow: check,
   );
   final request = assemble(context.text);
   return ChapterRequest._(request, context, sectionId, prefix, source, {
     ...context.metrics,
+    'section_bytes': sectionBytes,
+    'window': check(byteCount(context.text)),
     'new_section_bytes': byteCount(body),
     'request_bytes': byteCount(request),
-    'max_request_bytes': maxRequestBytes,
-  });
+    'max_request_bytes': budget.maxBytes,
+  }, budget);
 }

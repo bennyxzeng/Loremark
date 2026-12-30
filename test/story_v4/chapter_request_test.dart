@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:loremark/story_v4/chapter_request.dart';
 import 'package:loremark/story_v4/compact_codec.dart';
 import 'package:loremark/story_v4/context_retriever.dart';
+import 'package:loremark/story_v4/request_window.dart';
 import 'package:loremark/story_v4/series_files.dart';
 import 'package:loremark/story_v4/series_model.dart';
 
@@ -32,6 +33,39 @@ void main() {
     log = checkedSections(readObject(archive));
   });
   tearDown(() => temp.deleteSync(recursive: true));
+  test(
+    'V03 full input estimate, output reserves and separate packet limits',
+    () {
+      const w = RequestWindow(
+        tokens: 100000,
+        tokensPerByte: 0.5,
+        bufferPercent: 10,
+      );
+      expect(w.limit('draft'), 61200);
+      expect(w.limit('review'), 79200);
+      expect(w.limit('briefing'), 75600);
+      expect(w.fits('draft', 122400), true);
+      expect(w.fits('draft', 122401), false);
+      expect(w.check('review', 40000, questions: 20)['warnings'], isEmpty);
+      for (final (n, size) in [(25, 1024), (1, 45000)]) {
+        expect(w.check('review', size, questions: n)['warnings'], [
+          'oversized_review',
+        ]);
+      }
+      expect(() => w.check('review', 200000), throwsFormatException);
+      expect(
+        () => runBundle([
+          'export-briefing',
+          '--archive=${archive.path}',
+          '--volume=v1',
+          '--out=${output.path}',
+          '--window-tokens=16001',
+        ]),
+        throwsFormatException,
+      );
+      expect(output.existsSync(), false);
+    },
+  );
   Json answer() => readObject(File(_answer));
   ChapterRequest rescue() => chapterRequest(
     sections: log,

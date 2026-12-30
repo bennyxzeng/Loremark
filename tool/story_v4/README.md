@@ -89,7 +89,7 @@ dart "$bundle" check --archive="$archive" --section=v2.section-002 --out="$work/
 1. 仅在章前快照建索引。全量列出已知时期，保留上一章场次，跨卷开头只带上一卷最后两场收尾戏。卷内列最近两章的状态变更和身份信息。明确点名的实体有完整出场卡和带时期的状态，间接提及和相似姓名只给名册。所属组织只追一步，不沿成员关系继续展开。
 2. [StoryIndex.search](../../lib/story_v4/story_matching.dart) 对已读场次摘要、钩子和关系用双字词块做 IDF 排序。姓名本身不计事件分，具体词、同场人物组合和钩子可提高排名。历史场次和单方事件关系各取最多 5 条，本卷近三章相关的未完场次、单方新关系单独考虑。命中的旧场次可带出对应的历史状态。词面完全不同的呼应仍可能漏掉。
 3. `--soft-bytes=45000` 是暂定的背景观察线，允许调整。超过时先把一般历史检索从 5 条减到 2 条并收起额外经历，再移除跨卷旧未完场次，最后收起单方次要关系。每步重算名册和权限。仅剩必要内容时允许超过软线。
-4. `--max-request-bytes=N` 可给完整请求另设硬上限。模型集成可通过 [chapterRequest](../../lib/story_v4/chapter_request.dart) 的 `fitsWindow` 按具体模型和预留输出判断完整输入。降载后仍放不下就停止导出，不截断正文。离线模式不估算真实 token 用量。
+4. `--max-request-bytes=N` 可给完整请求另设硬上限。模型集成可通过 [chapterRequest](../../lib/story_v4/chapter_request.dart) 的 `fitsWindow` 加做分词检查。降载后仍放不下就停止导出，不截断正文。
 
 用 `flutter test --no-pub --dart-define=SAVE_V4_CALIBRATION=true test/story_v4/context_calibration_test.dart` 复测 14 卷合成压力样本，逐卷数据写入本地 `.scratch/loremark-v3/context-v4-calibration.json`。
 
@@ -217,3 +217,9 @@ dart analyze lib/story_v4 tool/story_v4 test/story_v4
 - [名称匹配](../../lib/story_v4/name_matching.dart)在当前快照内按类别和已知身份统计尾段。组织和地点的 3～5 字保序缩写、至少两字的唯一尾段只作候选。编号支持紧邻数字的至少两个拉丁字母，`FOB一三` 与 `FOB13` 同号，`FOB15` 和 `FOB130` 均隔离。人物不按编号匹配，单字和无姓泛称不触发精确认人或撞名。带上下文的单字称呼最多进入候选名册。
 - A+ 名称题给出候选双方的辨识资料。主名或代号相同时，章前名册会并列展示已明示的时期、所属、标签和安危，不授权修改隐藏的状态记录。选 `keep` 后，程序用两条称呼记录定位最终实体，向章节日志追加 `distinct_pairs`。该标记从本题最后一个授权段与双方称呼可见段中最晚者起可见。以后只跳过同一身份对的重复碰撞，第三位同名者仍要复核。
 - 若已能在新建组织或地点首次出现时确认旧档简称或编号异写，可在本题允许时选 `remap`，如 `["i1","remap",[["p0002","先技研负责测试"]]]`。程序保留目标主名和辨识标签，新增别名并重定向本章引用，重新验证时间、状态和冲突。人物身份或较晚段落才揭晓的联系仍用 `link`，揭晓前可单独查两份档案。见[混合裁决和归档回放测试](../../test/story_v4/name_review_test.dart)。
+
+## 10-7 发送前检查
+
+按所选账户和模型核实实际窗口，导出和回填沿用同一组参数。用 `--provider`、`--model` 和 `--window-tokens` 记录本次配置。默认 160000 是本地预算假设，无法探测账户实际窗口。初稿、复核、交接分别用 `--draft-reserve=32000`、`--review-reserve=12000`、`--briefing-reserve=16000` 预留输出和思考。完整请求按 `--tokens-per-byte=0.60` 向上取整，须放进扣除预留再扣 `--buffer-percent=15` 的空间。估算仅用于发送前检查。超出窗口或另设的字节上限会停止，不能用放行参数绕过。
+
+正文按各段原始 UTF-8 字节合计，超过 100000 B 提醒，超过 150000 B 或估算达到安全输入线的 90% 为红牌。A+ 超过 20 题或 40000 B 报警。Python 批处理在红牌、超大复核和大缺口时默认暂停。人工核查后在 resume 中分别按章给出 `--accept-long-section=SECTION`、`--accept-oversized-review=SECTION` 或 `--accept-large-gap=SECTION`。手工导出时检查返回的 window 与 warnings。输出截断保留现场并停机，不自动重试。旧版未完成的工作包缺少窗口配置，勿混用新版回填或重复发送已计费请求。

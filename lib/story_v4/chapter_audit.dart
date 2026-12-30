@@ -59,9 +59,22 @@ class ChapterAudit {
         _gap['actors'].length > 1,
     'issues': issues,
     'review_bytes': byteCount(request),
+    if (issues.isNotEmpty) 'review_window': reviewWindow,
   };
 
-  late final String request = _packet();
+  late final reviewWindow = _input.window.check(
+    'review',
+    byteCount(_text),
+    questions: issues.length,
+    section: _input.metrics['section_bytes'],
+    background: _input.metrics['selected_bytes'],
+  );
+  late final String _text = _packet();
+  String get request {
+    if (_issues.isNotEmpty) reviewWindow;
+    return _text;
+  }
+
   String _packet() {
     if (_issues.isEmpty) return '';
     final union = {for (final q in _issues) ...q['paragraph_ids'] as List};
@@ -98,11 +111,6 @@ class ChapterAudit {
       },
     };
     final text = '${storyPrompt("review")}\nREVIEW\n${jsonEncode(packet)}\n';
-    final cap = _input.metrics['max_request_bytes'] as int?;
-    require(
-      cap == null || byteCount(text) <= cap,
-      'Review exceeds request limit',
-    );
     return text;
   }
 

@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from output_limit import check_length
+
 EFFORTS = {
     "codex": ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"),
     "antigravity": ("none", "low", "medium", "high", "xhigh", "max"),
@@ -157,6 +159,12 @@ def _events(stdout):
 
 
 def _parse_codex(events):
+    last = events[-1]
+    for data in (last, last.get("error"), last.get("incomplete_details")):
+        if isinstance(data, dict):
+            check_length(data, next((e["item"].get("text") for e in reversed(events)
+                                     if isinstance(e.get("item"), dict)
+                                     and e["item"].get("type") == "agent_message"), None))
     types = [event.get("type") for event in events]
     if types[:2] != ["thread.started", "turn.started"] or types[-1] != "turn.completed":
         raise RuntimeError("Codex did not complete a fresh turn.")
@@ -191,6 +199,8 @@ def _parse_agy(events, model):
                 or step.get("tool_info") or step.get("tool_name") or step.get("subagent_info")):
             raise RuntimeError("Unexpected Antigravity tool, error or extra turn.")
     result = events[-1].get("result")
+    if isinstance(result, dict):
+        check_length(result, result.get("response"))
     if (events[-1].get("event") != "result" or not isinstance(result, dict)
             or result.get("status") != "SUCCESS" or result.get("error")
             or type(result.get("num_turns")) is not int or result["num_turns"] != 1

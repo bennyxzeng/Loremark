@@ -62,9 +62,7 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
     softBytes: options['soft-bytes'] == null
         ? defaultSoftBytes
         : int.parse(options['soft-bytes']!),
-    maxRequestBytes: options['max-request-bytes'] == null
-        ? null
-        : int.parse(options['max-request-bytes']!),
+    window: _window(options),
   );
   final common = <String, dynamic>{
     'schema_version': timelineVersion,
@@ -75,6 +73,8 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
       'memory': memory?['sha256'],
     }),
     'input_sha256': bytesHash(raw),
+    'section_bytes': request.metrics['section_bytes'],
+    'background_bytes': request.metrics['selected_bytes'],
     'prompt_sha256': {
       for (final key in ['chapter', 'review'])
         key: bytesHash(utf8.encode(storyPrompt(key))),
@@ -87,7 +87,13 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
     'metrics': request.metrics,
   }, schema: chapterSchema(id));
   draftStage.exportOrVerify();
-  final output = <String, dynamic>{'ok': true, 'section_id': id};
+  final output = <String, dynamic>{
+    'ok': true,
+    'section_id': id,
+    'section_bytes': common['section_bytes'],
+    'background_bytes': common['background_bytes'],
+    'draft_window': request.metrics['window'],
+  };
   final planFile = File('${dir.path}/audit_plan.json');
   final reviewDir = Directory('${dir.path}/review');
   final finalDir = Directory('${dir.path}/final');
@@ -117,6 +123,8 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
       'suspect_large_gap': plan['suspect_large_gap'],
       'issues': audit.issues.length,
       'review_bytes': plan['review_bytes'],
+      'review_window': ?plan['review_window'],
+      'warnings': plan['warnings'],
     });
     final chain = <String, dynamic>{
       ...common,
@@ -138,6 +146,7 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
       final stage = _Stage(reviewDir, audit.request, {
         ...chain,
         'stage': 'review',
+        'window': plan['review_window'],
         'permissions': [
           for (final q in audit.issues)
             {
@@ -210,17 +219,33 @@ Json _advance(Map<String, String> options, Directory dir, File save) {
 }
 
 Json _object(List<int> bytes) {
+  final text = utf8.decode(bytes);
+  if (text.trimLeft().startsWith('{') && !text.trimRight().endsWith('}')) {
+    throw const FormatException(
+      'Suspected max_tokens truncation. Check input window and output limit.',
+    );
+  }
   // The standard decoder otherwise silently keeps the last duplicate key.
   // A reviver sees each pair, then its enclosing map after keys collapse.
   var keys = 0;
-  final value = jsonDecode(
-    utf8.decode(bytes),
-    reviver: (key, value) {
-      if (key is String) keys++;
-      if (value is Map) keys -= value.length;
-      return value;
-    },
-  );
+  final dynamic value;
+  try {
+    value = jsonDecode(
+      text,
+      reviver: (key, value) {
+        if (key is String) keys++;
+        if (value is Map) keys -= value.length;
+        return value;
+      },
+    );
+  } on FormatException catch (e) {
+    if (e.offset == text.length && text.trimLeft().startsWith('{')) {
+      throw const FormatException(
+        'Suspected max_tokens truncation. Check input window and output limit.',
+      );
+    }
+    rethrow;
+  }
   require(keys == 0, 'Duplicate JSON key');
   if (value is! Json) {
     throw const FormatException('Expected a single JSON object');

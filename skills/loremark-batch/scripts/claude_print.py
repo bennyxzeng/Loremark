@@ -15,6 +15,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from output_limit import check_length
+
 MODEL = "claude-opus-5-6"
 EFFORT = "high"
 _confirmed = None
@@ -139,6 +141,7 @@ def ask(prompt: str, *, model: str, effort: str, timeout: int) -> tuple[str, dic
     ], timeout=timeout, prompt=prompt)
     # Single-result JSON need not include the SDK's separate rate-limit event.
     # Stop on visible warnings. This cannot pre-empt charges on the current call.
+    check_length(data, data.get("result"))
     usage = data.get("usage")
     if not isinstance(usage, dict):
         raise RuntimeError("Missing Claude usage.")
