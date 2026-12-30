@@ -50,6 +50,30 @@ Json draft() => {
 };
 
 void main() {
+  test('qualified paragraph IDs are local only to the exact input section', () {
+    final answer = draft();
+    for (final key in answer.keys) {
+      final field = key == 'scenes' ? 'end' : 'at';
+      for (final row in rowsOf(answer, key)) {
+        row[field] = '${sample.section}/${row[field]}';
+      }
+    }
+    final saved = jsonEncode(answer);
+    expect(
+      Ledger().append(sample, answer, {}),
+      Ledger().append(sample, draft(), {}),
+    );
+    expect(jsonEncode(answer), saved);
+    for (final bad in [
+      'v2.section-002/p0003',
+      'v1.section-002/p0099',
+      'x/p0003',
+    ]) {
+      answer['links'][0]['at'] = bad;
+      expect(() => Ledger().append(sample, answer, {}), throwsFormatException);
+    }
+  });
+
   test('a shared ref cannot silently reveal an alias mid-passage', () {
     final answer = draft();
     answer['names'][0]['ref'] = 'n1';

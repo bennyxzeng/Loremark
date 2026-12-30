@@ -37,10 +37,21 @@ class Ledger {
     List<Json> rows(String table) {
       final fields = (tables[table]!['items']['required'] as List)
           .cast<String>();
-      return [
+      final result = [
         for (final r in rowsOf(answer, table))
           {...answerObject(r, fields, table)},
       ];
+      // The background uses section/pNNNN. Accept the same spelling only
+      // for this section. Range and literal checks below still apply.
+      final field = table == 'scenes' ? 'end' : 'at';
+      final prefix = '${p.section}/';
+      for (final row in result) {
+        final value = row[field];
+        if (value is String && value.startsWith(prefix)) {
+          row[field] = value.substring(prefix.length);
+        }
+      }
+      return result;
     }
 
     final names = rows('names'),
