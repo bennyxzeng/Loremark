@@ -13,6 +13,7 @@ SCRIPT_DIR = Path(__file__).resolve().parents[2] / "skills/loremark-batch/script
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import claude_print as cli  # noqa: E402
+from output_limit import OutputLimit  # noqa: E402
 
 
 class ClaudePrintTest(unittest.TestCase):
@@ -67,6 +68,15 @@ class ClaudePrintTest(unittest.TestCase):
             data = self.status
         return subprocess.CompletedProcess(command, 0, json.dumps(data).encode())
 
+    def structured(self, *content, **changes):
+        """The verbose reply to a request with a schema."""
+        result = dict(self.reply, result=None, stop_reason="tool_use", num_turns=2,
+                      terminal_reason="completed")
+        return [dict(type="system", subtype="init"),
+                *(dict(type="assistant", message=dict(content=[block])) for block in content),
+                dict(type="rate_limit_event", rate_limit_info=dict(status="allowed", isUsingOverage=False)),
+                dict(result, **changes)]
+
     def ask(self, **changes):
         options = dict(prompt="私密 $(echo private)", model="claude-opus-5-6",
                        effort="high", timeout=321)
@@ -95,6 +105,58 @@ class ClaudePrintTest(unittest.TestCase):
         self.assertEqual(meta["total_cost_usd"], 0.2)
         self.assertNotIn("private", str((info, command[1:], meta)))
         self.assertNotIn("私密", str((command, meta)))
+
+    def test_schema_answer_comes_from_the_submission(self):
+        cli.preflight(subscription_checked=True)
+        submit = dict(type="tool_use", name="StructuredOutput", input={"answer": "私密", "era_id": None})
+        talk = dict(type="text", text="private")
+        self.failure = (0, json.dumps(self.structured(talk, submit)).encode())
+        answer, meta = self.ask(schema='{"type":"object"}')
+        command, _ = self.calls[-1]
+        self.assertEqual(command[command.index("--json-schema") + 1], '{"type":"object"}')
+        self.assertEqual(command[command.index("--max-turns") + 1], "1")
+        self.assertIn("--verbose", command)
+        self.assertEqual(answer, '{"answer":"私密","era_id":null}')
+        self.assertEqual((meta["num_turns"], meta["stop_reason"]), (1, "tool_use"))
+        self.assertNotIn("private", str(meta))
+
+    def test_rejected_schema_answer_is_returned_for_the_caller_to_save(self):
+        cli.preflight(subscription_checked=True)
+        stopped = dict(subtype="error_max_turns", is_error=True, terminal_reason="max_turns")
+        broken = {"__unparsedToolInput": {"raw": '{"answer":"私', "len": 13}}
+        for block, stop, expected in (
+                (dict(type="tool_use", input={"other": 1}), "tool_use", '{"other":1}'),
+                (dict(type="tool_use", input=broken), "tool_use", '{"answer":"私'),
+                (dict(type="text", text='{"answer":1}'), "end_turn", '{"answer":1}')):
+            self.failure = (1, json.dumps(self.structured(block, stop_reason=stop, **stopped)).encode())
+            before = len(self.calls)
+            self.assertEqual(self.ask(schema="{}")[0], expected)
+            self.assertEqual(len(self.calls), before + 2)
+        self.failure = (1, json.dumps(self.structured(dict(type="tool_use", input=broken),
+                                                      stop_reason="max_tokens", **stopped)).encode())
+        with self.assertRaises(OutputLimit) as error:
+            self.ask(schema="{}")
+        self.assertEqual(error.exception.answer, '{"answer":"私')
+
+    def test_schema_reply_must_be_one_finished_request(self):
+        cli.preflight(subscription_checked=True)
+        submit = dict(type="tool_use", input={"answer": 1})
+        for code, reply in ((0, self.structured()), (0, self.structured(submit, submit, num_turns=3)),
+                            (0, self.structured(submit, num_turns=3)), (0, self.structured(submit, modelUsage={})),
+                            (1, self.structured(submit, subtype="error_during_execution", is_error=True)),
+                            (0, []), (0, ["private"]), (0, dict(self.reply))):
+            self.failure = (code, json.dumps(reply).encode())
+            with self.subTest(reply=reply), self.assertRaises(RuntimeError) as error:
+                self.ask(schema="{}")
+            self.assertNotIsInstance(error.exception, cli.UsageWarning)
+            self.assertNotIn("private", str(error.exception))
+        for info in (dict(status="allowed_warning"), dict(status="allowed", isUsingOverage=True)):
+            events = self.structured(submit)
+            events[-2]["rate_limit_info"] = info
+            self.failure = (0, json.dumps(events).encode())
+            with self.assertRaises(cli.UsageWarning) as error:
+                self.ask(schema="{}")
+            self.assertEqual(error.exception.answer, '{"answer":1}')
 
     def test_explicit_confirmation_required_and_reset_before_rechecking(self):
         with self.assertRaises(RuntimeError):

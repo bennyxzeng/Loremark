@@ -90,7 +90,7 @@ def _environment(provider):
             **({"USER": os.environ["USER"]} if "USER" in os.environ else {})}
 
 
-def _run(provider, binary, args, *, payload=b"", timeout=30):
+def _run(provider, binary, args, *, payload=b"", timeout=30, schema=None):
     env = _environment(provider)
     try:
         with tempfile.TemporaryDirectory(prefix=f"loremark-{provider}-") as cwd:
@@ -98,6 +98,12 @@ def _run(provider, binary, args, *, payload=b"", timeout=30):
                 reader = Path(cwd) / ".agents/agents/loremark-reader.md"
                 reader.parent.mkdir(parents=True)
                 reader.write_text(_AGY_AGENT, encoding="utf-8")
+            # agy --json-schema doesn't constrain the model. It asks again, up
+            # to four billed turns, so its answers rely on the caller's check.
+            if schema is not None and provider == "codex":
+                path = Path(cwd) / "schema.json"
+                path.write_text(schema, encoding="utf-8")
+                args = [args[0], "--output-schema", str(path), *args[1:]]
             result = subprocess.run([binary, *args], cwd=cwd, env=env, input=payload,
                                     capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -244,7 +250,7 @@ class SubscriptionCLI:
             elif self.model not in slugs:
                 raise RuntimeError("Model/effort unavailable. Check agy models.")
 
-    def ask(self, prompt, *, timeout):
+    def ask(self, prompt, *, timeout, schema=None):
         if not isinstance(prompt, str) or not prompt.strip() or type(timeout) is not int or timeout <= 0:
             raise RuntimeError("Provide a nonempty prompt and positive timeout in seconds.")
         if self.identity != _identity(self.provider):
@@ -256,7 +262,8 @@ class SubscriptionCLI:
             args = _agy_args(self.slug, self.effort)
             payload = json.dumps({"event": "user", "message": {"content": prompt}},
                                  ensure_ascii=False) + "\n"
-        run = _run(self.provider, self.identity[1], args, payload=payload.encode(), timeout=timeout)
+        run = _run(self.provider, self.identity[1], args, payload=payload.encode(), timeout=timeout,
+                   schema=schema)
         events = _events(run.stdout)
         if self.provider == "codex":
             text, raw = _parse_codex(events)

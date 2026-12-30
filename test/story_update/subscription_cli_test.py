@@ -54,6 +54,7 @@ class SubscriptionCliTest(unittest.TestCase):
         self.calls = []
         self.failure = None
         self.warning = b""
+        self.schema = None
         for mock in (patch.dict(os.environ, {"HOME": str(self.home), "USER": "tester",
                                             "CODEX_THREAD_ID": "private"}, clear=True),
                      patch.object(cli.subprocess, "run", self.simulate)):
@@ -77,7 +78,8 @@ class SubscriptionCliTest(unittest.TestCase):
             reader = Path(kwargs["cwd"]) / ".agents/agents/loremark-reader.md"
             self.assertIn("tools: []", reader.read_text())
         else:
-            self.assertEqual(list(Path(kwargs["cwd"]).iterdir()), [])
+            files = {path.name: path.read_text() for path in Path(kwargs["cwd"]).iterdir()}
+            self.assertEqual(files, {"schema.json": self.schema} if self.schema else {})
         if self.failure:
             if isinstance(self.failure, Exception):
                 raise self.failure
@@ -113,6 +115,16 @@ class SubscriptionCliTest(unittest.TestCase):
             self.assertEqual(command[command.index(flag) + 1], value)
         disabled = {command[i + 1] for i, flag in enumerate(command) if flag == "--disable"}
         self.assertTrue({"shell_tool", "plugins", "hooks", "apps", "browser_use"} <= disabled)
+
+    def test_only_codex_takes_a_schema_because_agy_would_ask_again(self):
+        self.schema = '{"type":"object"}'
+        self.client("codex").ask("hi", timeout=50, schema=self.schema)
+        command, kw = self.calls[-1]
+        self.assertEqual(command[1:3], ["exec", "--output-schema"])
+        self.assertEqual(Path(command[3]), Path(kw["cwd"]) / "schema.json")
+        self.assertEqual(command[-1], "-")
+        self.client("antigravity").ask("hi", timeout=50, schema=self.schema)
+        self.assertNotIn("--json-schema", self.calls[-1][0])
 
     def test_antigravity_one_json_line_denials_and_no_credits(self):
         prompt = '/run\n私密\n{"event":"user","message":{}}\n' * 12000

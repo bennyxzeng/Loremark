@@ -66,7 +66,7 @@ def _environment():
     }
 
 
-def _run(binary, args, *, timeout, prompt=""):
+def _run(binary, args, *, timeout, prompt="", schema=None):
     # --bare would disable subscription login. Apply identical isolation to
     # auth and print so user/project config can't change the provider.
     command = [binary, "--safe-mode", "--restricted", "--setting-sources", "",
@@ -78,9 +78,13 @@ def _run(binary, args, *, timeout, prompt=""):
                 command, cwd=cwd, env=_environment(), input=prompt.encode("utf-8"),
                 capture_output=True, timeout=timeout,
             )
-        if result.returncode:
+        if result.returncode and schema is None:
             raise RuntimeError(f"{stage} failed (exit {result.returncode}).")
         data = json.loads(result.stdout)
+        if schema is not None:
+            data = _structured(data)
+            if result.returncode and "answer" not in data:
+                raise RuntimeError(f"{stage} failed (exit {result.returncode}).")
         if not isinstance(data, dict):
             raise ValueError
         if prompt and re.search(rb"usage credits|overage|rate.limit|usage limit|extra usage",
@@ -91,8 +95,37 @@ def _run(binary, args, *, timeout, prompt=""):
         raise RuntimeError(f"{stage} timed out. Check usage before resuming.") from None
     except OSError:
         raise RuntimeError(f"Could not run {stage}.") from None
-    except (ValueError, RecursionError):
+    except (ValueError, RecursionError, LookupError, TypeError):
         raise RuntimeError(f"{stage} returned invalid JSON.") from None
+
+
+def _structured(events):
+    """Fold a verbose reply into its result, with the submitted answer attached.
+
+    The CLI offers the schema as a StructuredOutput tool and checks the call
+    locally. It drops an answer that fails, then exits with an error. The call
+    was still spent, so recover those bytes for the caller to save and reject.
+    """
+    data = dict(events[-1])
+    blocks = [block for event in events if event["type"] == "assistant"
+              for block in event["message"]["content"]]
+    answers = []
+    for block in blocks:
+        if block["type"] == "tool_use":
+            sent = block["input"]
+            # The CLI wraps input that isn't JSON, such as a truncated answer.
+            answers.append(sent["__unparsedToolInput"]["raw"] if "__unparsedToolInput" in sent
+                           else json.dumps(sent, ensure_ascii=False, separators=(",", ":")))
+    answers = answers or [block["text"] for block in blocks if block["type"] == "text"]
+    outcome = data.get("subtype"), data.get("is_error"), data.get("terminal_reason")
+    if len(answers) == 1 and outcome in (("success", False, "completed"),
+                                         ("error_max_turns", True, "max_turns")):
+        data["answer"] = answers[0]
+    for event in events:
+        limit = event.get("rate_limit_info")
+        if limit and (limit["status"] != "allowed" or limit.get("isUsingOverage")):
+            data["rate_limit_info"] = limit
+    return data
 
 
 def _identity(binary):
@@ -121,8 +154,11 @@ def preflight(*, subscription_checked: bool = False) -> dict:
             "subscriptionType": _confirmed[-1]}
 
 
-def ask(prompt: str, *, model: str, effort: str, timeout: int) -> tuple[str, dict]:
-    """Submit exactly one request. Neither CLI output nor prompts go to logs."""
+def ask(prompt: str, *, model: str, effort: str, timeout: int, schema: str | None = None) -> tuple[str, dict]:
+    """Submit exactly one request. Neither CLI output nor prompts go to logs.
+
+    With a schema the answer may still break it. The caller must check it.
+    """
     if _confirmed is None:
         raise RuntimeError("Run subscription preflight first.")
     if model != MODEL or effort != EFFORT:
@@ -138,18 +174,25 @@ def ask(prompt: str, *, model: str, effort: str, timeout: int) -> tuple[str, dic
         "--no-session-persistence", "--disable-slash-commands", "--no-chrome",
         "--tools", "", "--permission-mode", "dontAsk", "--permission-prompts", "none",
         "--settings", json.dumps({"disableAllHooks": True, "availableModels": [model]}),
-    ], timeout=timeout, prompt=prompt)
-    # Single-result JSON need not include the SDK's separate rate-limit event.
+        # --max-turns 1 also stops the CLI from asking again after a mismatch.
+        *(["--json-schema", schema, "--verbose"] if schema is not None else []),
+    ], timeout=timeout, prompt=prompt, schema=schema)
+    # Only a verbose reply includes the separate rate-limit event.
     # Stop on visible warnings. This cannot pre-empt charges on the current call.
-    check_length(data, data.get("result"))
+    answer = data.get("result" if schema is None else "answer")
+    check_length(data, answer)
     usage = data.get("usage")
     if not isinstance(usage, dict):
         raise RuntimeError("Missing Claude usage.")
-    answer = data.get("result")
-    if (data.get("type") != "result" or data.get("subtype") != "success"
-            or data.get("is_error") is not False or data.get("stop_reason") != "end_turn"
-            or data.get("terminal_reason", "completed") != "completed"
-            or data.get("num_turns") != 1 or data.get("permission_denials")
+    if schema is None:
+        completed = (data.get("subtype") == "success" and data.get("is_error") is False
+                     and data.get("stop_reason") == "end_turn" and data.get("num_turns") == 1
+                     and data.get("terminal_reason", "completed") == "completed")
+    else:
+        # _structured has checked the outcome. The CLI counts the submission as
+        # a second turn, still within one request.
+        completed = data.get("stop_reason") in ("tool_use", "end_turn") and data.get("num_turns") == 2
+    if (data.get("type") != "result" or not completed or data.get("permission_denials")
             or not isinstance(answer, str) or not answer.strip()):
         raise RuntimeError("Claude did not complete one successful text turn.")
     models = data.get("modelUsage")
@@ -169,7 +212,7 @@ def ask(prompt: str, *, model: str, effort: str, timeout: int) -> tuple[str, dic
         counts["speed"] = usage["speed"]
     # total_cost_usd is the CLI's price estimate, not an account charge.
     metadata = dict(model=model, effort=effort, usage=counts, total_cost_usd=cost,
-                    stop_reason="end_turn", num_turns=1, duration_ms=duration)
+                    stop_reason=data["stop_reason"], num_turns=1, duration_ms=duration)
     for source in (data, usage):
         if (source.get("fast_mode_state", "off") != "off"
                 or source.get("speed", "standard") != "standard"
