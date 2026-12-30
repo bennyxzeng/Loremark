@@ -59,7 +59,9 @@ class BatchV5Test(unittest.TestCase):
         argv = ["replay" if replay else "run", str(self.work)]
         if not replay:
             argv.extend([f"--inputs={self.inputs}", "--provider=openai", "--api-billing-checked",
-                         "--model=gpt-6.2-sol", f"--effort={effort}", f"--max-calls={calls}", f"--max-usd={usd}"])
+                         "--model=gpt-6.2-sol", f"--effort={effort}", f"--max-calls={calls}"])
+            if usd is not None:
+                argv.append(f"--max-usd={usd}")
         if report:
             argv.append("--report")
         if base:
@@ -97,6 +99,46 @@ class BatchV5Test(unittest.TestCase):
         self.assertIn("--max-usd", self.cli(usd="0.24"))
         self.assertEqual(self.ask.call_count, 1)
         self.assertIn("0.080000", self.cli(usd="1"))
+
+    def test_resume_inherits_last_explicit_budget_without_changing_receipts(self):
+        self.assertIn("--max-usd", self.cli(usd=None, expected=1))
+        self.OpenAI.assert_not_called()
+        self.assertIn("Paused", self.cli(usd="0.20"))
+        self.assertIn("Paused", self.cli(usd=None))
+        self.OpenAI.assert_not_called()
+        self.assertIn("Paused", self.cli(usd="0.24"))
+        saved = (self.first / "request.json").read_bytes()
+        self.assertIn("Paused", self.cli(usd=None))
+        self.assertEqual(self.ask.call_count, 1)
+        self.assertIn("Complete", self.cli(usd="1"))
+        self.assertEqual(saved, (self.first / "request.json").read_bytes())
+        self.assertIn("0 new", self.cli(replay=True))
+
+    def test_missing_or_changed_budget_never_raises_limit_on_resume(self):
+        self.cli(calls=1, usd="0.24")
+        path = self.work / "budget.json"
+        batch.save(path, dict(batch.load(path), units=batch.UNITS_PER_USD))
+        self.assertIn("--max-usd", self.cli(usd=None, expected=1))
+        path.unlink()
+        self.assertIn("--max-usd", self.cli(usd=None, expected=1))
+        self.assertIn("Paused", self.cli(usd="0.24"))
+        self.assertEqual(self.ask.call_count, 1)
+        self.cli(usd="1")
+        path.unlink()
+        self.assertIn("0 new", self.cli(replay=True))
+        self.assertEqual(self.ask.call_count, 2)
+
+    def test_bad_inventory_leaves_work_reusable(self):
+        for path in self.inputs.iterdir():
+            path.unlink()
+        self.assertIn("No chapter inputs", self.cli(expected=1))
+        self.chapter(2)
+        batch.save(self.inputs / "v10.section-002.json", {"section_id": "v10.section-003"})
+        self.assertIn("section_id", self.cli(expected=1))
+        self.OpenAI.assert_not_called()
+        self.chapter(10)
+        self.assertIn("Complete", self.cli())
+        self.assertEqual(self.ask.call_count, 2)
 
     def test_authorization_and_dollar_limits(self):
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):

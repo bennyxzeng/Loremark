@@ -40,26 +40,29 @@ def parse_args(argv):
     run.add_argument("--model", choices=[MODEL], default=MODEL)
     run.add_argument("--effort", choices=["low", "medium", "high"], default="high")
     run.add_argument("--max-calls", required=True, type=int, help="new calls this invocation")
-    run.add_argument("--max-usd", default="100", help="cumulative estimated cost limit for WORK (up to 100)")
+    run.add_argument("--max-usd", help="cumulative WORK limit (up to 100 USD), required until first saved")
     replay = commands.add_parser("replay")
     replay.add_argument("work", type=Path)
     replay.add_argument("--report", action="store_true", help="emit verified usage as JSON")
     args = parser.parse_args(argv)
     if args.command == "run":
-        try:
-            budget = Decimal(args.max_usd)
-        except InvalidOperation:
-            parser.error("Expected a dollar amount.")
-        if args.max_calls <= 0 or not budget.is_finite() or not 0 < budget <= 100:
-            parser.error("Positive call limit and a budget in (0, 100] required.")
-        args.budget = int(budget * UNITS_PER_USD)
+        if args.max_calls <= 0:
+            parser.error("Positive call limit required.")
+        if args.max_usd is not None:
+            try:
+                budget = Decimal(args.max_usd)
+            except InvalidOperation:
+                parser.error("Expected a dollar amount.")
+            if not budget.is_finite() or not 0 < budget <= 100:
+                parser.error("Budget in (0, 100] required.")
+            args.budget = int(budget * UNITS_PER_USD)
     if args.work.is_symlink():
         parser.error("WORK cannot be a symlink.")
     args.work = args.work.resolve()
     return args
 
 
-def inventory(directory, *, copy_to=None):
+def inventory(directory):
     def position(path):
         match = re.fullmatch(r"v([1-9][0-9]*)\.section-([0-9]{3,})", path.stem)
         if not match or not int(match[2]) or str(int(match[2])).zfill(3) != match[2]:
@@ -72,8 +75,6 @@ def inventory(directory, *, copy_to=None):
         if single_object(raw.decode()).get("section_id") != path.stem:
             raise ValueError("Chapter file name and section_id differ.")
         files.append(dict(name=path.name, sha256=digest(raw)))
-        if copy_to:
-            save(copy_to / path.name, raw)
     if not files:
         raise ValueError("No chapter inputs.")
     return files
@@ -89,16 +90,21 @@ def pin_batch(args):
         if args.base:
             prefix = safe(args.base.absolute()).read_bytes()
             config["base_sha256"] = digest(prefix)
+        chapters = inventory(original)
         if not manifest.exists():
+            if args.max_usd is None:
+                raise ValueError("Set --max-usd for a new WORK.")
             if any(p.name != ".batch-v5.lock" for p in work.iterdir()):
                 raise ValueError("New batch requires an empty WORK.")
             inputs.mkdir()
             calls.mkdir()
+            for chapter in chapters:
+                save(inputs / chapter["name"], safe(original / chapter["name"]).read_bytes())
             if args.base:
                 save(base, prefix)
             save(work / "stages.json", {"ids": []})
-            save(manifest, dict(config, chapters=inventory(original, copy_to=inputs)))
-        elif load(manifest) != dict(config, chapters=inventory(original)):
+            save(manifest, dict(config, chapters=chapters))
+        elif load(manifest) != dict(config, chapters=chapters):
             raise ValueError("Changed source or model settings.")
     pin = load(manifest)
     if (pin["version"] != 5 or pin["provider"] != "openai" or pin["model"] != MODEL
@@ -107,6 +113,24 @@ def pin_batch(args):
             or set(inputs.iterdir()) != {inputs / c["name"] for c in pin["chapters"]}):
         raise ValueError("Changed batch or copied inputs.")
     return digest(manifest.read_bytes())
+
+
+def work_budget(args, pin):
+    # Keep explicit limit changes separate from the immutable request binding.
+    path = safe(args.work / "budget.json")
+    if args.max_usd is not None:
+        data = dict(batch_sha256=pin, units=args.budget)
+        save(path, dict(data, sha256=digest(compact(data))))
+    else:
+        if not path.exists():
+            raise ValueError("No saved budget. Set --max-usd explicitly.")
+        data = load(path)
+        checksum = data.pop("sha256", None)
+        units = data.get("units")
+        if (data.get("batch_sha256") != pin or checksum != digest(compact(data))
+                or type(units) is not int or not 0 <= units <= 100 * UNITS_PER_USD):
+            raise ValueError("Invalid saved budget. Set --max-usd explicitly.")
+        args.budget = units
 
 
 def check_usage(metadata, reserve):
@@ -258,6 +282,8 @@ def main(argv=None):
             args.work.mkdir(parents=True, exist_ok=True)
         with lock(args.work, name=".batch-v5.lock"):
             pin = pin_batch(args)
+            if args.command == "run":
+                work_budget(args, pin)
             env = {k: os.environ[k] for k in os.environ if k != "OPENAI_API_KEY"}
             command = [*ENGINE, str(args.work / "inputs")]
             if (args.work / "base.json").exists():
