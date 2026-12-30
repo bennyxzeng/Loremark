@@ -1,0 +1,155 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:loremark/story_v4/series_model.dart';
+import 'package:loremark/story_v5/ledger.dart';
+import 'package:loremark/story_v5/passage.dart';
+
+final sample = Passage('v1.section-002', {
+  'p0001': '北站来了一位旅客。',
+  'p0002': '阿汀失踪了。',
+  'p0003': '那位旅客就是阿汀。',
+  'p0004': '她拾起了一把绿伞。',
+});
+
+Json draft() => {
+  'names': [
+    {'ref': 'n2', 'kind': '人物', 'name': '阿汀', 'at': 'p0002'},
+    {'ref': 'n1', 'kind': '人物', 'name': '旅客', 'at': 'p0001'},
+  ],
+  'links': [
+    {'a': 'n1', 'b': 'n2', 'at': 'p0003', 'quote': '旅客就是阿汀'},
+  ],
+  'scenes': [
+    {
+      'period': '北站',
+      'mode': '主线',
+      'present': ['n1'],
+      'end': 'p0001',
+      'summary': '拿绿伞的旅客来了。',
+    },
+    {
+      'period': '北站',
+      'mode': '主线',
+      'present': ['n2'],
+      'end': 'p0004',
+      'summary': '阿汀拾伞。',
+    },
+  ],
+  'changes': [
+    {
+      'who': 'n2',
+      'other': null,
+      'kind': '安危',
+      'basis': '转述',
+      'text': '有人以为阿汀失踪，其实她就在北站。',
+      'at': 'p0002',
+      'quote': '阿汀失踪了',
+    },
+  ],
+};
+
+void main() {
+  test('literal identity is reversible, even when an early summary leaks', () {
+    final log = Ledger();
+    final raw = draft(), original = jsonEncode(raw);
+    log.append(sample, raw, {});
+    expect(jsonEncode(raw), original);
+    Json card(int n, String id) => ReadingView.at(
+      log.entries,
+      sample.section,
+      paragraphId(n),
+    ).snapshot(entity: id);
+    expect(jsonEncode(card(1, 'E1')), isNot(contains('阿汀')));
+    expect(card(1, 'E2')['names'], isEmpty);
+    final before = card(2, 'E2');
+    expect(before['names'], hasLength(1));
+    expect(jsonEncode(before), isNot(contains('北站')));
+    expect(card(3, 'E1')['names'], hasLength(2));
+    expect(card(3, 'E1'), card(3, 'E2'));
+    expect(jsonEncode(card(3, 'E1')), isNot(contains('绿伞')));
+    expect(card(4, 'E1')['scenes'].first['start'], 'p0001');
+    expect(card(4, 'E1')['scenes'].last['start'], 'p0002');
+    expect(card(4, 'E1')['changes'].single['basis'], '转述');
+    expect(card(2, 'E2'), before);
+    expect(readSource(log.entries, sample.section, 'p0002').keys, [
+      'p0001',
+      'p0002',
+    ]);
+    expect(() => card(5, 'E1'), throwsFormatException);
+  });
+
+  test(
+    'invalid citation, missing scene, premature or unknown links are atomic',
+    () {
+      final log = Ledger();
+      for (final corrupt in <void Function(Json)>[
+        (r) => r['links'][0]['quote'] = '她就是阿汀',
+        (r) => r['links'][0] = {
+          'a': 'n1',
+          'b': 'n2',
+          'at': 'p0001',
+          'quote': '旅客',
+        },
+        (r) => r['scenes'].removeLast(),
+        (r) => r['changes'][0]['who'] = 'E1',
+        (r) => r['names'][0]['name'] = '旅客',
+        (r) => r['changes'][0]['quote'] = '阿汀过世了',
+      ]) {
+        final answer = jsonDecode(jsonEncode(draft())) as Json;
+        corrupt(answer);
+        expect(() => log.append(sample, answer, {}), throwsFormatException);
+        expect(log.entries, isEmpty);
+      }
+      expect(log.append(sample, draft(), {})['names'].first['ref'], 'E1');
+    },
+  );
+
+  test(
+    'backfill leaves a later report intact, only visible IDs are writable',
+    () {
+      final log = Ledger()..append(sample, draft(), {});
+      final p = Passage('v2.section-002', {'p0001': '三年前阿汀任北站站长。'});
+      final a = <String, dynamic>{
+        'names': [],
+        'links': [],
+        'scenes': [
+          {
+            'period': '三年前',
+            'mode': '倒叙',
+            'present': ['E1'],
+            'end': 'p0001',
+            'summary': '阿汀任站长。',
+          },
+        ],
+        'changes': [
+          {
+            'who': 'E1',
+            'other': null,
+            'kind': '身份职责',
+            'basis': '事实',
+            'text': '任站长',
+            'at': 'p0001',
+            'quote': '任北站站长',
+          },
+        ],
+      };
+      expect(() => log.append(p, a, {}), throwsFormatException);
+      log.append(p, a, {'E1'});
+      final card = ReadingView.at(
+        log.entries,
+        p.section,
+        p.last,
+      ).snapshot(entity: 'E2');
+      expect(card['changes'], hasLength(2));
+      expect(card['changes'].last['mode'], '倒叙');
+      expect(card['changes'].first['basis'], '转述');
+      expect(
+        jsonEncode(
+          ReadingView.at(log.entries, sample.section, sample.last).snapshot(),
+        ),
+        isNot(contains('站长')),
+      );
+    },
+  );
+}
