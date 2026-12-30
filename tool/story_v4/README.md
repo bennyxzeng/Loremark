@@ -1,5 +1,7 @@
 # V4 本地故事时间轴、人物卡与章节背景
 
+新建系列可使用 [LAMS V5](../story_v5/README.md)。下文说明 V4 实验协议和历史批次的回放方法。
+
 `timeline.dart` 用手写事件验证故事时间、段落可见性和人物卡。`series_bundle.dart` 导出章前背景和初稿请求，试合并模拟回答，并按卷导出和提交交接。`chapters.dart` 从 EPUB 取出章节原文，见[从 EPUB 取章节](#从-epub-取章节)。下文的 Dart 命令在本地运行，不调用模型，也无需 V3 旧档。除 `chapters.dart` 外只接受 `schema_version: "4.0"` 的输入。
 
 ## 运行示例

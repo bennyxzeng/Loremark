@@ -1,4 +1,4 @@
 interface:
   display_name: "Loremark Batch"
-  short_description: "Run EPUB batches with subscription CLIs or the V4 OpenAI API"
+  short_description: "Run EPUB batches with subscription CLIs or the OpenAI API"
   default_prompt: "Use $loremark-batch to check the selected provider and budget, then analyze this EPUB within my call limit."

@@ -1,16 +1,16 @@
 ---
 name: loremark-batch
-description: Run or resume a Loremark EPUB Story Map through an explicitly requested Claude Code, Codex or Antigravity CLI, or the OpenAI API for V4. Use for CLI 批处理、命令行续跑、单章批处理对照, including claude -p, codex exec and agy -p. For ordinary analysis in the current chat, use loremark-analyze.
+description: Run or resume a Loremark EPUB Story Map through an explicitly requested Claude Code, Codex or Antigravity CLI, or the OpenAI API for LAMS V4 or V5. Use for CLI 批处理、命令行续跑、单章批处理对照, including claude -p, codex exec and agy -p. For ordinary analysis in the current chat, use loremark-analyze.
 ---
 
 # Loremark Batch
 
-Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. For an explicit OpenAI API batch, V4 batch or V4 work directory, use the [Series V4 workflow](#series-v4). Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
+Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. For a new LAMS V5 series with the OpenAI API, use [Series V5](#series-v5). For an explicit V4 batch or V4 work directory, use [Series V4](#series-v4). Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
 
 ## Identify the run
 
-- For status, inspection or packaging alone, go directly to [offline checks and packaging](../../tool/story_update/README.md#查看进度和打包). These operations need no model login or calls.
-- Use this workflow when the user requests CLI execution, a V4 API run or continuation of an existing batch. A client or model name alone is ambiguous. For ordinary analysis in this chat or a desktop continuation, use [loremark-analyze](../loremark-analyze/SKILL.md). Resolve conflicting instructions before sending text.
+- For V5 status or inspection, use the V5 replay and inspection instructions below. For 2.x status, inspection or packaging alone, go directly to [offline checks and packaging](../../tool/story_update/README.md#查看进度和打包). These operations need no model login or calls.
+- Use this workflow when the user requests CLI execution, a V4 or V5 API run or continuation of an existing batch. A client or model name alone is ambiguous. For ordinary analysis in this chat or a desktop continuation, use [loremark-analyze](../loremark-analyze/SKILL.md). Resolve conflicting instructions before sending text.
 - Check the intended EPUB, scope, volume order and existing work. A batch has `batch.json`, a provider journal or `trial.json`. Both workflows can have `progress.json`. With only desktop progress, leave that directory intact. A model comparison can use its committed history as a read-only trial source.
 - For 2.x use a new, separate directory under ignored `.scratch/loremark-analyze/` for each volume, model or trial. V3 stores several volumes under a single series root. Keep the original EPUB and complete store. A lone `story_model.json` cannot resume a run.
 
@@ -18,19 +18,32 @@ Work from the Loremark checkout. Run `flutter pub get` if dependencies are missi
 
 Confirm the selected service is authorized to receive the chapter and prior history. Never switch providers automatically. Keep API credentials out of commands, logs and chat.
 
-- **OpenAI API (V4 only)** requires explicit paid API authorization, scope and a call budget. Follow the [API guide](../../tool/story_v4/README.md#openai-api). Check local configuration with `python3 skills/loremark-batch/scripts/openai_api.py`, never read or print the key yourself. Use `--provider=openai --api-billing-checked` only after confirming API billing and budget. Do not infer this permission from Codex access or a GPT model name.
+- **OpenAI API (V4 and V5)** requires explicit paid API authorization, scope and a call budget. Follow the [V5 guide](../../tool/story_v5/README.md) or [V4 guide](../../tool/story_v4/README.md#openai-api). Check local configuration with `python3 skills/loremark-batch/scripts/openai_api.py`, never read or print the key yourself. Use `--provider=openai --api-billing-checked` only after confirming API billing and budget. Do not infer this permission from Codex access or a GPT model name.
 - **Subscription CLIs** use the [CLI batch guide](../../tool/story_update/README.md#cli-批处理) to check login, available allowance and overage settings. Pass `--subscription-checked` only after verification. It cannot prevent paid overages. Leave account settings unchanged.
 
-Always pass `--provider`. For a new run or trial, set `model_args` in Bash or zsh for the selected provider only.
+For paid or subscription calls always pass `--provider`. For a new run or trial, set `model_args` in Bash or zsh for the selected provider only.
 
 | Provider | Model arguments |
 | --- | --- |
-| `openai` (V4 only) | `model_args=(--model "$model")`, add `--effort` only when requested and supported |
+| `openai` (V4 and V5) | `model_args=(--model "$model")`, add `--effort` only when requested and supported |
 | `claude` | `model_args=()` uses the fixed Claude Opus 5.6 at high effort |
 | `codex` | `model_args=(--model "$model" --effort "$effort")` using a model available to the account |
 | `antigravity` | `model_args=(--model "$model" --effort "$effort")` using a compatible pair from `agy models` |
 
 Use the requested model and effort. If effort is unspecified, omit the effort flag to use the model suffix or the script default of `medium` for Codex and Antigravity. For missing provider or model information, check the current request and saved settings first. Resolve any remaining ambiguity before dispatch.
+
+## Series V5
+
+Set `effort` to the requested reasoning effort (default `high`). For a new LAMS series using the OpenAI API and GPT-6.2 Sol, prefer [the V5 workflow](../../tool/story_v5/README.md) unless the user selected an earlier version. Keep existing work on its original version. V5 uses the V4 EPUB cutter, then `skills/loremark-batch/scripts/batch_v5.py`. Export just the authorized chapters into an empty private directory under `.scratch/loremark-v5/`, checking titles, coverage and volume numbering. All selected volumes are processed in numeric order. A new continuation takes `--base=PREVIOUS_WORK/story.json` and only later chapters. V5 performs no separate volume briefing.
+
+```sh
+batch=skills/loremark-batch/scripts/batch_v5.py
+python3 "$batch" run "$work" --inputs="$inputs" --provider=openai --api-billing-checked \
+  --model=gpt-6.2-sol --effort="$effort" --max-calls="$limit" --max-usd="$budget"
+python3 "$batch" replay "$work" --report
+```
+
+Repeat the same run command on a budget pause, with a fresh approved call limit. The dollar estimate is cumulative per work directory. Count all directories against the user's total budget. One fully received invalid draft may trigger a separately metered correction. Never resubmit an unknown call, change an existing reply or silently switch models. Only run replay after completion. Check both actual receipt totals and paragraph-bounded views with `tool/story_v5/inspect.dart`. Report any corrections, semantic gaps, delayed visibility or unverified boundaries separately from mechanical completion.
 
 ## Series V4
 

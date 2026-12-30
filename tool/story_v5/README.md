@@ -1,0 +1,61 @@
+# LAMS V5 · 按阅读进度建立系列档案
+
+实验入口为 [batch_v5.py](../../skills/loremark-batch/scripts/batch_v5.py)，在仓库根目录运行。当前使用 OpenAI Responses API 的 `gpt-6.2-sol`，默认推理强度 `high`。使用原有的 EPUB 段落提取器，独立建库。手机端、Ask 与 V4 存档不受影响。
+
+## 从 EPUB 开始
+
+先确定要处理哪些卷和章节。每个系列用一个全新的输入目录，按实际卷次填 `v1`、`v2` 等。默认导出提取器判定的正文，请核对输出中的标题、未选章节、图片和提取备注。也可用 `--sections=002,003` 指定章节。只发送希望纳入本次分析的文件。
+
+```sh
+umask 077
+mkdir -p .scratch/loremark-v5
+project=$(mktemp -d .scratch/loremark-v5/book.XXXXXX)
+batch=skills/loremark-batch/scripts/batch_v5.py
+dart tool/story_v4/chapters.dart --epub="$epub1" --volume=v1 --out="$project/inputs"
+dart tool/story_v4/chapters.dart --epub="$epub2" --volume=v2 --out="$project/inputs"
+python3 skills/loremark-batch/scripts/openai_api.py
+```
+
+最后一条只检查环境变量或仓库根目录 `.env` 中是否配置了 `OPENAI_API_KEY`，不会测试权限和余额。使用 API 会将原文和选中的前情发送给 OpenAI，按项目计费。确认授权、额度和范围后再运行。以下示例最多发起 20 个新请求，当前工作目录预算为 5 美元。
+
+```sh
+python3 "$batch" run "$project/work" --inputs="$project/inputs" \
+  --provider=openai --api-billing-checked --model=gpt-6.2-sol --effort=high \
+  --max-calls=20 --max-usd=5
+```
+
+- `Paused` 表示在新请求前达到限制。再次运行同一条命令即可续跑，调用上限按本次执行计算，金额上限按工作目录累计，已成功保存的答复会重新校验并复用。金额不足时只在已有授权内调整预算。
+- `--max-usd` 允许大于 0 至 100，默认 100。根据 [Sol 标准短上下文价格](https://developers.openai.com/api/docs/models/gpt-6.2-sol)对输入统一按每百万 2.50 美元估算，输出含推理按每百万 10 美元估算。发送前为本次输入和全部输出预留费用。折扣、附加费、其他目录的消费和赠金余额以账户为准。变更服务或计费时先核实单价。
+- `Complete` 后得到 `work/story.json`。保留完整工作目录，原文、模型原答、提示、回执与错误记录都属私有数据。只拿走最终文件可查询或接下一卷，不能验证整个批次的模型回执。
+- 需要接新卷时，在新的输入目录中只放后续章节，用新的工作目录执行 `run`，额外传入 `--base="$project/work/story.json"`。程序固定并校验前卷副本，恢复编号、场景和记忆。新输入须晚于已有末章。调用计数和金额仅针对新工作目录。请自行核实同一作品、卷序和遗漏章节。
+- 发生拒答、截断、用量缺失、网络结果不明、回执损坏或二次校验失败时停机。检查对应 `calls/<片段>/` 和可能存在的 `engine-error.json`。不要删除未决调用标记或改写原答。先核对服务端用量，确认失败原因。修改提示词、检索算法或模型后应使用新的工作目录，旧批次须用原代码回放。
+
+## 离线检查和读取
+
+```sh
+python3 "$batch" replay "$project/work" --report
+story="$project/work/story.json"
+dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020
+dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 E1
+dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --source
+```
+
+使用实际卷、章节、段号和人物编号。回放按顺序重算请求、核对输入和回执哈希、重新生成档案并逐字节比较，完全离线。`--report` 输出每次调用、每卷与整批用量。缓存已包含在输入内，推理已包含在输出内。`max_request_tokens` 是单次输入加输出峰值，不能拿全章多次合计与窗口比较。回放通过只能证明可复现。
+
+`inspect` 默认返回截至指定段的可见称呼、同一身份关联、场景和变化。提供实体编号时仅返回该身份组的记录。`--source` 读取该章截至该段的原文。身份、旧称、角色认知和故事时间要分开看。人物卡按阅读顺序列出有时期和来源的变化，后读到的回忆不会覆盖先前读到的后事。
+
+## 实现边界
+
+1. [切分](../../lib/story_v5/passage.dart)按段号顺序打包，编码后的正文每次最多 14,000 字节，优先利用分隔符。段号保持不变，正文不截断。单段过大、缺段、空章会在首个请求前报错。
+2. [召回](../../lib/story_v5/memory.dart)只看已提交记录。名册、近期场景、相关旧场景、人物变化和上段末尾共用不超过 13,000 字节的背景。旧场景按相邻字对匹配，对两个字在历史场景中都少见的组合加权。即便双方都出场，关系仍参与筛选。没有递归展开、全系列名单或额外卷末摘要请求。
+3. [生成和校验](engine.dart)每片一次。程序按 UTF-8 字节保守估计完整输入和 Schema，另加 4,096 余量与 20,000 输出预留，总数不得超过 100,000。客户端禁用自动截断，按回执再查实际用量。只有完整答复被本地格式、引用或范围校验拒绝时，允许携原答和错误单独纠正一次，同样受限并单独计费。该界限约束单次上下文，本地存储、检索耗时、全书请求数与总费用仍可随书长增长。
+4. [记录和回退](../../lib/story_v5/ledger.dart)由程序分配稳定编号并推导连续场景范围。模型只提交称呼、身份连接、场景和重要变化。称呼和身份连接以逐字证据所在段解锁。模型看过本片末尾，故自由文本、时期、参与者及变化只在片末解锁。片中仍可查看前情、已知称呼和已读原文。原始档案含后文，不得直接用于面向读者的界面或问答。程序无法单凭逐字命中证明身份、情节和因果正确。
+5. 场景保留人物、起止段与概括。服饰、陈设、原话等由未来的 Ask 在读者边界内回查原段。当前只提供导航和原文接口。
+
+## 回归测试
+
+```sh
+flutter test --no-pub test/story_v5
+python3 -m unittest discover -s test/story_v5 -p '*_test.py'
+dart analyze lib/story_v5 tool/story_v5 test/story_v5
+```
