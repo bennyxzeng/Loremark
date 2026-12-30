@@ -4,7 +4,7 @@ import '../story_v4/answer_schema.dart';
 import '../story_v4/series_model.dart';
 
 const sourceLimit = 14000;
-const backgroundLimit = 20000;
+const backgroundLimit = 13000;
 const outputReserve = 20000;
 const contextLimit = 100000;
 const kinds = ['人物', '组织', '地点'];

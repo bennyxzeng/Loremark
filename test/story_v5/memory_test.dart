@@ -11,6 +11,48 @@ import 'ledger_test.dart' show sample, draft;
 
 void main() {
   test(
+    'a rare short clue recalls an anonymous actor ahead of stock phrases',
+    () {
+      final memory = StoryMemory();
+      for (var n = 1; n <= 30; n++) {
+        final first = n == 1;
+        final name = first ? '戴兜帽的人' : '邮差$n';
+        final text = first
+            ? '在车站，戴兜帽的人托邮差送走一只青瓷鹭。'
+            : '邮差$n想知道，究竟是什么样的表情，让他一直没有说话。';
+        memory.remember({
+          'section': 'v$n.section-001',
+          'paragraphs': {'p0001': text},
+          'names': [
+            {'kind': '人物', 'ref': 'E$n', 'name': name, 'at': 'p0001'},
+          ],
+          'links': [],
+          'changes': [],
+          'scenes': [
+            {
+              'start': 'p0001',
+              'period': '冬季',
+              'mode': '主线',
+              'summary': text,
+              'present': ['E$n'],
+            },
+          ],
+        });
+      }
+      final query = Passage('v31.section-001', {
+        'p0001': '究竟是什么样的表情让他一直没有说话？她捡起了青瓷鹭。',
+      });
+      final bg = memory.recall(query);
+      final data = jsonDecode(bg.text);
+      expect(data['旧场'].first[3], contains('E1'));
+      expect(bg.visible, contains('E1'));
+      for (final scene in [...data['旧场'], ...data['近场']]) {
+        expect(bg.visible, containsAll(scene[3]));
+      }
+    },
+  );
+
+  test(
     'hot relationships, old names and a distant scene at volumes 14 and 50',
     () {
       final memory = StoryMemory();

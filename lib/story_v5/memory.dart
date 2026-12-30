@@ -21,19 +21,19 @@ class _Pool {
   }
 }
 
-Set<String> _terms(String text) {
-  final out = <String>{};
-  for (final word in text.split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))) {
-    final chars = word.toLowerCase().runes.toList();
-    for (var i = 0; i < chars.length - 1; i++) {
-      for (final n in [2, 4]) {
-        if (i + n <= chars.length) {
-          out.add(String.fromCharCodes(chars, i, i + n));
-        }
-      }
+// A long stock phrase can be unique even when every character in it is
+// common. Score distinct adjacent pairs by the rarity of *both* characters.
+Set<(int, int)> _pairs(String text) {
+  final result = <(int, int)>{};
+  for (final word in text.toLowerCase().split(
+    RegExp(r'[^\p{L}\p{N}]+', unicode: true),
+  )) {
+    final chars = word.runes.toList();
+    for (var i = 1; i < chars.length; i++) {
+      result.add((chars[i - 1], chars[i]));
     }
   }
-  return out;
+  return result;
 }
 
 class Background {
@@ -46,16 +46,17 @@ class Background {
 /// enters it. A scene hit never recursively adds all facts for its cast.
 class StoryMemory {
   final _view = ReadingView();
-  final _termsByScene = <Set<String>>[];
-  final _frequency = <String, int>{};
+  final _termsByScene = <Set<(int, int)>>[];
+  final _frequency = <int, int>{};
   List<String> _tail = [];
 
   void remember(Json entry) {
     _view.include(entry);
     for (final row in rowsOf(entry, 'scenes')) {
-      final terms = _terms(row['summary']);
+      final text = (row['summary'] as String).toLowerCase();
+      final terms = _pairs(text);
       _termsByScene.add(terms);
-      for (final term in terms) {
+      for (final term in text.runes.toSet()) {
         _frequency[term] = (_frequency[term] ?? 0) + 1;
       }
     }
@@ -70,7 +71,7 @@ class StoryMemory {
   Background recall(Passage p) {
     final raw = p.source.values.join('\n');
     final body = p.source.values.map(normalizedName).join('\n');
-    final query = _terms(raw);
+    final query = _pairs(raw);
     final alias = <String, Set<String>>{},
         kind = <String, String>{},
         hits = <String, double>{};
@@ -94,7 +95,7 @@ class StoryMemory {
     }
 
     final scenes = _view.scenes;
-    final recent = _Pool(3400), history = _Pool(3200), tail = _Pool(900);
+    final recent = _Pool(2450), history = _Pool(2350), tail = _Pool(650);
     for (final line in _tail) {
       if (!tail.add(line)) break;
     }
@@ -109,6 +110,7 @@ class StoryMemory {
       '${row['section']}/${row['start']}',
       row['mode'],
       row['period'],
+      (row['present'] as List).cast<String>().map(key).toSet().toList(),
       row['summary'],
     ];
     var boundary = scenes.length;
@@ -119,13 +121,14 @@ class StoryMemory {
       boundary--;
     }
     // Prefer rare phrases over repeated settings or generic action words.
+    double rarity(int char) =>
+        log((scenes.length + 1) / (_frequency[char]! + 1));
     final scored = <(double, int)>[];
     for (var i = 0; i < boundary; i++) {
       final terms = _termsByScene[i];
       double score = 0;
-      for (final t in terms.where(query.contains)) {
-        final rarity = log((scenes.length + 1) / _frequency[t]!);
-        score += rarity * (t.runes.length == 4 ? 4 : 1);
+      for (final (left, right) in terms.where(query.contains)) {
+        score += rarity(left) * rarity(right);
       }
       if (score > 0) scored.add((score / sqrt(terms.length), i));
     }
@@ -135,13 +138,14 @@ class StoryMemory {
       if (history.add(sceneLine(scenes[i]))) includeCast(scenes[i], 2);
     }
 
-    final roster = _Pool(5100);
+    final roster = _Pool(3000);
     final visible = <String>{};
     // Recent introductions are useful for pronouns and anonymous returnees.
     final ids = alias.keys.toList().reversed.toList();
     final ranked = [for (final (i, id) in ids.indexed) (focus[id] ?? 0.0, -i)]
       ..sort(_bestFirst);
-    for (final (_, i) in ranked) {
+    for (final (rank, i) in ranked) {
+      if (rank == 0 && visible.length >= 20) break;
       final id = ids[-i], labels = alias[id]!;
       final names = <String>{
         ...labels.where(literal.contains),
@@ -151,7 +155,7 @@ class StoryMemory {
       if (roster.add([id, kind[id], names.take(8).toList()])) visible.add(id);
     }
 
-    final facts = _Pool(6700);
+    final facts = _Pool(3950);
     final candidates = <(double, int)>[];
     final seen = <(String, String?, String, String)>{};
     final updates = _view.updates;
@@ -185,6 +189,11 @@ class StoryMemory {
         row['basis'],
         row['text'],
       ]);
+    }
+    // A scene can promote a long-absent actor. Only reuse those IDs
+    // that also fit in the final roster.
+    for (final row in [...recent.rows, ...history.rows].cast<List<Object>>()) {
+      (row[3] as List<String>).removeWhere((id) => !visible.contains(id));
     }
     final text = jsonEncode({
       '名册': roster.rows,
