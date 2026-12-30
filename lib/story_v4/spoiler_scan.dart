@@ -110,7 +110,8 @@ class _SpoilerScan {
     };
   }
 
-  Iterable<Json> risks() sync* {
+  Iterable<({Json issue, List<String> anchors, int? from, int through})>
+  risks() sync* {
     final links = rows.where((r) => SeriesRecord(r).confirmedLink).toList();
     final joined = IdentityGroups();
     for (final r in links) {
@@ -234,17 +235,27 @@ class _SpoilerScan {
         (term) => lateNames.any((name) => name.contains(term)),
       );
       final target = local[row['id'] ?? row['era_id']]!;
-      yield {
-        'target': target,
-        'table': type,
-        'field': field,
-        'value': text,
-        'through': paragraphId(at),
-        'roster': ownNames.toList(),
-        'forbidden': {...lateNames, ...lateTerms}.toList(),
-        if (checkChange) 'check_paraphrase': true,
-        'visible_ids': [target],
-      };
+      final through = paragraphId(at);
+      yield (
+        issue: {
+          'target': target,
+          'table': type,
+          'field': field,
+          'value': text,
+          'through': through,
+          'roster': ownNames.toList(),
+          'forbidden': {...lateNames, ...lateTerms}.toList(),
+          if (checkChange) 'check_paraphrase': true,
+          'visible_ids': [target],
+        },
+        anchors: [...audit._quotes(row), through],
+        from: type == 'scenes'
+            ? source.position(row['start_paragraph_id'])
+            : null,
+        through: type == 'scenes'
+            ? min(at, source.position(row['end_paragraph_id']))
+            : at,
+      );
     }
   }
 }

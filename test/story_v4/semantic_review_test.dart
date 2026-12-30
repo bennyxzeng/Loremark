@@ -617,4 +617,169 @@ void main() {
       );
     },
   );
+
+  test(
+    'S02 premature_text includes earlier cited paragraphs, syncs rewritten evidence and bounds scenes',
+    () {
+      final lines = List.generate(16, (i) => '过场第${i + 1}段。');
+      lines[0] = 'Alpha leader进入战区开战。';
+      lines[1] = '把我们赶到前线，自己躲在后方。';
+      lines[3] = '上一场留下的联络口令。';
+      lines[4] = '小队展开防线。';
+      lines[5] = '队员互相掩护推进。';
+      lines[6] = '推进暂时稳住。';
+      lines[10] = 'Alpha leader呼叫Alpha three，过去救援。';
+      lines[11] = '由Alpha one接手指挥。';
+      lines[13] = '黑鹰小队赶来增援。';
+      final c = Chapter(next, lines, era: 'front')
+        ..era('front', '前线', 1)
+        ..person('alpha', 'Alpha leader', 1, tag: '黑鹰小队之前的指挥官')
+        ..person('hawk', '黑鹰小队', 14, kind: 'organization')
+        ..scene('alpha', 5, 7)['summary'] = '黑鹰小队展开防线';
+      c.draft['disambiguators'].first['evidence'] = [
+        [p(2), '把我们赶到前线'],
+        [p(12), '由Alpha one接手指挥'],
+      ];
+      final a = audit(c);
+      expect(a.issues, hasLength(2));
+      final tagQ = a.issues.singleWhere((q) => q['target'] == 'disambiguatorsalpha');
+      final sceneQ = a.issues.singleWhere((q) => q['table'] == 'scenes');
+      expect(tagQ['through'], p(12));
+      expect(tagQ['paragraph_ids'], containsAll([p(2), p(11), p(12)]));
+      expect(tagQ['paragraph_ids'], isNot(contains(p(13))));
+      expect(tagQ['paragraph_ids'], isNot(contains(p(14))));
+      expect(sceneQ['paragraph_ids'], [p(5), p(6), p(7)]);
+      expect(sceneQ['paragraph_ids'], isNot(contains(p(4))));
+      expect(sceneQ['paragraph_ids'], isNot(contains(p(8))));
+
+      // Scene rewrite cannot cite the preceding paragraph outside start..end.
+      expect(
+        () => a.finish(
+          decisions(
+            a,
+            (q) => q == sceneQ
+                ? ['rewrite_neutral', '上一场留下的联络口令']
+                : ['rewrite_neutral', '呼叫Alpha three'],
+          ),
+        ),
+        throwsFormatException,
+      );
+
+      // Disambiguator rewrite cannot cite paragraphs after through.
+      expect(
+        () => a.finish(
+          decisions(
+            a,
+            (q) => q == tagQ
+                ? [
+                    'rewrite_neutral',
+                    [
+                      '过场第13段',
+                      [
+                        [p(13), '过场第13段'],
+                      ],
+                    ],
+                  ]
+                : ['rewrite_neutral', '队员互相掩护推进'],
+          ),
+        ),
+        throwsFormatException,
+      );
+
+      // Composed rewrite with explicit evidence syncs the stored evidence and
+      // allows visibility to tighten earlier than through.
+      final composed = a.finish(
+        decisions(
+          a,
+          (q) => q == tagQ
+              ? [
+                  'rewrite_neutral',
+                  [
+                    '呼叫Alpha three并过去救援',
+                    [
+                      [p(11), '呼叫Alpha three，过去救援'],
+                    ],
+                  ],
+                ]
+              : [
+                  'rewrite_neutral',
+                  [
+                    '队员互相掩护推进防线',
+                    [
+                      [p(6), '队员互相掩护推进'],
+                    ],
+                  ],
+                ],
+        ),
+      );
+      final tagRow = rowsOf(
+        composed.merged.section,
+        'records',
+      ).singleWhere((r) => r['type'] == 'disambiguators' && r['entity_id'] == 'c001');
+      expect(tagRow['value'], '呼叫Alpha three并过去救援');
+      expect(tagRow['visible_from_paragraph_id'], p(11));
+      expect(
+        rowsOf(tagRow, 'evidence').map((e) => [e['paragraph_id'], e['quote']]),
+        [
+          [p(11), '呼叫Alpha three，过去救援'],
+        ],
+      );
+      final sceneRow = rowsOf(
+        composed.merged.section,
+        'records',
+      ).singleWhere((r) => r['type'] == 'scenes');
+      expect(
+        rowsOf(sceneRow, 'evidence').map((e) => [e['paragraph_id'], e['quote']]),
+        [
+          [p(6), '队员互相掩护推进'],
+        ],
+      );
+
+      // Plain string outside original quotes syncs to the matching paragraph;
+      // plain string already inside original quotes preserves them.
+      final plainNew = a.finish(
+        decisions(
+          a,
+          (q) => q == tagQ
+              ? ['rewrite_neutral', '呼叫Alpha three']
+              : ['rewrite_neutral', '队员互相掩护推进'],
+        ),
+      );
+      final plainNewTag = rowsOf(
+        plainNew.merged.section,
+        'records',
+      ).singleWhere((r) => r['type'] == 'disambiguators' && r['entity_id'] == 'c001');
+      expect(
+        rowsOf(
+          plainNewTag,
+          'evidence',
+        ).map((e) => [e['paragraph_id'], e['quote']]),
+        [
+          [p(11), '呼叫Alpha three'],
+        ],
+      );
+      final plainExisting = a.finish(
+        decisions(
+          a,
+          (q) => q == tagQ
+              ? ['rewrite_neutral', '赶到前线']
+              : ['rewrite_neutral', '小队展开防线'],
+        ),
+      );
+      final plainExistingTag = rowsOf(
+        plainExisting.merged.section,
+        'records',
+      ).singleWhere((r) => r['type'] == 'disambiguators' && r['entity_id'] == 'c001');
+      expect(
+        rowsOf(
+          plainExistingTag,
+          'evidence',
+        ).map((e) => [e['paragraph_id'], e['quote']]),
+        [
+          [p(2), '把我们赶到前线'],
+          [p(12), '由Alpha one接手指挥'],
+        ],
+      );
+    },
+  );
 }

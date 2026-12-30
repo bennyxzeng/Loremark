@@ -4,10 +4,14 @@ part of 'chapter_audit.dart';
 /// question's scope, or a neutral text replacement. IDs come from code.
 extension _Review on ChapterAudit {
   // A string is an extract. A composed neutral phrase needs separate
-  // literal support from this question. Do not replace the original
-  // evidence or shift its visibility to the reviewer's citation.
-  String _neutralText(Json q, dynamic payload) {
-    final allowed = q['paragraph_ids'] as List;
+  // literal support from this question. Update evidence so rewritten text
+  // stays backed by its supporting quotes without shifting visibility later.
+  ({String text, List<List<String>>? evidence}) _neutralText(
+    Json q,
+    Json target,
+    dynamic payload,
+  ) {
+    final allowed = (q['paragraph_ids'] as List).cast<String>();
     if (payload is List && payload.length == 2) {
       final text = textOf(payload.first, 'neutral text');
       final evidence = _source.evidence(payload.last);
@@ -17,14 +21,35 @@ extension _Review on ChapterAudit {
             evidence.any((e) => wordPairs(e['quote']).any(words.contains)),
         'Unsupported neutral rewrite',
       );
-      return text;
+      return (
+        text: text,
+        evidence: [
+          for (final e in evidence)
+            [e['paragraph_id'] as String, e['quote'] as String],
+        ],
+      );
     }
     final text = textOf(payload, 'neutral text');
-    require(
-      allowed.any((p) => _source.paragraphs[p]!.contains(text)),
-      'Neutral excerpt outside authorized paragraphs',
+    final hits = [
+      for (final p in allowed)
+        if (_source.paragraphs[p]!.contains(text)) p,
+    ];
+    require(hits.isNotEmpty, 'Neutral excerpt outside authorized paragraphs');
+    final prior = target['evidence'] as List;
+    if (prior.any((pair) => (pair.last as String).contains(text))) {
+      return (text: text, evidence: null);
+    }
+    final cited = {for (final pair in prior) pair.first as String};
+    final pool = hits.where(cited.contains).toList();
+    final best = (pool.isNotEmpty ? pool : hits).reduce(
+      (a, b) => paragraphNumber(a) >= paragraphNumber(b) ? a : b,
     );
-    return text;
+    return (
+      text: text,
+      evidence: [
+        [best, text],
+      ],
+    );
   }
 
   CheckedChapter _apply(Json? answer) {
@@ -118,18 +143,23 @@ extension _Review on ChapterAudit {
             }
           }
         } else {
-          final text = _neutralText(q, payload);
+          final rewritten = _neutralText(q, target, payload);
           require(
-            !(q['forbidden'] as List).cast<String>().any(text.contains),
+            !(q['forbidden'] as List).cast<String>().any(
+              rewritten.text.contains,
+            ),
             'Forbidden text for ${q['id']}',
           );
           if (target['slot'] == 'vital_status') {
             require(
-              vitalStatus(text) == vitalStatus(target['value']),
+              vitalStatus(rewritten.text) == vitalStatus(target['value']),
               'Neutral wording cannot change vital status',
             );
           }
-          target[q['field']] = text;
+          target[q['field']] = rewritten.text;
+          if (rewritten.evidence case final evidence?) {
+            target['evidence'] = evidence;
+          }
           checkedText.add(q['target']);
         }
         continue;
@@ -249,7 +279,7 @@ extension _Review on ChapterAudit {
     final refs = {for (final e in merged.idMap.entries) e.value: e.key};
     String ref(Json r) => refs[r['id']] ?? r['id'];
     // Removing a scene must not silently turn a memory into a current
-    // fact. A rewritten row keeps its original reading boundary as well.
+    // fact. A rewritten row must not push its reading boundary later.
     final original = {for (final r in _records) _ref(r['id']): r};
     for (final row in rowsOf(merged.section, 'records')) {
       final id = ref(row);
@@ -258,8 +288,10 @@ extension _Review on ChapterAudit {
       require(
         prior['temporal_context'] == row['temporal_context'] &&
             prior['era_id'] == row['era_id'] &&
-            (remaps.isEmpty || _at(prior) <= _at(row)) &&
-            (!checkedText.contains(id) || _at(prior) == _at(row)),
+            (remaps.isEmpty ||
+                checkedText.contains(id) ||
+                _at(prior) <= _at(row)) &&
+            (!checkedText.contains(id) || _at(row) <= _at(prior)),
         'Review changed the time or scope of $id',
       );
     }
@@ -279,8 +311,9 @@ extension _Review on ChapterAudit {
       // Only the semantic paraphrase alert is adjudicable. Neither keep
       // nor a simultaneous edit can waive a concrete forbidden name/term.
       require(
-        risk['forbidden'].isEmpty && checkedText.contains(risk['target']),
-        'Unresolved premature text at ${risk['target']}',
+        risk.issue['forbidden'].isEmpty &&
+            checkedText.contains(risk.issue['target']),
+        'Unresolved premature text at ${risk.issue['target']}',
       );
     }
     return (

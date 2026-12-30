@@ -276,12 +276,13 @@ class ChapterAudit {
     for (final risk in _SpoilerScan(this, _trial).risks()) {
       _ask(
         {
-          ...risk,
+          ...risk.issue,
           'kind': 'premature_text',
           'actions': ['rewrite_neutral', 'drop', 'keep'],
         },
-        [risk['through']],
-        through: _source.position(risk['through']),
+        risk.anchors,
+        from: risk.from,
+        through: risk.through,
       );
     }
   }
