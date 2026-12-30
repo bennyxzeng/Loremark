@@ -38,6 +38,7 @@ story="$project/work/story.json"
 dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020
 dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 E1
 dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --source
+dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --window
 ```
 
 使用实际卷、章节、段号和人物编号。回放按顺序重算请求、核对输入和回执哈希、重新生成档案并逐字节比较，完全离线。`--report` 输出每次调用、每卷与整批用量。`passages` 是正文片数，`corrections` 是额外自动纠正次数。缓存已包含在输入内，推理已包含在输出内。缺少推理细分时报告空值。`max_preflight_bound` 是含全部输出预留的保守估计峰值。`max_request_tokens` 是单次输入加输出峰值，不能拿全章多次合计与窗口比较。回放通过只能证明可复现。
@@ -45,6 +46,8 @@ dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --source
 `inspect` 默认返回截至指定段的可见称呼、同一身份关联、场景和变化。提供实体编号时仅返回该身份组的记录。`--source` 读取该章截至该段的原文。身份、旧称、角色认知和故事时间要分开看。人物卡按阅读顺序列出有时期和来源的变化，后读到的回忆不会覆盖先前读到的后事。
 
 ## 读到片中时
+
+`--window` 离线返回 `background` 与 `paragraphs`。前者从读完的片中检索，最多 13,000 字节。后者只含当前片开头到指定段的原文，最多 14,000 字节。片中不会使用本片的任何模型标注，包括提前标在某段的身份判断。若指定段恰好位于片末，`passage_complete` 为真，此时本片也参加前情检索。它给将来的 Ask 提供带出处的阅读材料，无须额外的模型调用。选出的旧场可能漏掉重要证据，仍可按原段号回查。
 
 普通离线投影会延后展示本片的概括和变化。需要一张恰好写到当前段的人物卡时，可在新目录中生成独立副本。以下第一步完全离线，丢弃看过后文的整份答复，包括本片的身份关联。若恰在片末，直接得到 `story.json`。否则得到之前的 `base.json` 和 `inputs/` 中本片已读的原段。这个小文件也可以直接用作回查材料。
 

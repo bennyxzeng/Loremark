@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:loremark/story_v4/series_files.dart';
 import 'package:loremark/story_v4/series_model.dart';
 import 'package:loremark/story_v5/ledger.dart';
+import 'package:loremark/story_v5/memory.dart';
 
 import 'archive.dart';
 
@@ -11,7 +12,7 @@ void main(List<String> args) {
   try {
     require(
       args.length == 3 || args.length == 4,
-      'Usage: inspect.dart STORY.json v1.section-002 p0010 [E1|--source|--prefix=NEW_DIR]',
+      'Usage: inspect.dart STORY.json v1.section-002 p0010 [E1|--source|--window|--prefix=NEW_DIR]',
     );
     final archive = readArchive(File(args[0]));
     if (args.length == 4 && args.last.startsWith('--prefix=')) {
@@ -37,20 +38,18 @@ void main(List<String> args) {
       }
       return;
     }
-    require(
-      args.length == 3 ||
-          args.last == '--source' ||
-          RegExp(r'^E[1-9][0-9]*$').hasMatch(args.last),
-      'Expected an entity ID or reading option',
-    );
     final entries = rowsOf(archive, 'entries');
-    final result = args.last == '--source'
-        ? readSource(entries, args[1], args[2])
-        : ReadingView.at(
-            entries,
-            args[1],
-            args[2],
-          ).snapshot(entity: args.length == 4 ? args.last : null);
+    final section = args[1], at = args[2];
+    final option = args.length == 4 ? args.last : null;
+    final result = switch (option) {
+      '--source' => readSource(entries, section, at),
+      '--window' => readingWindow(entries, section, at),
+      _ when option == null || RegExp(r'^E[1-9][0-9]*$').hasMatch(option) =>
+        ReadingView.at(entries, section, at).snapshot(entity: option),
+      _ => throw const FormatException(
+        'Expected an entity ID or reading option',
+      ),
+    };
     stdout.writeln(jsonEncode(result));
   } on Object catch (e) {
     stderr.writeln(e);

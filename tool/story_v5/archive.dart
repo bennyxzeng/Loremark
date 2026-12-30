@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:loremark/story_v4/series_files.dart';
 import 'package:loremark/story_v4/series_model.dart';
+import 'package:loremark/story_v5/ledger.dart';
 
 Json storyArchive(List<Json> entries, List<Json> repairs) {
   final content = <String, dynamic>{
@@ -30,36 +31,19 @@ Json readArchive(File file) {
   String section,
   String at,
 ) {
-  final limit = paragraphNumber(at);
-  final entries = <Json>[];
-  final ids = <String>{};
-  for (final entry in rowsOf(story, 'entries')) {
-    final order = compareSeriesSections(entry['section'], section);
-    if (order > 0) break;
-    final source = (entry['paragraphs'] as Map).cast<String, String>();
-    final here = order == 0 && source.containsKey(at);
-    final complete = order < 0 || paragraphNumber(entry['last']) <= limit;
-    if (complete) {
-      entries.add(entry);
-      ids.add('${entry['section']}.${entry['first']}-${entry['last']}');
-    }
-    if (!here) continue;
-    final repairs = rowsOf(
-      story,
-      'repairs',
-    ).where((row) => ids.contains(row['passage'])).toList();
-    return (
-      base: storyArchive(entries, repairs),
-      pending: complete
-          ? null
-          : {
-              'section_id': section,
-              'paragraphs': {
-                for (final row in source.entries)
-                  if (paragraphNumber(row.key) <= limit) row.key: row.value,
-              },
-            },
-    );
-  }
-  throw FormatException('Unprocessed reading position $section/$at');
+  final cut = readingCut(rowsOf(story, 'entries'), section, at);
+  final ids = {
+    for (final entry in cut.completed)
+      '${entry['section']}.${entry['first']}-${entry['last']}',
+  };
+  final repairs = rowsOf(
+    story,
+    'repairs',
+  ).where((row) => ids.contains(row['passage'])).toList();
+  return (
+    base: storyArchive(cut.completed, repairs),
+    pending: cut.atEnd
+        ? null
+        : {'section_id': section, 'paragraphs': cut.current.source},
+  );
 }

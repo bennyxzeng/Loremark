@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loremark/story_v4/series_model.dart';
 import 'package:loremark/story_v5/ledger.dart';
+import 'package:loremark/story_v5/memory.dart';
 import 'package:loremark/story_v5/passage.dart';
 
 import '../../tool/story_v5/archive.dart';
@@ -52,6 +53,54 @@ Json _scene(String end, String text) => {
 };
 
 void main() {
+  test('offline window excludes all generated fields of an open passage', () {
+    final records = rowsOf(_story(), 'entries');
+    final alternative = rowsOf(_story(ending: '目击者'), 'entries');
+    // A writer can use a later revelation to pick even a literal name or
+    // an earlier anchor. None of this answer belongs in the open window.
+    alternative.last['names'] = [
+      {'ref': 'E2', 'at': 'p0002', 'kind': '人物', 'name': '钟'},
+    ];
+    final window = readingWindow(records, _section, 'p0003');
+    expect(window, readingWindow(alternative, _section, 'p0003'));
+    expect(window['passage_complete'], isFalse);
+    expect(window['paragraphs'], {'p0002': '纸上画着钟。', 'p0003': '落款是阿汀。'});
+    expect(window['background']['上段末尾'], ['又到北站。']);
+    expect(jsonEncode(window), isNot(contains('真凶')));
+    expect(
+      bytes(jsonEncode(window['background'])),
+      lessThanOrEqualTo(backgroundLimit),
+    );
+    expect(
+      bytes(jsonEncode(window['paragraphs'])),
+      lessThanOrEqualTo(sourceLimit),
+    );
+    final done = readingWindow(records, _section, 'p0004');
+    expect(done['passage_complete'], isTrue);
+    expect(done['paragraphs'], records.last['paragraphs']);
+    expect(jsonEncode(done['background']), contains('真凶'));
+    expect(readSource(records, _section, 'p0003').keys, [
+      'p0001',
+      'p0002',
+      'p0003',
+    ]);
+    expect(
+      () => readingWindow(records, _section, 'p0005'),
+      throwsFormatException,
+    );
+    expect(
+      () => readingWindow(records, 'v1.section-003', 'p0001'),
+      throwsFormatException,
+    );
+  });
+
+  test('opening window has no background before its first passage ends', () {
+    final records = rowsOf(_story(), 'entries');
+    final window = readingWindow(records, sample.section, 'p0001');
+    expect(window['paragraphs'], {'p0001': '北站来了一位旅客。'});
+    expect((window['background'] as Map).values, everyElement(isEmpty));
+  });
+
   test('unread variants cannot influence the fork, request or result', () {
     List<String> resume(String ending) {
       final story = _story(ending: ending);

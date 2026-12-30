@@ -252,6 +252,38 @@ class ReadingView {
   }
 }
 
+/// Separate complete, reusable records from the source at a reading cursor.
+/// Even literal annotations of an unfinished passage are excluded here.
+({List<Json> completed, Passage current, bool atEnd}) readingCut(
+  List<Json> entries,
+  String section,
+  String at,
+) {
+  final limit = paragraphNumber(at);
+  final completed = <Json>[];
+  for (final entry in entries) {
+    final order = compareSeriesSections(entry['section'], section);
+    if (order > 0) break;
+    if (order < 0 || paragraphNumber(entry['last']) < limit) {
+      completed.add(entry);
+      continue;
+    }
+    final source = (entry['paragraphs'] as Map).cast<String, String>();
+    if (!source.containsKey(at)) break;
+    final atEnd = entry['last'] == at;
+    if (atEnd) completed.add(entry);
+    return (
+      completed: completed,
+      current: Passage(section, {
+        for (final row in source.entries)
+          if (paragraphNumber(row.key) <= limit) row.key: row.value,
+      }),
+      atEnd: atEnd,
+    );
+  }
+  throw FormatException('Unprocessed reading position $section/$at');
+}
+
 /// The retained paragraph IDs stay in the original section's coordinate
 /// system, including in a partially read passage. No model annotations here.
 Map<String, String> readSource(

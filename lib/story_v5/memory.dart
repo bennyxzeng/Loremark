@@ -51,6 +51,24 @@ class Background {
   final Set<String> visible;
 }
 
+/// A bounded, offline view for consumers that need evidence at the cursor.
+/// Never retrieve from the unfinished passage's generated annotations.
+Json readingWindow(List<Json> entries, String section, String at) {
+  final cut = readingCut(entries, section, at);
+  final memory = StoryMemory();
+  for (final entry in cut.completed) {
+    memory.remember(entry);
+  }
+  final background = memory.recall(cut.current);
+  return {
+    'section': section,
+    'through': at,
+    'passage_complete': cut.atEnd,
+    'background': jsonDecode(background.text),
+    'paragraphs': cut.current.source,
+  };
+}
+
 /// The full index stays local. Only material from already accepted passages
 /// enters it. A scene hit never recursively adds all facts for its cast.
 class StoryMemory {
