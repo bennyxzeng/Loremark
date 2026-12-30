@@ -66,7 +66,8 @@ void main() {
     ];
     final log = Ledger()..append(p, answer, {});
     final early = ReadingView.at(log.entries, _section, p.first);
-    final name = early.names.single;
+    expect(early.names, isEmpty);
+    final name = ReadingView.at(log.entries, _section, p.last).names.single;
     final locator = "${name['section']}/${name['at']}";
     expect(
       () => sceneSource(log.entries, _section, p.first, locator),

@@ -171,10 +171,9 @@ class Ledger {
   }
 }
 
-/// An added name on an existing ID asserts an identity even with no link.
-/// Until the writer's entire passage is read, show only the first literal
-/// label of each new ID and explicit, anchored links. Even the kind of
-/// entity named by a label may be revealed only in the last paragraph.
+/// Include only whole answers the reader has caught up to. Even assigning
+/// a first literal name to a *new* ID can reveal an impostor paragraphs
+/// before the text does. An evidence locator is not a publication time.
 class ReadingView {
   final names = <Json>[],
       links = <Json>[],
@@ -182,25 +181,15 @@ class ReadingView {
       updates = <Json>[];
   final groups = IdentityGroups();
 
-  void include(Json entry, {int? through}) {
+  void include(Json entry) {
     final section = entry['section'] as String;
-    final partial = through != null && paragraphNumber(entry['last']) > through;
-    final known = partial
-        ? {for (final row in names) row['ref'] as String}
-        : null;
     for (final row in rowsOf(entry, 'names')) {
-      if (through != null && paragraphNumber(row['at']) > through) continue;
-      if (known != null && !known.add(row['ref'])) continue;
-      final label = {'section': section, ...row};
-      if (partial) label.remove('kind');
-      names.add(label);
+      names.add({'section': section, ...row});
     }
     for (final row in rowsOf(entry, 'links')) {
-      if (through != null && paragraphNumber(row['at']) > through) continue;
       links.add({'section': section, ...row});
       groups.link(row['a'], row['b']);
     }
-    if (partial) return;
     for (final row in rowsOf(entry, 'scenes')) {
       scenes.add({'section': section, ...row});
     }
@@ -210,19 +199,11 @@ class ReadingView {
   }
 
   static ReadingView at(List<Json> entries, String section, String paragraph) {
-    final limit = paragraphNumber(paragraph);
     final view = ReadingView();
-    for (final entry in entries) {
-      final order = compareSeriesSections(entry['section'], section);
-      if (order > 0) break;
-      if (order < 0) {
-        view.include(entry);
-      } else {
-        view.include(entry, through: limit);
-        if ((entry['paragraphs'] as Map).containsKey(paragraph)) return view;
-      }
+    for (final entry in readingCut(entries, section, paragraph).completed) {
+      view.include(entry);
     }
-    throw FormatException('Unprocessed reading position $section/$paragraph');
+    return view;
   }
 
   Json snapshot({String? entity}) {

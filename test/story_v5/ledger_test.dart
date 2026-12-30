@@ -77,14 +77,61 @@ void main() {
         }, {});
       final before = ReadingView.at(log.entries, p.section, 'p0002');
       snapshots.add(jsonEncode(before.snapshot(entity: 'E1')));
-      expect(before.names.single['name'], '北辰');
-      expect(before.names.single, isNot(contains('kind')));
+      expect(before.names, isEmpty);
       expect(
         ReadingView.at(log.entries, p.section, p.last).names.single['kind'],
         kind,
       );
     }
     expect(snapshots, hasLength(1));
+  });
+
+  test('identical openings cannot expose a second ID for an impostor', () {
+    final openings = <String>{}, endings = <String>{};
+    for (final fake in [false, true]) {
+      final log = Ledger()..append(sample, draft(), {});
+      final p = Passage('v2.section-001', {
+        'p0001': '阿汀推门进来。',
+        'p0002': '值夜人请她出示证件。',
+        'p0003': fake ? '证件是假的，来人冒用了阿汀的名字。' : '核验通过。就是她本人。',
+      });
+      log.append(
+        p,
+        {
+          'names': [
+            if (fake) {'ref': 'n1', 'kind': '人物', 'name': '阿汀', 'at': p.first},
+            {'ref': 'n2', 'kind': '人物', 'name': '值夜人', 'at': 'p0002'},
+          ],
+          'links': [],
+          'scenes': [
+            {
+              ...rowsOf(draft(), 'scenes').first,
+              'present': [fake ? 'n1' : 'E1', 'n2'],
+              'end': p.last,
+              'summary': p.source[p.last],
+            },
+          ],
+          'changes': [],
+        },
+        {'E1'},
+      );
+      ReadingView view(String at) => ReadingView.at(log.entries, p.section, at);
+      for (final at in [p.first, 'p0002']) {
+        final earlier = view(at);
+        expect(earlier.snapshot(entity: 'E3')['names'], isEmpty);
+        expect(earlier.names, hasLength(2));
+        openings.add(jsonEncode(earlier.snapshot()));
+      }
+      final end = view(p.last);
+      expect(
+        end.names.where((n) => n['name'] == '阿汀'),
+        hasLength(fake ? 2 : 1),
+      );
+      endings.add(jsonEncode(end.snapshot()));
+      expect(jsonEncode(view(p.first).snapshot()), openings.first);
+    }
+    expect(openings, hasLength(1));
+    expect(endings, hasLength(2));
   });
 
   test('qualified paragraph IDs are local only to the exact input section', () {
@@ -145,11 +192,11 @@ void main() {
       p.section,
       at,
     ).names.map((row) => row['name'] as String).toList();
-    expect(labels(sample, 'p0002'), ['旅客']);
+    expect(labels(sample, 'p0002'), isEmpty);
     expect(labels(sample, sample.last), ['旅客', '阿汀']);
     expect(labels(later, later.first), ['旅客', '阿汀']);
     expect(labels(later, later.last), ['旅客', '阿汀', '林茵']);
-    expect(labels(sample, 'p0002'), ['旅客']);
+    expect(labels(sample, 'p0002'), isEmpty);
   });
 
   test('changes follow paragraph order, retaining ties and the raw draft', () {
@@ -184,11 +231,14 @@ void main() {
     expect(jsonEncode(card(1, 'E1')), isNot(contains('阿汀')));
     expect(card(1, 'E2')['names'], isEmpty);
     final before = card(2, 'E2');
-    expect(before['names'], hasLength(1));
+    expect(before['names'], isEmpty);
     expect(jsonEncode(before), isNot(contains('北站')));
-    expect(card(3, 'E1')['names'], hasLength(2));
-    expect(card(3, 'E1'), card(3, 'E2'));
+    expect(card(3, 'E1')['names'], isEmpty);
+    expect(card(3, 'E1')['links'], isEmpty);
     expect(jsonEncode(card(3, 'E1')), isNot(contains('绿伞')));
+    expect(card(4, 'E1')['names'], hasLength(2));
+    expect(card(4, 'E1')['links'].single['at'], 'p0003');
+    expect(card(4, 'E1'), card(4, 'E2'));
     expect(card(4, 'E1')['scenes'].first['start'], 'p0001');
     expect(card(4, 'E1')['scenes'].last['start'], 'p0002');
     expect(card(4, 'E1')['changes'].single['basis'], '转述');
