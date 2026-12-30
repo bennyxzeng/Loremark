@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/loremark-batch/scripts"))
 import batch_v5 as batch  # noqa: E402
+import openai_api  # noqa: E402
 
 REAL_ENGINE = batch.ENGINE
 ENGINE = """
@@ -229,6 +230,40 @@ class BatchV5Test(unittest.TestCase):
         self.first.rename(self.root / "hidden")
         self.assertIn("Missing", self.cli(expected=1))
         self.assertEqual(self.ask.call_count, 1)
+
+    @patch.object(batch, "OpenAI", openai_api.OpenAI)
+    @patch.object(openai_api, "api_key", return_value="sk-local-test")
+    @patch.object(openai_api, "_post")
+    def test_stops_preserve_only_provider_receipts_and_never_resubmit(self, post, _key):
+        usage = dict(input_tokens=4000, output_tokens=3000, total_tokens=7000,
+                     input_tokens_details={"cached_tokens": 2000}, output_tokens_details={"reasoning_tokens": 1000})
+        for reason in ("refusal", "max_output_tokens", "incomplete"):
+            with self.subTest(reason=reason):
+                self.work = self.root / reason
+                folder = self.work / "calls" / self.first.name
+                post.reset_mock()
+                part = (dict(type="refusal", refusal="private error") if reason == "refusal"
+                        else dict(type="output_text", text="小兰"))
+                data = dict(model=batch.MODEL, id="resp_demo", usage=usage, status="completed",
+                            output=[dict(type="message", role="assistant", status="completed", content=[part])])
+                if reason != "refusal":
+                    data.update(status="incomplete", incomplete_details={"reason": reason})
+                post.return_value = data, "req_demo"
+                for replay in (False, False, True):
+                    self.assertIn(reason, self.cli(expected=1, replay=replay))
+                self.assertFalse((folder / "reply.json").exists())
+                self.assertFalse((self.work / "story.json").exists())
+                path = folder / "stopped.json"
+                receipt = batch.load(path)
+                self.assertEqual(receipt["metadata"], dict(request_id="req_demo", response_id="resp_demo",
+                                                           model=batch.MODEL, usage=USAGE))
+                self.assertEqual(receipt["request_sha256"], batch.digest((folder / "request.json").read_bytes()))
+                self.assertEqual(receipt["reason"], reason)
+                for private in ("private error", "小兰", "sk-local-test"):
+                    self.assertNotIn(private, str(receipt))
+                batch.save(path, dict(receipt, metadata={}))
+                self.assertIn("Invalid stopped receipt", self.cli(expected=1))
+                post.assert_called_once()
 
     def test_no_charge_after_changed_request_or_receipt(self):
         self.cli(calls=1)

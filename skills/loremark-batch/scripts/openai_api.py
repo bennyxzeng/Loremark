@@ -1,4 +1,4 @@
-"""One paid V4 Responses request. Running this file only checks local key configuration."""
+"""One paid Responses request. Running this file only checks local key configuration."""
 
 import http.client
 import json
@@ -69,6 +69,16 @@ def _metadata(data, request_id):
     return metadata
 
 
+class ResponseStopped(RuntimeError):
+    """The provider returned a known non-answer with allowlisted metadata."""
+
+    def __init__(self, reason, metadata):
+        super().__init__("OpenAI refused the request. No automatic retry." if reason == "refusal"
+                         else "Incomplete or unexpected OpenAI response. No automatic retry.")
+        self.reason = reason
+        self.metadata = metadata
+
+
 class OpenAI:
     def __init__(self, model, effort):
         self.model, self.effort = options(model, effort)
@@ -91,14 +101,14 @@ class OpenAI:
             if self.key in text or self.key in json.dumps(metadata):
                 raise RuntimeError("OpenAI response contained credentials. Stopped without saving it.")
             if (data.get("incomplete_details") or {}).get("reason") == "max_output_tokens":
-                raise OutputLimit(text)
+                raise OutputLimit(text, metadata=metadata)
             if any(p["type"] == "refusal" for p in parts):
-                raise RuntimeError("OpenAI refused the request. No automatic retry.")
+                raise ResponseStopped("refusal", metadata)
             if (data.get("status") != "completed" or data.get("error") or data.get("incomplete_details")
                     or len(messages) != 1 or messages[0]["type"] != "message"
                     or messages[0].get("role") != "assistant" or messages[0].get("status") != "completed"
                     or len(parts) != 1 or not text.strip()):
-                raise RuntimeError("Incomplete or unexpected OpenAI response. No automatic retry.")
+                raise ResponseStopped("incomplete", metadata)
             return text, metadata
         except (AttributeError, KeyError, TypeError):
             raise RuntimeError("Malformed OpenAI response. No automatic retry.") from None

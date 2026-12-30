@@ -13,7 +13,8 @@ from pathlib import Path
 
 from batch import single_object
 from batch_io import digest, load, lock, safe, save
-from openai_api import OpenAI
+from openai_api import OpenAI, ResponseStopped
+from output_limit import OutputLimit
 
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = ["dart", "tool/story_v5/engine.dart"]
@@ -245,15 +246,25 @@ def dispatch(args, engine, pin):
             raise ValueError(f"Invalid request or over 100K at {key}.")
         folder = safe(calls / key)
         prompt, reply = safe(folder / "request.json"), safe(folder / "reply.json")
+        stopped = safe(folder / "stopped.json")
         sent = compact(dict(task, batch_sha256=pin, number=len(seen)))
         fresh = len(seen) > len(stages)
         if not fresh:
             if key != stages[len(seen) - 1]:
                 raise ValueError("Changed request order.")
-            if not reply.exists():
-                raise ValueError(f"Unknown call outcome at {key}. Check provider usage. No automatic retry.")
             if prompt.read_bytes() != sent:
                 raise ValueError(f"Changed request at {key}.")
+            if stopped.exists():
+                failure = load(stopped)
+                checksum = failure.pop("sha256", None)
+                reason = failure.get("reason")
+                if (reply.exists() or checksum != digest(compact(failure))
+                        or failure.get("request_sha256") != digest(sent)
+                        or reason not in ("max_output_tokens", "refusal", "incomplete")):
+                    raise ValueError(f"Invalid stopped receipt at {key}.")
+                raise ValueError(f"OpenAI {reason} at {key}. See stopped.json. No automatic retry.")
+            if not reply.exists():
+                raise ValueError(f"Unknown call outcome at {key}. Check provider usage. No automatic retry.")
         else:
             if story.exists() or args.command == "replay":
                 raise ValueError(f"Missing or out-of-order receipt at {key}.")
@@ -272,7 +283,16 @@ def dispatch(args, engine, pin):
             save(index, {"ids": stages})
             print(f"Calling {len(seen)} · {key} · background {task['background_bytes']} B", flush=True)
             started = time.monotonic()
-            text, metadata = api.ask(request, schema=schema.decode(), max_output_tokens=reserve, timeout=1800)
+            try:
+                text, metadata = api.ask(request, schema=schema.decode(), max_output_tokens=reserve, timeout=1800)
+            except (OutputLimit, ResponseStopped) as error:
+                # Keep accounting evidence without publishing a partial answer,
+                # a refusal body or any free-form error to the story engine.
+                reason = "max_output_tokens" if isinstance(error, OutputLimit) else error.reason
+                data = dict(request_sha256=digest(sent), reason=reason, metadata=error.metadata,
+                            elapsed_s=time.monotonic() - started)
+                save(stopped, dict(data, sha256=digest(compact(data))))
+                raise ValueError(f"OpenAI {reason} at {key}. See stopped.json. No automatic retry.") from None
             data = dict(request_sha256=digest(sent), answer_sha256=digest(text.encode()),
                         text=text, metadata=metadata, elapsed_s=time.monotonic() - started)
             save(reply, dict(data, sha256=digest(compact(data))))
