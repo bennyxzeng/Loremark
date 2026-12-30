@@ -41,7 +41,9 @@ def parse_args(argv):
     run.add_argument("--effort", choices=["low", "medium", "high"], default="high")
     run.add_argument("--max-calls", required=True, type=int, help="new calls this invocation")
     run.add_argument("--max-usd", default="100", help="cumulative estimated cost limit for WORK (up to 100)")
-    commands.add_parser("replay").add_argument("work", type=Path)
+    replay = commands.add_parser("replay")
+    replay.add_argument("work", type=Path)
+    replay.add_argument("--report", action="store_true", help="emit verified usage as JSON")
     args = parser.parse_args(argv)
     if args.command == "run":
         try:
@@ -119,6 +121,30 @@ def check_usage(metadata, reserve):
     return total, incoming + 4 * output
 
 
+def usage_report(calls):
+    """Summarize receipts for this WORK only. Section sums are not context sizes."""
+    volumes = {}
+    for call in calls:
+        volume = call["id"].split(".")[0]
+        volumes.setdefault(volume, []).append(call)
+
+    def summary(rows):
+        def values(key):
+            return [r[key] for r in rows]
+
+        return dict(
+            calls=len(rows), corrections=sum(r["id"].endswith(".repair") for r in rows),
+            sections=len({r["id"].split(".p")[0] for r in rows}),
+            input_tokens=sum(values("input_tokens")), cached_input_tokens=sum(values("cached_input_tokens")),
+            output_tokens=sum(values("output_tokens")), total_tokens=sum(values("total_tokens")),
+            max_input_tokens=max(values("input_tokens")), max_request_tokens=max(values("total_tokens")),
+            max_background_bytes=max(values("background_bytes")),
+            usd_upper_estimate=sum(r["input_tokens"] + 4 * r["output_tokens"] for r in rows) / UNITS_PER_USD,
+        )
+
+    return dict(total=summary(calls), volumes={k: summary(v) for k, v in volumes.items()}, requests=calls)
+
+
 def dispatch(args, engine, pin):
     work = args.work
     calls, story = safe(work / "calls"), safe(work / "story.json")
@@ -127,6 +153,8 @@ def dispatch(args, engine, pin):
     if not isinstance(stages, list) or set(stages) != {p.name for p in calls.iterdir()}:
         raise ValueError("Missing or unexpected call directory. No automatic retry.")
     seen = set()
+    report = args.command == "replay" and args.report
+    receipts = []
     api = None
     new = spent = tokens = peak = 0
     while True:
@@ -149,6 +177,9 @@ def dispatch(args, engine, pin):
                     raise ValueError("Archive differs from replay.")
             else:
                 save(story, archive)
+            if report:
+                print(json.dumps(usage_report(receipts)))
+                return
             print(f"Complete · {len(seen)} calls ({new} new) · {tokens} tokens · peak {peak} · "
                   f"estimated <= ${spent / UNITS_PER_USD:.6f}", flush=True)
             return
@@ -204,6 +235,11 @@ def dispatch(args, engine, pin):
                 or data["answer_sha256"] != digest(text.encode())):
             raise ValueError(f"Receipt mismatch at {key}.")
         total, units = check_usage(data["metadata"], reserve)
+        if report:
+            usage = data["metadata"]["usage"]
+            receipts.append(dict(id=key, background_bytes=task["background_bytes"], **{
+                field: usage[field] for field in ("input_tokens", "cached_input_tokens", "output_tokens", "total_tokens")
+            }))
         spent += units
         tokens += total
         peak = max(peak, total)

@@ -55,11 +55,13 @@ class BatchV5Test(unittest.TestCase):
         section = f"v{n}.section-002"
         batch.save(self.inputs / f"{section}.json", {"section_id": section, "paragraphs": {"p0001": text + section}})
 
-    def cli(self, *, replay=False, calls=2, usd="100", expected=0, effort="high", base=None):
+    def cli(self, *, replay=False, calls=2, usd="100", expected=0, effort="high", base=None, report=False):
         argv = ["replay" if replay else "run", str(self.work)]
         if not replay:
             argv.extend([f"--inputs={self.inputs}", "--provider=openai", "--api-billing-checked",
                          "--model=gpt-6.2-sol", f"--effort={effort}", f"--max-calls={calls}", f"--max-usd={usd}"])
+        if report:
+            argv.append("--report")
         if base:
             argv.append(f"--base={base}")
         out = io.StringIO()
@@ -203,6 +205,13 @@ class BatchV5Test(unittest.TestCase):
         self.assertEqual(len(story["repairs"]), 1)
         self.assertEqual([row["section"] for row in story["entries"]], ["v2.section-002", "v10.section-002"])
         self.assertIn("0 new", self.cli(replay=True))
+        stats = json.loads(self.cli(replay=True, report=True))
+        self.assertEqual(stats["total"]["corrections"], 1)
+        self.assertEqual(stats["total"]["sections"], 2)
+        self.assertEqual(stats["volumes"]["v2"]["total_tokens"], 14000)
+        self.assertEqual(stats["total"]["max_request_tokens"], 7000)
+        self.assertEqual(stats["total"]["cached_input_tokens"], 6000)
+        self.assertEqual(stats["total"]["usd_upper_estimate"], 0.12)
         self.assertEqual(self.ask.call_count, 3)
 
 
