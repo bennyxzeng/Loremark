@@ -140,6 +140,21 @@ class BatchV5Test(unittest.TestCase):
         self.assertIn("Complete", self.cli())
         self.assertEqual(self.ask.call_count, 2)
 
+    def test_misspelled_source_chapter_is_not_silently_skipped(self):
+        path = self.inputs / "v10.section-002.json"
+        for name in ("v10.sectoin-002.json", "v10.section-002.JSON", "part.json"):
+            temp = path.rename(self.inputs / name)
+            self.assertIn("Invalid chapter file name", self.cli(expected=1))
+            self.assertFalse((self.work / "batch.json").exists())
+            temp.rename(path)
+        self.OpenAI.assert_not_called()
+        (self.inputs / "v10.section-002.json.lock").touch()
+        (self.inputs / ".DS_Store").touch()
+        self.assertIn("Paused", self.cli(calls=1))
+        (self.inputs / "v3section-001.json").touch()
+        self.assertIn("Invalid chapter file name", self.cli(expected=1))
+        self.assertEqual(self.ask.call_count, 1)
+
     def test_finder_metadata_does_not_block_setup_resume_or_replay(self):
         self.work.mkdir()
         (self.work / ".DS_Store").write_bytes(b"finder")

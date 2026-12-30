@@ -65,12 +65,16 @@ def parse_args(argv):
 def inventory(directory):
     def position(path):
         match = re.fullmatch(r"v([1-9][0-9]*)\.section-([0-9]{3,})", path.stem)
-        if not match or not int(match[2]) or str(int(match[2])).zfill(3) != match[2]:
+        if (path.suffix != ".json" or not match or not int(match[2])
+                or str(int(match[2])).zfill(3) != match[2]):
             raise ValueError("Invalid chapter file name.")
         return int(match[1]), int(match[2])
 
     files = []
-    for path in sorted(directory.glob("v*.section-*.json"), key=position):
+    # A misspelled chapter must not silently disappear from the pinned book.
+    # Prefix exports may also contain .json.lock files.
+    chapters = (p for p in directory.iterdir() if p.suffix.lower() == ".json")
+    for path in sorted(chapters, key=position):
         raw = safe(path).read_bytes()
         if single_object(raw.decode()).get("section_id") != path.stem:
             raise ValueError("Chapter file name and section_id differ.")
