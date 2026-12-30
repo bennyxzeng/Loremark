@@ -12,7 +12,8 @@ void main(List<String> args) {
   try {
     require(
       args.length == 3 || args.length == 4,
-      'Usage: inspect.dart STORY.json v1.section-002 p0010 [E1|--source|--window|--prefix=NEW_DIR]',
+      'Usage: inspect.dart STORY.json v1.section-002 p0010 '
+      '[E1|--source|--window|--scene=SECTION/PARAGRAPH|--prefix=NEW_DIR]',
     );
     final archive = readArchive(File(args[0]));
     if (args.length == 4 && args.last.startsWith('--prefix=')) {
@@ -44,6 +45,12 @@ void main(List<String> args) {
     final result = switch (option) {
       '--source' => readSource(entries, section, at),
       '--window' => readingWindow(entries, section, at),
+      String value when value.startsWith('--scene=') => sceneSource(
+        entries,
+        section,
+        at,
+        value.substring('--scene='.length),
+      ),
       _ when option == null || RegExp(r'^E[1-9][0-9]*$').hasMatch(option) =>
         ReadingView.at(entries, section, at).snapshot(entity: option),
       _ => throw const FormatException(

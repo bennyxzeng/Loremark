@@ -53,6 +53,52 @@ Json _scene(String end, String text) => {
 };
 
 void main() {
+  test('a visible scene or change opens only its own original range', () {
+    final records = rowsOf(_story(), 'entries');
+    final window = readingWindow(records, _section, 'p0002');
+    final bg = window['background'];
+    final firstScene = bg['近场'].first.first as String;
+    final change = bg['历次变化（按相关性，非现状）'].single.first as String;
+    expect(sceneSource(records, _section, 'p0002', firstScene), {
+      'section': sample.section,
+      'paragraphs': {'p0001': sample.source['p0001']},
+    });
+    final old = sceneSource(records, _section, 'p0002', change);
+    expect(old['section'], sample.section);
+    expect(old['paragraphs'].keys, ['p0002', 'p0003', 'p0004']);
+    expect(
+      sceneSource(records, _section, 'p0002', '$_section/p0001')['paragraphs'],
+      {'p0001': '又到北站。'},
+    );
+    final last = sceneSource(records, _section, 'p0004', '$_section/p0003');
+    expect(last['paragraphs'], records.last['paragraphs']);
+    expect(
+      bytes(jsonEncode(last['paragraphs'])),
+      lessThanOrEqualTo(sourceLimit),
+    );
+  });
+
+  test('unavailable scenes and invalid reading positions cannot be opened', () {
+    final records = rowsOf(_story(), 'entries');
+    for (final bad in [
+      '$_section/p0002', // read text in an unfinished passage
+      '$_section/p0004', // unread text
+      'v3.section-001/p0001',
+      '$_section/p9000',
+      'p0001',
+      '$_section//p0001',
+    ]) {
+      expect(
+        () => sceneSource(records, _section, 'p0003', bad),
+        throwsFormatException,
+      );
+    }
+    expect(
+      () => sceneSource(records, _section, 'p0005', '$_section/p0001'),
+      throwsFormatException,
+    );
+  });
+
   test('offline window excludes all generated fields of an open passage', () {
     final records = rowsOf(_story(), 'entries');
     final alternative = rowsOf(_story(ending: '目击者'), 'entries');

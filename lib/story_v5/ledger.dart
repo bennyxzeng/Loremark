@@ -284,6 +284,39 @@ class ReadingView {
   throw FormatException('Unprocessed reading position $section/$at');
 }
 
+/// Resolve a scene or change locator from the background. Scene boundaries
+/// themselves are annotations, so only a finished passage can be expanded.
+Json sceneSource(
+  List<Json> entries,
+  String section,
+  String at,
+  String locator,
+) {
+  final cut = readingCut(entries, section, at);
+  final parts = locator.split('/');
+  require(parts.length == 2, 'Expected a section/paragraph locator');
+  final key = parts.last;
+  for (final e in cut.completed) {
+    if (e['section'] != parts.first) continue;
+    final source = (e['paragraphs'] as Map).cast<String, String>();
+    if (!source.containsKey(key)) continue;
+    final index = paragraphNumber(key);
+    for (final scene in rowsOf(e, 'scenes')) {
+      final start = paragraphNumber(scene['start']);
+      final end = paragraphNumber(scene['end']);
+      if (index < start || index > end) continue;
+      return {
+        'section': parts.first,
+        'paragraphs': {
+          for (var i = start; i <= end; i++)
+            paragraphId(i): source[paragraphId(i)]!,
+        },
+      };
+    }
+  }
+  throw FormatException('No visible scene at $locator');
+}
+
 /// The retained paragraph IDs stay in the original section's coordinate
 /// system, including in a partially read passage. No model annotations here.
 Map<String, String> readSource(
