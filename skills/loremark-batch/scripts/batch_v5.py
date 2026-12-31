@@ -286,11 +286,20 @@ def dispatch(args, engine, pin):
             # detached log reader must not leave a false unknown outcome.
             print(f"Calling {len(seen)} | {key} | background {task['background_bytes']} B", flush=True)
             folder.mkdir()
-            save(prompt, sent)
-            # A second marker outside the folder detects a removed final call
-            # even if the process died before writing its reply.
+            try:
+                save(prompt, sent)
+                # Keep a second marker outside the folder, even if the final
+                # call directory later disappears before its reply is saved.
+                save(index, {"ids": [*stages, key]})
+            except OSError:
+                # Only this invocation knows it hasn't reached the provider.
+                # Never infer that from an incomplete receipt during resume.
+                if load(index) == {"ids": stages}:
+                    if prompt.exists() and safe(prompt).read_bytes() == sent:
+                        prompt.unlink()
+                    folder.rmdir()
+                raise
             stages.append(key)
-            save(index, {"ids": stages})
             started = time.monotonic()
             try:
                 text, metadata = api.ask(request, schema=schema.decode(), max_output_tokens=reserve, timeout=1800)

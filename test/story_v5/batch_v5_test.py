@@ -248,6 +248,28 @@ class BatchV5Test(unittest.TestCase):
         self.assertIn("Missing", self.cli(expected=1))
         self.assertEqual(self.ask.call_count, 1)
 
+    def test_failed_preparation_releases_only_the_unsent_call(self):
+        self.cli(calls=1)
+        original = (self.first / "reply.json").read_bytes()
+        save = batch.save
+
+        for fault in ["request.json", "stages.json", "reply.json"]:
+            def no_space(path, data):
+                if path.name == fault:
+                    raise OSError(28, "No space left")
+                save(path, data)
+
+            with patch.object(batch, "save", no_space):
+                self.assertIn("No space left", self.cli(expected=1))
+            self.assertEqual((self.first / "reply.json").read_bytes(), original)
+            if fault != "reply.json":
+                self.assertEqual(self.ask.call_count, 1)
+                self.assertEqual(batch.load(self.work / "stages.json")["ids"], [self.first.name])
+                self.assertEqual(list(self.first.parent.iterdir()), [self.first])
+        # The final failure occurred after sending. The marker must survive.
+        self.assertIn("Unknown call outcome", self.cli(expected=1))
+        self.assertEqual(self.ask.call_count, 2)
+
     @patch.object(batch, "OpenAI", openai_api.OpenAI)
     @patch.object(openai_api, "api_key", return_value="sk-local-test")
     @patch.object(openai_api, "_post")
