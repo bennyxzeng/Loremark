@@ -107,6 +107,54 @@ void main() {
     expect(bytes(bg.text), lessThanOrEqualTo(backgroundLimit));
   });
 
+  test('a late callsign and the original name can follow eight hits', () {
+    final titles = [for (var i = 1; i <= 8; i++) '第$i任守灯人'];
+    final names = ['林安', ...titles, '雨燕', '夜班信使'];
+    final entry = scene(1, names.join('、'), '旧时的守灯人有过多个头衔。');
+    entry['names'] = [
+      for (final name in names)
+        {'kind': '人物', 'ref': 'E1', 'name': name, 'at': 'p0001'},
+    ];
+    final memory = StoryMemory()..remember(entry);
+    final bg = memory.recall(
+      Passage('v14.section-001', {'p0001': '${titles.join("、")}。来电代号「雨燕」。'}),
+    );
+    final row = (jsonDecode(bg.text)['名册'] as List).single;
+    expect(row[0], 'E1');
+    expect(row[2], [...titles, '雨燕', '林安']);
+    expect(bytes(bg.text), lessThanOrEqualTo(backgroundLimit));
+  });
+
+  test('returning aliases share a bounded allowance across actors', () {
+    final memory = StoryMemory();
+    final all = <String>[];
+    for (var i = 1; i <= 20; i++) {
+      final labels = [
+        for (var j = 0; j < 24; j++)
+          '船${i.toString().padLeft(2, "0")}号${j.toString().padLeft(2, "0")}',
+      ];
+      final entry = scene(i, labels.join('、'), '信使换乘其他船只。');
+      entry['names'] = [
+        for (final name in labels)
+          {'kind': '人物', 'ref': 'E$i', 'name': name, 'at': 'p0001'},
+      ];
+      memory.remember(entry);
+      all.addAll(labels);
+    }
+    final bg = memory.recall(
+      Passage('v21.section-001', {'p0001': all.join('、')}),
+    );
+    final roster = jsonDecode(bg.text)['名册'] as List;
+    expect(roster, hasLength(20));
+    final overflow = [for (final row in roster) ...(row[2] as List).skip(8)];
+    expect(overflow, isNotEmpty);
+    expect(
+      overflow.fold<int>(0, (n, x) => n + bytes(jsonEncode(x)) + 1),
+      lessThanOrEqualTo(400),
+    );
+    expect(bytes(bg.text), lessThanOrEqualTo(backgroundLimit));
+  });
+
   test('extra aliases cannot crowd a returning actor out of the roster', () {
     final memory = StoryMemory();
     for (var i = 1; i <= 40; i++) {

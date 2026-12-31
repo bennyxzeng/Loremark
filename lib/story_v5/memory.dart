@@ -238,7 +238,9 @@ class StoryMemory {
       if (history.add(sceneLine(scenes[i]))) includeCast(scenes[i], 2);
     }
 
-    final roster = _Pool(3000);
+    // Reserve a little of the existing background for exact matches that
+    // would otherwise fall off a long list. Shared across the whole roster.
+    final roster = _Pool(3000), overflow = _Pool(400);
     final extra = <(List<String>, Iterable<String>)>[];
     final visible = <String>{};
     // Recent introductions are useful for pronouns and anonymous returnees.
@@ -254,7 +256,12 @@ class StoryMemory {
       final selected = names.take(8).toList();
       if (roster.add([id, kind[id], selected])) {
         visible.add(id);
-        extra.add((selected, labels.toList().reversed));
+        for (final name in names.skip(8)) {
+          if (overflow.reserve(name)) selected.add(name);
+        }
+        if (selected.length < 8) {
+          extra.add((selected, labels.toList().reversed));
+        }
       }
     }
     for (final (selected, rest) in extra) {
