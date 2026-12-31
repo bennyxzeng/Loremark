@@ -222,6 +222,23 @@ class BatchV5Test(unittest.TestCase):
         self.cli(expected=1)
         self.assertEqual(self.ask.call_count, 1)
 
+    def test_broken_progress_pipe_before_send_leaves_batch_resumable(self):
+        class ClosedPipe(io.StringIO):
+            def flush(self):
+                raise BrokenPipeError("disconnected")
+
+        argv = ["run", str(self.work), f"--inputs={self.inputs}", "--provider=openai",
+                "--api-billing-checked", "--max-calls=2", "--max-usd=5"]
+        with redirect_stdout(ClosedPipe()), redirect_stderr(io.StringIO()):
+            self.assertEqual(batch.main(argv), 1)
+        self.ask.assert_not_called()
+        self.assertFalse(self.first.exists())
+        self.assertEqual(batch.load(self.work / "stages.json"), {"ids": []})
+        with io.TextIOWrapper(io.BytesIO(), encoding="ascii") as sink, redirect_stdout(sink):
+            self.assertEqual(batch.main(argv), 0)
+        self.assertEqual(self.ask.call_count, 2)
+        self.assertIn("0 new", self.cli(replay=True))
+
     def test_no_resend_after_unknown_outcome(self):
         self.ask.side_effect = RuntimeError("network")
         self.cli(expected=1)

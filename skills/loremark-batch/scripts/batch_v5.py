@@ -238,7 +238,7 @@ def dispatch(args, engine, pin):
             if report:
                 print(json.dumps(usage_report(receipts)))
                 return
-            print(f"Complete · {len(seen)} calls ({new} new) · {tokens} tokens · peak {peak} · "
+            print(f"Complete | {len(seen)} calls ({new} new) | {tokens} tokens | peak {peak} | "
                   f"estimated <= ${spent / UNITS_PER_USD:.6f}", flush=True)
             return
 
@@ -277,18 +277,20 @@ def dispatch(args, engine, pin):
                 raise ValueError(f"Missing or out-of-order receipt at {key}.")
             if new >= args.max_calls or spent + upper + 4 * reserve > args.budget:
                 reason = "--max-calls" if new >= args.max_calls else "--max-usd"
-                print(f"Paused before {key} at {reason} · {new} new · estimated <= ${spent / UNITS_PER_USD:.6f}",
+                print(f"Paused before {key} at {reason} | {new} new | estimated <= ${spent / UNITS_PER_USD:.6f}",
                       flush=True)
                 return
             if api is None:
                 api = OpenAI(args.model, args.effort)
+            # Flush progress before marking this call as possibly sent. A
+            # detached log reader must not leave a false unknown outcome.
+            print(f"Calling {len(seen)} | {key} | background {task['background_bytes']} B", flush=True)
             folder.mkdir()
             save(prompt, sent)
             # A second marker outside the folder detects a removed final call
             # even if the process died before writing its reply.
             stages.append(key)
             save(index, {"ids": stages})
-            print(f"Calling {len(seen)} · {key} · background {task['background_bytes']} B", flush=True)
             started = time.monotonic()
             try:
                 text, metadata = api.ask(request, schema=schema.decode(), max_output_tokens=reserve, timeout=1800)
@@ -322,7 +324,7 @@ def dispatch(args, engine, pin):
         tokens += total
         peak = max(peak, total)
         if fresh:
-            print(f"Saved {key} · {total} tokens · {data['elapsed_s']:.1f}s · "
+            print(f"Saved {key} | {total} tokens | {data['elapsed_s']:.1f}s | "
                   f"cumulative <= ${spent / UNITS_PER_USD:.6f}", flush=True)
         engine.stdin.write(compact(single_object(text)).decode() + "\n")
         engine.stdin.flush()
@@ -351,7 +353,7 @@ def main(argv=None):
                         engine.terminate()
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError) as error:
-        print(f"Stopped · {error}", file=sys.stderr)
+        print(f"Stopped | {error}", file=sys.stderr)
         return 1
     finally:
         os.umask(prior)
