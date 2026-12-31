@@ -135,23 +135,32 @@ void main() {
   });
 
   test('qualified paragraph IDs are local only to the exact input section', () {
-    final answer = draft();
-    for (final key in answer.keys) {
-      final field = key == 'scenes' ? 'end' : 'at';
-      for (final row in rowsOf(answer, key)) {
-        row[field] = '${sample.section}/${row[field]}';
+    for (final separator in ['/', '.']) {
+      final answer = draft();
+      for (final key in answer.keys) {
+        final field = key == 'scenes' ? 'end' : 'at';
+        for (final row in rowsOf(answer, key)) {
+          row[field] = '${sample.section}$separator${row[field]}';
+        }
       }
+      final saved = jsonEncode(answer);
+      expect(
+        Ledger().append(sample, answer, {}),
+        Ledger().append(sample, draft(), {}),
+      );
+      expect(jsonEncode(answer), saved);
     }
-    final saved = jsonEncode(answer);
-    expect(
-      Ledger().append(sample, answer, {}),
-      Ledger().append(sample, draft(), {}),
-    );
-    expect(jsonEncode(answer), saved);
+    final answer = draft();
     for (final bad in [
       'v2.section-002/p0003',
       'v1.section-002/p0099',
       'x/p0003',
+      'v2.section-002.p0003',
+      'v1.section-002.p0099',
+      'v1.section-002.p0004', // Real ID, wrong evidence for this quote.
+      'v1.section-002.p0001-p0003',
+      'v1.section-002..p0003',
+      'v1.section-0020.p0003',
     ]) {
       answer['links'][0]['at'] = bad;
       expect(() => Ledger().append(sample, answer, {}), throwsFormatException);

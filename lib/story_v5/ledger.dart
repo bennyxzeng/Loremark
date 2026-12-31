@@ -41,14 +41,16 @@ class Ledger {
         for (final r in rowsOf(answer, table))
           {...answerObject(r, fields, table)},
       ];
-      // The background uses section/pNNNN. Accept the same spelling only
-      // for this section. Range and literal checks below still apply.
+      // The background uses section/pNNNN and the passage ID starts with
+      // section.pNNNN. Accept either exact local prefix. Range and literal
+      // checks below still apply to the entire remainder.
       final field = table == 'scenes' ? 'end' : 'at';
-      final prefix = '${p.section}/';
       for (final row in result) {
         final value = row[field];
-        if (value is String && value.startsWith(prefix)) {
-          row[field] = value.substring(prefix.length);
+        if (value is String &&
+            (value.startsWith('${p.section}/') ||
+                value.startsWith('${p.section}.'))) {
+          row[field] = value.substring(p.section.length + 1);
         }
       }
       return result;
