@@ -1,6 +1,6 @@
 # LAMS V5 · 按阅读进度建立系列档案
 
-实验入口为 [batch_v5.py](../../skills/loremark-batch/scripts/batch_v5.py)，在仓库根目录运行。当前使用 OpenAI Responses API 的 `gpt-6.2-sol`，默认推理强度 `high`。使用原有的 EPUB 段落提取器，独立建库。手机端、Ask 与 V4 存档不受影响。
+实验入口为 [batch_v5.py](../../skills/loremark-batch/scripts/batch_v5.py)，在仓库根目录运行。支持 OpenAI Responses API 的 `gpt-6.2-sol` 和 Antigravity CLI 的 Gemini Neon high。两者都默认按 `high` 运行。使用原有的 EPUB 段落提取器，独立建库。手机端、Ask 与 V4 存档不受影响。
 
 ## 先用离线样例查看阅读边界
 
@@ -27,10 +27,17 @@ project=$(mktemp -d .scratch/loremark-v5/book.XXXXXX)
 batch=skills/loremark-batch/scripts/batch_v5.py
 dart tool/story_v4/chapters.dart --epub="$epub1" --volume=v1 --out="$project/inputs"
 dart tool/story_v4/chapters.dart --epub="$epub2" --volume=v2 --out="$project/inputs"
+```
+
+两种服务各自使用独立工作目录。请选择已授权处理这些原文的服务。续跑时沿用原服务。
+
+### OpenAI API
+
+```sh
 python3 skills/loremark-batch/scripts/openai_api.py
 ```
 
-最后一条只检查环境变量或仓库根目录 `.env` 中是否配置了 `OPENAI_API_KEY`，不会测试权限和余额。使用 API 会将原文和选中的前情发送给 OpenAI，按项目计费。确认授权、额度和范围后再运行。以下示例最多发起 20 个新请求，当前工作目录预算为 5 美元。
+这条命令只检查环境变量或仓库根目录 `.env` 中是否配置了 `OPENAI_API_KEY`，不会测试权限和余额。使用 API 会将原文和选中的前情发送给 OpenAI，按项目计费。确认授权、额度和范围后再运行。以下示例最多发起 20 个新请求，当前工作目录预算为 5 美元。
 
 ```sh
 python3 "$batch" run "$project/work" --inputs="$project/inputs" \
@@ -44,6 +51,20 @@ python3 "$batch" run "$project/work" --inputs="$project/inputs" \
 - 需要接新卷时，在新的输入目录中只放后续章节，用新的工作目录执行 `run`，额外传入 `--base="$project/work/story.json"`。程序固定并校验前卷副本，恢复编号、场景和记忆。新输入须晚于已有末章，或从同章紧接着的下一段继续。调用计数和金额仅针对新工作目录。请自行核实同一作品、卷序和遗漏章节。
 - 答复的 `at` 和 `end` 使用原段号，如 `p0008`。如果模型照用了前情中的出处格式 `v1.section-002/p0008` 或片段编号格式 `v1.section-002.p0008`，仅当卷章精确相同才去掉前缀。仍须处在本片内，并逐字核对称呼和引文。原答保持不变。
 - 发生拒答、截断、用量缺失、网络结果不明、回执损坏或二次校验失败时停机。检查对应 `calls/<片段>/` 和可能存在的 `engine-error.json`。服务端返回可识别的拒答、截断或未完成响应时，`stopped.json` 保留原因、已返回的用量和请求标识，不采纳部分答案。网络结果不明时可能只有 `request.json`。两种情况均不会自动重发。不要删除未决调用标记或改写原答。先核对服务端用量，确认失败原因。修改提示词、检索算法或模型后应使用新的工作目录，旧批次须用原代码回放。
+
+### Antigravity CLI · Gemini Neon high
+
+用 `agy login --status`、`agy models` 和 `agy usage` 在本机确认 Google 订阅、模型与可用额度。确认授权的章节和调用次数后运行。这里的 `work` 须为空，或是同一批次之前留下的目录。与 Sol 对照时请为两者各建一个工作目录。
+
+```sh
+python3 "$batch" run "$project/work" --inputs="$project/inputs" \
+  --provider=antigravity --subscription-checked --model=gemini-4-neon \
+  --effort=high --max-calls=20
+```
+
+每片只创建一个临时、无工具的阅读会话，走已登录的 CLI。只把选中的正文和前情送往 Google。每次调用关闭额外积分选项，保持账户设置。提示开头附上与 Sol 一致的 JSON Schema，由本地程序校验。用量提示会在保存完整回答后暂停，核对额度后按同一条命令续跑。若服务结果不明，不自动重发。不能传 OpenAI 的计费选项或 `--max-usd`。
+
+[CLI 参数表](https://antigravity.google/docs/cli/reference/)和本机帮助中没有可核实的单次输出 token 上限。发送前按正文、前情、提示及 Schema 的 UTF-8 字节数估算，另留 24,576 给 CLI 包装和 30,000 给生成。纠正时，完全相同的前缀还可按已知输入加新增字节和 4,096 余量估算。预估超过 100,000 即停止。每个回答都检查模型、单轮、输入、含思考的输出和总量。实收超出预估或 100,000 会停止入库。这个入口无法在服务端强制截停生成。需要在发送时设定生成上限的批次应选用支持此参数的服务。
 
 ## 离线检查和读取
 
@@ -61,8 +82,8 @@ dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --window
 `--report` 分别列出整批 `total`、每卷 `volumes`、每章 `sections` 和单次请求 `requests`。例如查 `sections["v2.section-003"]` 可以看到这一章所有正文片与额外纠正的合计。续建只统计当前工作目录。
 
 - `calls` 等于正文片数 `passages` 加自动纠正次数 `corrections`。`total_tokens` 含缓存输入和推理输出。缺少推理细分时报告空值。
-- `max_request_tokens` 是单次输入加输出的实收峰值。`max_preflight_bound` 是带完整输出预留的预检峰值。整章累计用量可以高于单次窗口。
-- `usd_standard_estimate` 按每百万 tokens 的未命中输入 2 美元、缓存命中输入 0.10 美元、含推理输出 10 美元估算。`usd_upper_estimate` 使用与预算相同的保守输入单价。两项都包括纠正，以实际账单为准。
+- `max_request_tokens` 是单次输入加输出的实收峰值。OpenAI 的 `max_preflight_bound` 含完整输出预留。Neon 的 `max_preflight_estimate` 是估算，另报 `quota_warnings`，不折算美元。整章累计用量可以高于单次窗口。
+- OpenAI 的 `usd_standard_estimate` 按每百万 tokens 的未命中输入 2 美元、缓存命中输入 0.10 美元、含推理输出 10 美元估算。`usd_upper_estimate` 使用与预算相同的保守输入单价。两项都包括纠正，以实际账单为准。
 
 `inspect` 默认返回截至指定段的可见称呼、同一身份关联、场景和变化。提供实体编号时仅返回该身份组的记录。`--source` 读取该章截至该段的原文。身份、旧称、角色认知和故事时间要分开看。人物卡按阅读顺序列出有时期和来源的变化，后读到的回忆不会覆盖先前读到的后事。
 
@@ -101,7 +122,7 @@ fi
 
 1. [切分](../../lib/story_v5/passage.dart)按段号顺序打包，编码后的正文每次最多 14,000 字节，优先利用分隔符。段号保持不变，正文不截断。单段过大、缺段、空章会在首个请求前报错。
 2. [召回](../../lib/story_v5/memory.dart)只看已提交记录。名册、近期场景、相关旧场景、人物变化和上段末尾共用不超过 13,000 字节的背景。名册先给各候选保留本片命中的称呼和首个称呼，再用余量补充旧别名，每个候选最多八个称呼。旧场景按概括里的相邻字对匹配，用两个字各自出现过的场景数降低常用词的权重。正文重现一个至少两字、只属于同一编号组的称呼时，如果此人过去只参与过一场，就提高那场的匹配分。两人共用某一方的首称且正文用到该称呼时，优先回查该方与对方之间的身份记录，仍需正文确认。遇到原句复现时，最多优先选取一个命中原段的旧场景，仅传概括和位置。即便双方都出场，关系仍参与筛选。没有递归展开、全系列名单或额外卷末摘要请求。
-3. [生成和校验](engine.dart)每片一次。程序按 UTF-8 字节保守估计完整输入和 Schema，另加 4,096 余量与 20,000 输出预留，总数不得超过 100,000。客户端禁用自动截断，按回执再查实际用量。只有完整答复被本地格式、引用或范围校验拒绝时，允许携原答和错误单独纠正一次，同样受限并单独计费。该界限约束单次上下文，本地存储、检索耗时、全书请求数与总费用仍可随书长增长。
+3. [生成和校验](engine.dart)每片一次。程序按 UTF-8 字节保守估计完整输入和 Schema，另加 4,096 余量与 20,000 输出预留，总数不得超过 100,000。OpenAI 客户端禁用自动截断，按回执再查实际用量。Neon 另做上文所述的 CLI 预检和实收核对。只有完整答复被本地格式、引用或范围校验拒绝时，允许携原答和错误单独纠正一次，同样受限并单独计费。该界限约束单次上下文，本地存储、检索耗时、全书请求数与总费用仍可随书长增长。
 4. [记录和回退](../../lib/story_v5/ledger.dart)由程序分配稳定编号并推导连续场景范围。模型只提交称呼、身份连接、场景和重要变化。证据段标明出处。整片读完之前，任何看过本片后文的模型判断都不能对读者生效。回退时从已完成的片重建身份组。片中仍可查看前情、旧人物卡和已读原文。原始档案含后文，不得直接用于面向读者的界面或问答。程序无法单凭逐字命中证明身份、情节和因果正确。
 5. 场景保留人物、起止段与概括。影响剧情的数字要连同对象记录。普通物品数量、服饰、陈设、原话等由未来的 Ask 在读者边界内回查原段。当前只提供导航和原文接口。
 

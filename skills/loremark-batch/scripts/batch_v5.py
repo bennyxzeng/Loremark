@@ -11,6 +11,7 @@ import time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+import neon_v5
 from batch import single_object
 from batch_io import digest, load, lock, safe, save
 from openai_api import OpenAI, ResponseStopped
@@ -36,12 +37,14 @@ def parse_args(argv):
     run.add_argument("work", type=Path)
     run.add_argument("--inputs", type=Path, required=True)
     run.add_argument("--base", type=Path, help="previous completed V5 story.json, for new sections only")
-    run.add_argument("--provider", choices=["openai"], required=True)
-    run.add_argument("--api-billing-checked", action="store_true", required=True)
-    run.add_argument("--model", choices=[MODEL], default=MODEL)
+    run.add_argument("--provider", choices=["openai", "antigravity"], required=True)
+    auth = run.add_mutually_exclusive_group(required=True)
+    auth.add_argument("--api-billing-checked", action="store_true")
+    auth.add_argument("--subscription-checked", action="store_true")
+    run.add_argument("--model", choices=[MODEL, neon_v5.MODEL, neon_v5.SLUG])
     run.add_argument("--effort", choices=["low", "medium", "high"], default="high")
     run.add_argument("--max-calls", required=True, type=int, help="new calls this invocation")
-    run.add_argument("--max-usd", help="cumulative WORK limit (up to 100 USD), required until first saved")
+    run.add_argument("--max-usd", help="OpenAI only: cumulative WORK limit up to 100 USD, required until saved")
     replay = commands.add_parser("replay")
     replay.add_argument("work", type=Path)
     replay.add_argument("--report", action="store_true", help="emit verified usage as JSON")
@@ -49,6 +52,16 @@ def parse_args(argv):
     if args.command == "run":
         if args.max_calls <= 0:
             parser.error("Positive call limit required.")
+        if args.provider == "antigravity":
+            if not args.subscription_checked or args.max_usd is not None:
+                parser.error("Antigravity requires --subscription-checked and no API budget.")
+            if args.model not in (None, neon_v5.MODEL, neon_v5.SLUG) or args.effort != "high":
+                parser.error("V5 Antigravity requires Gemini Neon high.")
+            args.model = neon_v5.MODEL
+        else:
+            if not args.api_billing_checked or args.model not in (None, MODEL):
+                parser.error("V5 OpenAI requires --api-billing-checked and GPT-6.2 Sol.")
+            args.model = MODEL
         if args.max_usd is not None:
             try:
                 budget = Decimal(args.max_usd)
@@ -115,7 +128,7 @@ def pin_batch(args):
             config["base_sha256"] = digest(prefix)
         chapters = inventory(original)
         if not manifest.exists():
-            if args.max_usd is None:
+            if args.provider == "openai" and args.max_usd is None:
                 raise ValueError("Set --max-usd for a new WORK.")
             if work_names(work) - {".batch-v5.lock"}:
                 raise ValueError("New batch requires an empty WORK.")
@@ -130,7 +143,11 @@ def pin_batch(args):
         elif load(manifest) != dict(config, chapters=chapters):
             raise ValueError("Changed source or model settings.")
     pin = load(manifest)
-    if (pin["version"] != 5 or pin["provider"] != "openai" or pin["model"] != MODEL
+    if args.command == "replay":
+        args.provider = pin["provider"]
+    valid = (pin["provider"] == "openai" and pin["model"] == MODEL and pin["effort"] in ("low", "medium", "high")
+             or (pin["provider"], pin["model"], pin["effort"]) == ("antigravity", neon_v5.MODEL, "high"))
+    if (pin["version"] != 5 or not valid
             or pin.get("base_sha256") != (digest(base.read_bytes()) if base.exists() else None)
             or pin["chapters"] != inventory(inputs)
             or work_names(inputs) != {c["name"] for c in pin["chapters"]}):
@@ -168,7 +185,7 @@ def check_usage(metadata, reserve):
     return total, incoming + 4 * output
 
 
-def usage_report(calls):
+def usage_report(calls, provider="openai"):
     """Summarize receipts for this WORK only. Section sums are not context sizes."""
     volumes, sections = {}, {}
     for call in calls:
@@ -184,20 +201,24 @@ def usage_report(calls):
         reasoning = values("reasoning_output_tokens")
         incoming, cached = sum(values("input_tokens")), sum(values("cached_input_tokens"))
         output = sum(values("output_tokens"))
-        return dict(
+        result = dict(
             calls=len(rows), passages=len(rows) - corrections, corrections=corrections,
             sections=len({r["id"].split(".p")[0] for r in rows}),
             input_tokens=incoming, cached_input_tokens=cached,
             reasoning_output_tokens=None if None in reasoning else sum(reasoning),
             output_tokens=output, total_tokens=sum(values("total_tokens")),
             max_input_tokens=max(values("input_tokens")), max_request_tokens=max(values("total_tokens")),
-            max_preflight_bound=max(values("preflight_bound")),
             max_background_bytes=max(values("background_bytes")),
-            # Sol standard $2/M input, $0.10/M cached, $10/M output.
-            # Reserve the higher write price in the run budget regardless of cache hits.
-            usd_standard_estimate=(20 * (incoming - cached) + cached + 100 * output) / 10_000_000,
-            usd_upper_estimate=(incoming + 4 * output) / UNITS_PER_USD,
         )
+        if provider == "antigravity":
+            result["max_preflight_estimate"] = max(values("preflight_estimate"))
+            result["quota_warnings"] = sum(values("quota_warning"))
+        else:
+            # Sol standard $2/M input, $0.10/M cached, $10/M output.
+            result["max_preflight_bound"] = max(values("preflight_bound"))
+            result["usd_standard_estimate"] = (20 * (incoming - cached) + cached + 100 * output) / 10_000_000
+            result["usd_upper_estimate"] = (incoming + 4 * output) / UNITS_PER_USD
+        return result
 
     return dict(total=summary(calls), volumes={k: summary(v) for k, v in volumes.items()},
                 sections={k: summary(v) for k, v in sections.items()}, requests=calls)
@@ -205,6 +226,8 @@ def usage_report(calls):
 
 def dispatch(args, engine, pin):
     work = args.work
+    neon = args.provider == "antigravity"
+    previous = None
     calls, story = safe(work / "calls"), safe(work / "story.json")
     index = work / "stages.json"
     stages = load(index)["ids"]
@@ -215,6 +238,10 @@ def dispatch(args, engine, pin):
     receipts = []
     api = None
     new = spent = tokens = peak = 0
+
+    def cost():
+        return "Antigravity subscription" if neon else f"estimated <= ${spent / UNITS_PER_USD:.6f}"
+
     while True:
         line = engine.stdout.readline()
         if not line:
@@ -236,10 +263,9 @@ def dispatch(args, engine, pin):
             else:
                 save(story, archive)
             if report:
-                print(json.dumps(usage_report(receipts)))
+                print(json.dumps(usage_report(receipts, args.provider)))
                 return
-            print(f"Complete | {len(seen)} calls ({new} new) | {tokens} tokens | peak {peak} | "
-                  f"estimated <= ${spent / UNITS_PER_USD:.6f}", flush=True)
+            print(f"Complete | {len(seen)} calls ({new} new) | {tokens} tokens | peak {peak} | {cost()}", flush=True)
             return
 
         key = task["id"]
@@ -254,7 +280,16 @@ def dispatch(args, engine, pin):
         folder = safe(calls / key)
         prompt, reply = safe(folder / "request.json"), safe(folder / "reply.json")
         stopped = safe(folder / "stopped.json")
-        sent = compact(dict(task, batch_sha256=pin, number=len(seen)))
+        envelope = dict(task, batch_sha256=pin, number=len(seen))
+        if neon:
+            prior = previous if key.endswith(".repair") else None
+            request, estimate = neon_v5.prepare(request, schema.decode(), prior)
+            if estimate > LIMIT:
+                raise ValueError(f"Neon request could exceed 100K at {key}.")
+            # max_output_tokens is an API control. Pin the actual CLI payload.
+            del envelope["max_output_tokens"]
+            envelope.update(input_sha256=digest(request.encode()), preflight_estimate=estimate)
+        sent = compact(envelope)
         fresh = len(seen) > len(stages)
         if not fresh:
             if key != stages[len(seen) - 1]:
@@ -269,19 +304,18 @@ def dispatch(args, engine, pin):
                         or failure.get("request_sha256") != digest(sent)
                         or reason not in ("max_output_tokens", "refusal", "incomplete")):
                     raise ValueError(f"Invalid stopped receipt at {key}.")
-                raise ValueError(f"OpenAI {reason} at {key}. See stopped.json. No automatic retry.")
+                raise ValueError(f"{args.provider} {reason} at {key}. See stopped.json. No automatic retry.")
             if not reply.exists():
                 raise ValueError(f"Unknown call outcome at {key}. Check provider usage. No automatic retry.")
         else:
             if story.exists() or args.command == "replay":
                 raise ValueError(f"Missing or out-of-order receipt at {key}.")
-            if new >= args.max_calls or spent + upper + 4 * reserve > args.budget:
+            if new >= args.max_calls or (not neon and spent + upper + 4 * reserve > args.budget):
                 reason = "--max-calls" if new >= args.max_calls else "--max-usd"
-                print(f"Paused before {key} at {reason} | {new} new | estimated <= ${spent / UNITS_PER_USD:.6f}",
-                      flush=True)
+                print(f"Paused before {key} at {reason} | {new} new | {cost()}", flush=True)
                 return
             if api is None:
-                api = OpenAI(args.model, args.effort)
+                api = neon_v5.client(args.subscription_checked) if neon else OpenAI(args.model, args.effort)
             # Flush progress before marking this call as possibly sent. A
             # detached log reader must not leave a false unknown outcome.
             print(f"Calling {len(seen)} | {key} | background {task['background_bytes']} B", flush=True)
@@ -302,7 +336,10 @@ def dispatch(args, engine, pin):
             stages.append(key)
             started = time.monotonic()
             try:
-                text, metadata = api.ask(request, schema=schema.decode(), max_output_tokens=reserve, timeout=1800)
+                if neon:
+                    text, metadata = neon_v5.ask(api, request)
+                else:
+                    text, metadata = api.ask(request, schema=schema.decode(), max_output_tokens=reserve, timeout=1800)
             except (OutputLimit, ResponseStopped) as error:
                 # Keep accounting evidence without publishing a partial answer,
                 # a refusal body or any free-form error to the story engine.
@@ -310,7 +347,7 @@ def dispatch(args, engine, pin):
                 data = dict(request_sha256=digest(sent), reason=reason, metadata=error.metadata,
                             elapsed_s=time.monotonic() - started)
                 save(stopped, dict(data, sha256=digest(compact(data))))
-                raise ValueError(f"OpenAI {reason} at {key}. See stopped.json. No automatic retry.") from None
+                raise ValueError(f"{args.provider} {reason} at {key}. See stopped.json. No automatic retry.") from None
             data = dict(request_sha256=digest(sent), answer_sha256=digest(text.encode()),
                         text=text, metadata=metadata, elapsed_s=time.monotonic() - started)
             save(reply, dict(data, sha256=digest(compact(data))))
@@ -322,10 +359,24 @@ def dispatch(args, engine, pin):
         if (checksum != digest(compact(data)) or data["request_sha256"] != digest(sent)
                 or data["answer_sha256"] != digest(text.encode())):
             raise ValueError(f"Receipt mismatch at {key}.")
-        total, units = check_usage(data["metadata"], reserve)
+        metadata = data["metadata"]
+        if neon:
+            usage = neon_v5.usage(metadata)
+            total, _ = check_usage({"usage": usage}, LIMIT)
+            if total > estimate:
+                raise ValueError(f"Neon usage exceeds preflight estimate at {key}.")
+            units = 0
+            previous = request, usage["input_tokens"]
+            text = neon_v5.content(text)
+            bounds = dict(preflight_estimate=estimate, quota_warning=metadata.get("quota_warning", False))
+            if fresh and bounds["quota_warning"]:
+                raise ValueError("Quota warning. Receipt saved. Check agy usage before resuming.")
+        else:
+            total, units = check_usage(metadata, reserve)
+            usage = metadata["usage"]
+            bounds = dict(preflight_bound=upper + reserve)
         if report:
-            usage = data["metadata"]["usage"]
-            receipts.append(dict(id=key, background_bytes=task["background_bytes"], preflight_bound=upper + reserve,
+            receipts.append(dict(id=key, background_bytes=task["background_bytes"], **bounds,
                                  reasoning_output_tokens=usage.get("reasoning_output_tokens"), **{
                 field: usage[field] for field in ("input_tokens", "cached_input_tokens", "output_tokens", "total_tokens")
             }))
@@ -333,8 +384,7 @@ def dispatch(args, engine, pin):
         tokens += total
         peak = max(peak, total)
         if fresh:
-            print(f"Saved {key} | {total} tokens | {data['elapsed_s']:.1f}s | "
-                  f"cumulative <= ${spent / UNITS_PER_USD:.6f}", flush=True)
+            print(f"Saved {key} | {total} tokens | {data['elapsed_s']:.1f}s | {cost()}", flush=True)
         engine.stdin.write(compact(single_object(text)).decode() + "\n")
         engine.stdin.flush()
 
@@ -347,7 +397,7 @@ def main(argv=None):
             args.work.mkdir(parents=True, exist_ok=True)
         with lock(args.work, name=".batch-v5.lock"):
             pin = pin_batch(args)
-            if args.command == "run":
+            if args.command == "run" and args.provider == "openai":
                 work_budget(args, pin)
             env = {k: os.environ[k] for k in os.environ if k != "OPENAI_API_KEY"}
             command = [*ENGINE, str(args.work / "inputs")]

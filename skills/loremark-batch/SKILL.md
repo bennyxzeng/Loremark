@@ -5,7 +5,7 @@ description: Run or resume a Loremark EPUB Story Map through an explicitly reque
 
 # Loremark Batch
 
-Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. For a new LAMS V5 series with the OpenAI API, use [Series V5](#series-v5). For an explicit V4 batch or V4 work directory, use [Series V4](#series-v4). Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
+Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. For a new LAMS V5 series with the OpenAI API or Gemini Neon high, use [Series V5](#series-v5). For an explicit V4 batch or V4 work directory, use [Series V4](#series-v4). Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
 
 ## Identify the run
 
@@ -34,7 +34,7 @@ Use the requested model and effort. If effort is unspecified, omit the effort fl
 
 ## Series V5
 
-Set `effort` to the requested reasoning effort (default `high`). For a new LAMS series using the OpenAI API and GPT-6.2 Sol, prefer [the V5 workflow](../../tool/story_v5/README.md) unless the user selected an earlier version. Keep existing work on its original version. V5 uses the V4 EPUB cutter, then `skills/loremark-batch/scripts/batch_v5.py`. Export just the authorized chapters into an empty private directory under `.scratch/loremark-v5/`, checking titles, coverage and volume numbering. All selected volumes are processed in numeric order. A new continuation takes `--base=PREVIOUS_WORK/story.json` and only later chapters. V5 performs no separate volume briefing.
+Set `effort` to the requested reasoning effort (default `high`). For a new LAMS series using the OpenAI API with GPT-6.2 Sol or Antigravity with Gemini Neon high, prefer [the V5 workflow](../../tool/story_v5/README.md) unless the user selected an earlier version. Keep existing work on its original version. V5 uses the V4 EPUB cutter, then `skills/loremark-batch/scripts/batch_v5.py`. Export just the authorized chapters into an empty private directory under `.scratch/loremark-v5/`, checking titles, coverage and volume numbering. All selected volumes are processed in numeric order. A new continuation takes `--base=PREVIOUS_WORK/story.json` and only later chapters. V5 performs no separate volume briefing.
 
 ```sh
 batch=skills/loremark-batch/scripts/batch_v5.py
@@ -43,9 +43,17 @@ python3 "$batch" run "$work" --inputs="$inputs" --provider=openai --api-billing-
 python3 "$batch" replay "$work" --report
 ```
 
-On a planned pause, resume within the remaining authorization. The call limit applies per invocation. A new work directory needs an explicit dollar limit, and a resumed run inherits the last limit unless changed explicitly. The dollar estimate is cumulative per work directory. Count all directories against the user's total budget. One fully received invalid draft may trigger a separately metered correction. Never resubmit an unknown call, change an existing reply or silently switch models. Only run replay after completion.
+For an authorized Antigravity run, check `agy login --status`, `agy models` and `agy usage` first. Use a separate work directory for each provider. The CLI adapter uses the Google subscription, requests no extra credits and verifies a single no-tool turn per request. It checks a conservative estimate plus actual input and output after each response. The CLI has no verified server-side output cap. Disclose this limit when relevant.
 
-Use the replay report's `sections` for chapter totals including corrections. Report the single-call peak `max_request_tokens` separately from `total_tokens`. Use `usd_standard_estimate` for comparisons and `usd_upper_estimate` for budget tracking. Both are estimates.
+```sh
+python3 "$batch" run "$work" --inputs="$inputs" --provider=antigravity --subscription-checked \
+  --model=gemini-4-neon --effort=high --max-calls="$limit"
+python3 "$batch" replay "$work" --report
+```
+
+On a planned pause, resume within the remaining authorization. The call limit applies per invocation. If a subscription warning paused the run, recheck quota first. A new OpenAI work directory needs an explicit dollar limit, and a resumed run inherits the last limit unless changed explicitly. The dollar estimate is cumulative per work directory. Count all directories against the user's total budget. One fully received invalid draft may trigger a separately metered correction. Never resubmit an unknown call, change an existing reply or silently switch models. Only run replay after completion.
+
+Use the replay report's `sections` for chapter totals including corrections. Report the single-call peak `max_request_tokens` separately from `total_tokens`. For OpenAI use `usd_standard_estimate` for comparisons and `usd_upper_estimate` for budget tracking. Both are estimates.
 
 Check both actual receipt totals and paragraph-bounded views with `tool/story_v5/inspect.dart`. Cards and identity groups include only completed passages. Even the first literal label on a new ID can give away an identity before it is revealed. Use `inspect.dart STORY SECTION PARAGRAPH --window` to retrieve bounded evidence offline, excluding every annotation from an unfinished passage. For an exact cutoff, `--prefix=NEW_DIR` exports completed history and at most one pending excerpt offline. The optional [prefix run](../../tool/story_v5/README.md#读到片中时) uses the same model protocol and a separate budget. It can continue at the next paragraph of the same chapter. Never splice its newly assigned IDs into the original archive. Report corrections, semantic gaps, delayed visibility and paid prefix calls separately from mechanical completion.
 

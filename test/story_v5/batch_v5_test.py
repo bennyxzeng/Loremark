@@ -212,6 +212,123 @@ class BatchV5Test(unittest.TestCase):
                 self.cli(usd=usd)
         self.OpenAI.assert_not_called()
 
+    def neon(self, *options, calls=2, expected=0):
+        args = ["run", str(self.work), f"--inputs={self.inputs}", "--provider=antigravity",
+                "--subscription-checked", f"--max-calls={calls}", *options]
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            code = batch.main(args)
+        self.assertEqual(code, expected, out.getvalue())
+        self.OpenAI.assert_not_called()
+        return out.getvalue()
+
+    def test_neon_cannot_switch_billing_model_or_effort(self):
+        for opt in ["--model=gpt-6.2-sol", "--api-billing-checked", "--effort=medium", "--max-usd=1"]:
+            with self.assertRaises(SystemExit):
+                self.neon(opt)
+        for provider, flag in [("antigravity", "--api-billing-checked"), ("openai", "--subscription-checked")]:
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                batch.parse_args(["run", str(self.work), f"--inputs={self.inputs}", f"--provider={provider}",
+                                  flag, "--max-calls=1"])
+        self.assertFalse(self.work.exists())
+
+    def test_neon_only_reuses_exact_measured_prefix_and_a_single_fenced_object(self):
+        prompt = "甲" * 10500
+        body, _ = batch.neon_v5.prepare(prompt, "{}")
+        extra = "\n" + "乙" * 6000
+        _, unmeasured = batch.neon_v5.prepare(prompt + extra, "{}")
+        self.assertGreater(unmeasured, batch.LIMIT)
+        _, measured = batch.neon_v5.prepare(prompt + extra, "{}", (body, 12000))
+        self.assertEqual(measured, 12000 + len(extra.encode()) + 4096 + 24576 + 30000)
+        with self.assertRaises(ValueError):
+            batch.neon_v5.prepare(prompt + extra, '{"other":true}', (body, 12000))
+        for value in ['notes\n```json\n{}\n```', '```json\n{} {}\n```', '```\n{"x":1,"x":2}\n```']:
+            with self.assertRaises(ValueError):
+                batch.single_object(batch.neon_v5.content(value))
+
+    @staticmethod
+    def neon_metadata(**changes):
+        raw = dict(input_tokens=8700, output_tokens=21000, total_tokens=29700,
+                   cache_read_tokens=32, thinking_tokens=18000)
+        return dict(requested_model=batch.neon_v5.SLUG, effort="high", num_turns=1, usage=dict(raw, **changes))
+
+    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    def test_neon_quota_warning_stops_then_reuses_the_full_answer(self, client):
+        cli = client.return_value
+        cli.slug = batch.neon_v5.SLUG
+        answer = '```json\n{"name":"小兰"}\n```'
+        meta = self.neon_metadata()
+        cli.ask.side_effect = [batch.neon_v5.UsageWarning(answer, meta), ("{}", meta)]
+        self.assertIn("Quota warning", self.neon("--model=gemini-4-neon-high", expected=1))
+        client.assert_called_once_with("antigravity", "gemini-4-neon", "high", subscription_checked=True)
+        prompt = cli.ask.call_args.args[0]
+        self.assertIn('{"type":"object"}\n原文v2.section-002', prompt)
+        self.assertEqual(cli.ask.call_args.kwargs, {"timeout": 1200})
+        self.assertFalse((self.work / "budget.json").exists())
+        self.assertEqual(batch.load(self.first / "reply.json")["text"], answer)
+        self.assertEqual(batch.load(self.first / "request.json")["input_sha256"], batch.digest(prompt.encode()))
+        self.assertIn("Changed source or model", self.cli(expected=1))
+        self.assertIn("1 new", self.neon("--model=gemini-4-neon"))
+        self.assertEqual(cli.ask.call_count, 2)
+        self.assertEqual(batch.load(self.work / "story.json")["answers"], [{"name": "小兰"}, {}])
+        client.reset_mock()
+        stats = json.loads(self.cli(replay=True, report=True))
+        client.assert_not_called()
+        self.assertEqual(stats["total"]["total_tokens"], 59400)
+        self.assertEqual(stats["total"]["quota_warnings"], 1)
+        self.assertEqual(stats["total"]["reasoning_output_tokens"], 36000)
+        self.assertEqual(stats["total"]["cached_input_tokens"], 64)
+        self.assertLessEqual(stats["total"]["max_preflight_estimate"], 100000)
+        self.assertNotIn("usd_upper_estimate", stats["total"])
+        self.assertNotIn("usd_standard_estimate", stats["sections"]["v2.section-002"])
+
+    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    def test_neon_preflight_and_receipt_limits_are_both_checked(self, client):
+        self.chapter(2, "复" * 16000)
+        self.assertIn("100K", self.neon(expected=1))
+        client.assert_not_called()
+        self.chapter(2)
+        cli = client.return_value
+        cli.slug = "gemini-4-neon"
+        self.work = self.root / "fallback"
+        self.assertIn("unavailable", self.neon(expected=1))
+        cli.ask.assert_not_called()
+        cli.slug = batch.neon_v5.SLUG
+        for fault, meta in [
+            ("overflow", self.neon_metadata(output_tokens=91301, total_tokens=100001)),
+            ("bad-sum", self.neon_metadata(total_tokens=5000)),
+            ("bad-turns", dict(self.neon_metadata(), num_turns=2)),
+            ("bad-effort", dict(self.neon_metadata(), effort="medium")),
+            ("bad-model", dict(self.neon_metadata(), requested_model="other")),
+            ("bad-thinking", self.neon_metadata(thinking_tokens=21001)),
+        ]:
+            self.work = self.root / fault
+            cli.ask.reset_mock()
+            cli.ask.return_value = ("{}", meta)
+            self.neon(expected=1)
+            self.neon(expected=1)
+            cli.ask.assert_called_once()
+            self.assertFalse((self.work / "story.json").exists())
+
+    @patch.object(batch, "ENGINE", REAL_ENGINE)
+    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    def test_neon_dart_correction_reuses_measured_input_and_stays_on_subscription(self, client):
+        cli = client.return_value
+        cli.slug = batch.neon_v5.SLUG
+        scene = dict(end="p0001", period="雨季", mode="主线", present=[], summary="原文")
+        valid = json.dumps(dict(names=[], links=[], scenes=[scene], changes=[]))
+        cli.ask.side_effect = [(text, self.neon_metadata()) for text in ("{}", valid, valid)]
+        self.assertIn(".repair", self.neon(calls=1))
+        self.assertIn("2 new", self.neon())
+        original, repair, _ = [call.args[0] for call in cli.ask.call_args_list]
+        self.assertTrue(repair.startswith(original + "\n上次答复未入库"))
+        self.assertEqual(cli.ask.call_count, 3)
+        stats = json.loads(self.cli(replay=True, report=True))
+        self.assertEqual(stats["sections"]["v2.section-002"]["corrections"], 1)
+        self.assertEqual(stats["sections"]["v2.section-002"]["calls"], 2)
+        self.assertEqual(stats["total"]["max_request_tokens"], 29700)
+        self.assertEqual(stats["total"]["total_tokens"], 89100)
+
     def test_modified_settings_source_or_work_copy_stop(self):
         self.cli(calls=1)
         self.assertIn("Changed", self.cli(effort="medium", expected=1))
