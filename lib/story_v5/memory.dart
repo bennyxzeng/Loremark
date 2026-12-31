@@ -142,6 +142,7 @@ class StoryMemory {
         hits = <String, double>{};
     String key(String id) => _view.groups.canonical(id);
     final literal = <String>{};
+    final owner = <String, String?>{};
     for (final row in _view.names) {
       final id = key(row['ref']);
       kind[id] = row['kind'];
@@ -150,6 +151,9 @@ class StoryMemory {
       final term = normalizedName(name);
       if (term.isEmpty || !body.contains(term)) continue;
       literal.add(name);
+      if (term.runes.length > 1) {
+        owner.update(term, (old) => old == id ? id : null, ifAbsent: () => id);
+      }
       final count = term.allMatches(body).take(6).length;
       hits[id] = max(
         hits[id] ?? 0.0,
@@ -182,11 +186,13 @@ class StoryMemory {
       }
     }
 
+    Iterable<String> cast(Json row) =>
+        (row['present'] as List).cast<String>().map(key);
     List<Object> sceneLine(Json row) => [
       '${row['section']}/${row['start']}',
       row['mode'],
       row['period'],
-      (row['present'] as List).cast<String>().map(key).toSet().toList(),
+      cast(row).toSet().toList(),
       row['summary'],
     ];
     var boundary = scenes.length;
@@ -195,6 +201,16 @@ class StoryMemory {
       if (!recent.add(sceneLine(row))) break;
       includeCast(row, 5.0 - recent.rows.length * 0.5);
       boundary--;
+    }
+    // For an unambiguous name returning after just one encounter, that
+    // scene may be the only way to find the other participants.
+    final appearances = {
+      for (final id in owner.values.whereType<String>()) id: 0,
+    };
+    for (final scene in scenes) {
+      for (final id in cast(scene).toSet()) {
+        if (appearances.containsKey(id)) appearances[id] = appearances[id]! + 1;
+      }
     }
     // Keep relative weights stable when many unrelated scenes are added.
     // Smoothing limits the influence of one-off characters such as digits.
@@ -206,7 +222,9 @@ class StoryMemory {
       for (final (left, right) in terms.where(query.contains)) {
         score += rarity(left) * rarity(right);
       }
-      if (score > 0) scored.add((score / sqrt(terms.length), i));
+      if (score == 0) continue;
+      if (cast(scenes[i]).any((id) => appearances[id] == 1)) score *= 2;
+      scored.add((score / sqrt(terms.length), i));
     }
     scored.sort(_bestFirst);
     // Reserve at most one of the existing slots for a repeated passage.
@@ -259,10 +277,19 @@ class StoryMemory {
       if (!visible.contains(who) && !visible.contains(other)) continue;
       final strength = max(focus[who] ?? 0.0, focus[other] ?? 0.0);
       final both = hits.containsKey(who) && hits.containsKey(other);
+      // If the earliest label is shared, recover direct identity
+      // evidence before ordinary interactions between the two namesakes.
+      final namesakes =
+          both &&
+          who != other &&
+          row['kind'] == '身份职责' &&
+          literal.contains(alias[who]!.first) &&
+          alias[other]!.contains(alias[who]!.first);
       final fresh = seen.add((who, other, row['kind'], row['basis']));
       final score =
           strength +
           (both ? 6 : 0) +
+          (namesakes ? 6 : 0) +
           (fresh ? 6 : 0) +
           4 / (updates.length - i);
       candidates.add((score, i));

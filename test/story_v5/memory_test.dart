@@ -137,6 +137,65 @@ void main() {
     expect(memory.recall(query).text, bg.text);
   });
 
+  test('a returning name can recover its sole encounter without promoting shared titles', () {
+    final memory = StoryMemory();
+    for (var i = 1; i <= 20; i++) {
+      final entry = scene(i, '信使$i到了邮局。', '在邮局遇到一位旅客。');
+      if (i <= 2) {
+        entry['names'] = [
+          ...rowsOf(entry, 'names'),
+          {'kind': '人物', 'ref': 'E$i', 'name': '东站来客', 'at': 'p0001'},
+        ];
+        entry['paragraphs']['p0001'] = '东站来客信使$i到了邮局。';
+      }
+      memory.remember(entry);
+    }
+    List oldScenes(String who) {
+      final bg = memory.recall(
+        Passage('v21.section-001', {'p0001': '$who记起邮局的事。'}),
+      );
+      return jsonDecode(bg.text)['旧场'];
+    }
+
+    expect(oldScenes('信使1').first.first, 'v1.section-001/p0001');
+    expect(oldScenes('东站来客').first.first, 'v14.section-001/p0001');
+  });
+
+  test(
+    'identity evidence between namesakes survives ordinary shared events',
+    () {
+      String name(int i) =>
+          i <= 2 ? '春灯' : '中转员${i.toString().padLeft(2, '0')}';
+      final labels = [for (var i = 1; i <= 40; i++) name(i)];
+      final entry = scene(1, labels.join('、'), '大家聚在码头。');
+      entry['names'] = [
+        for (final (i, label) in labels.indexed)
+          {'kind': '人物', 'ref': 'E${i + 1}', 'name': label, 'at': 'p0001'},
+      ];
+      entry['changes'] = [
+        for (var i = 2; i <= 40; i++)
+          {
+            'who': 'E1',
+            'other': 'E$i',
+            'at': 'p0001',
+            'mode': '主线',
+            'period': '冬季',
+            'basis': '事实',
+            'kind': i == 2 ? '身份职责' : '关系',
+            'text': i == 2 ? '写信的春灯与送信的春灯只是同名。' : '春灯和${name(i)}约好轮流去下游的港口接船。',
+          },
+      ];
+      final memory = StoryMemory()..remember(entry);
+      final query = Passage('v2.section-001', {
+        'p0001': labels.skip(1).join('、'),
+      });
+      final bg = memory.recall(query);
+      expect(bg.text, contains('只是同名'));
+      expect(bg.text, contains('中转员40约好'));
+      expect(bytes(bg.text), lessThanOrEqualTo(backgroundLimit));
+    },
+  );
+
   test(
     'a rare short clue recalls an anonymous actor ahead of stock phrases',
     () {
