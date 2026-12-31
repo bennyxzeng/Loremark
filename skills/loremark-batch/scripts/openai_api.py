@@ -85,8 +85,9 @@ class ResponseStopped(RuntimeError):
 
 
 class OpenAI:
-    def __init__(self, model, effort):
+    def __init__(self, model, effort, *, disable_implicit_cache=False):
         self.model, self.effort = options(model, effort)
+        self.disable_implicit_cache = disable_implicit_cache
         self.key = api_key()
 
     def ask(self, request, *, timeout, schema, max_output_tokens):
@@ -96,6 +97,10 @@ class OpenAI:
                                          schema=single_object(schema))})
         if self.effort:
             body["reasoning"] = {"effort": self.effort}
+        if self.disable_implicit_cache:
+            # String inputs contain no explicit breakpoints. Do not write a
+            # one-use passage to the prompt cache just to replace it next turn.
+            body["prompt_cache_options"] = {"mode": "explicit"}
         data, request_id = _post(json.dumps(body, ensure_ascii=False).encode(), self.key, timeout)
         try:
             metadata = _metadata(data, request_id)

@@ -119,6 +119,10 @@ def pin_batch(args):
     if args.command == "run":
         original = args.inputs.resolve(strict=True)
         config = dict(version=5, provider=args.provider, model=args.model, effort=args.effort)
+        # Pin the transport setting too. Previously created workspaces used
+        # the provider default and must keep the same request when resumed.
+        if args.provider == "openai" and (not manifest.exists() or "prompt_cache_mode" in load(manifest)):
+            config["prompt_cache_mode"] = "explicit"
         if args.base:
             # Resolve the parent like --inputs, including .. and macOS /tmp.
             # The archive itself must still be a regular, non-symlinked file.
@@ -146,9 +150,11 @@ def pin_batch(args):
     pin = load(manifest)
     if args.command == "replay":
         args.provider = pin["provider"]
+    args.disable_implicit_cache = pin.get("prompt_cache_mode") == "explicit"
     valid = (pin["provider"] == "openai" and pin["model"] == MODEL and pin["effort"] in ("low", "medium", "high")
              or (pin["provider"], pin["model"], pin["effort"]) == ("antigravity", neon_v5.MODEL, "high"))
     if (pin["version"] != 5 or not valid
+            or ("prompt_cache_mode" in pin and (args.provider != "openai" or not args.disable_implicit_cache))
             or pin.get("base_sha256") != (digest(base.read_bytes()) if base.exists() else None)
             or pin["chapters"] != inventory(inputs)
             or work_names(inputs) != {c["name"] for c in pin["chapters"]}):
@@ -330,7 +336,8 @@ def dispatch(args, engine, pin):
                 print(f"Paused before {key} at {reason} | {new} new | {cost()}", flush=True)
                 return
             if api is None:
-                api = neon_v5.client(args.subscription_checked) if neon else OpenAI(args.model, args.effort)
+                api = neon_v5.client(args.subscription_checked) if neon else OpenAI(
+                    args.model, args.effort, disable_implicit_cache=args.disable_implicit_cache)
             # Once a request is marked as sent, its outcome cannot safely be
             # inferred from an exhausted subscription. Check before marking it.
             if neon and min(api.gemini_quota().values()) < 0.02:

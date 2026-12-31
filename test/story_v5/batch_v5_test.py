@@ -79,7 +79,8 @@ class BatchV5Test(unittest.TestCase):
     def test_numeric_order_pause_restart_and_offline_replay(self):
         self.assertIn("--max-calls", self.cli(calls=1))
         self.assertFalse((self.work / "story.json").exists())
-        self.OpenAI.assert_called_once_with(batch.MODEL, "high")
+        self.OpenAI.assert_called_once_with(batch.MODEL, "high", disable_implicit_cache=True)
+        self.assertEqual(batch.load(self.work / "batch.json")["prompt_cache_mode"], "explicit")
         self.ask.assert_called_once_with("原文v2.section-002", schema='{"type":"object"}',
                                          max_output_tokens=20000, timeout=1800)
         self.assertEqual(batch.load(self.first / "reply.json")["text"], self.ask.return_value[0])
@@ -466,6 +467,29 @@ class BatchV5Test(unittest.TestCase):
         # The final failure occurred after sending. The marker must survive.
         self.assertIn("Unknown call outcome", self.cli(expected=1))
         self.assertEqual(self.ask.call_count, 2)
+
+    @patch.object(batch, "OpenAI", openai_api.OpenAI)
+    @patch.object(openai_api, "api_key", return_value="sk-local-test")
+    @patch.object(openai_api, "_post")
+    def test_sol_only_disables_implicit_writes_for_new_v5_work(self, post, _key):
+        usage = dict(input_tokens=4000, output_tokens=3000, total_tokens=7000,
+                     input_tokens_details=dict(cached_tokens=0, cache_write_tokens=0))
+        part = dict(type="output_text", text="{}")
+        message = dict(type="message", role="assistant", status="completed", content=[part])
+        post.return_value = dict(model=batch.MODEL, usage=usage, status="completed", output=[message]), "req_demo"
+        self.cli(calls=1)
+        self.cli(calls=1)
+        self.assertEqual(post.call_count, 2)
+        for call in post.call_args_list:
+            body = json.loads(call.args[0])
+            self.assertEqual(body["prompt_cache_options"], {"mode": "explicit"})
+            self.assertIsInstance(body["input"], str)
+            self.assertFalse(body["store"])
+            self.assertEqual(body["truncation"], "disabled")
+        self.assertEqual(json.loads(self.cli(replay=True, report=True))["total"]["calls_with_write_counts"], 2)
+        other = openai_api.OpenAI(batch.MODEL, "high")
+        other.ask("sample", schema="{}", max_output_tokens=20000, timeout=10)
+        self.assertNotIn("prompt_cache_options", json.loads(post.call_args.args[0]))
 
     @patch.object(batch, "OpenAI", openai_api.OpenAI)
     @patch.object(openai_api, "api_key", return_value="sk-local-test")
