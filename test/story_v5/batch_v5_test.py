@@ -301,6 +301,30 @@ class BatchV5Test(unittest.TestCase):
         self.assertIn("0 new", self.neon())
         self.assertEqual(cli.gemini_quota.call_count, 5)
 
+    @patch.object(subscription_cli, "_identity")
+    @patch.object(subscription_cli, "_run")
+    def test_neon_update_between_quota_and_ask_is_definitely_unsent(self, run, identity):
+        initial, updated = (1, "agy", 10), (1, "agy", 11)
+        identity.side_effect = [initial, initial, updated]
+        catalog = type("Result", (), {"stdout": b"gemini-4-neon-high"})
+        group = dict(name="Gemini Models", buckets=[dict(window="5h", remaining_fraction=0.6)])
+        quota = dict(status="SUCCESS", command=dict(name="usage", data=dict(groups=[group])))
+        run.side_effect = [catalog, type("Result", (), {"stdout": json.dumps(quota).encode()})]
+        self.assertIn("installation changed", self.neon(expected=1))
+        self.assertEqual([c.args[2] for c in run.call_args_list], [["models"], ["usage", "--json"]])
+        self.assertFalse(self.first.exists())
+        self.assertEqual(batch.load(self.work / "stages.json"), {"ids": []})
+        # The same message after launch is not enough to prove non-submission.
+        with patch.object(batch.neon_v5, "SubscriptionCLI") as client:
+            cli = client.return_value
+            cli.slug = batch.neon_v5.SLUG
+            cli.gemini_quota.return_value = {"5h": 1}
+            cli.ask.side_effect = [("{}", self.neon_metadata()), RuntimeError("installation changed")]
+            self.assertIn("installation changed", self.neon(expected=1))
+            self.assertTrue((self.first / "reply.json").is_file())
+            self.assertIn("Unknown call outcome", self.neon(expected=1))
+            self.assertEqual(cli.ask.call_count, 2)
+
     @patch.object(batch.neon_v5, "SubscriptionCLI")
     def test_neon_quota_warning_stops_then_reuses_the_full_answer(self, client):
         cli = client.return_value

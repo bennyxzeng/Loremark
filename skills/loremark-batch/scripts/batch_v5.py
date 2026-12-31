@@ -16,6 +16,7 @@ from batch import single_object
 from batch_io import digest, load, lock, safe, save
 from openai_api import OpenAI, ResponseStopped
 from output_limit import OutputLimit
+from subscription_cli import NotSubmitted
 
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = ["dart", "tool/story_v5/engine.dart"]
@@ -359,6 +360,15 @@ def dispatch(args, engine, pin):
                     text, metadata = neon_v5.ask(api, request)
                 else:
                     text, metadata = api.ask(request, schema=schema.decode(), max_output_tokens=reserve, timeout=1800)
+            except NotSubmitted:
+                # The CLI may have updated since the quota check. Only its
+                # pre-launch identity check can establish that nothing was sent.
+                if (neon and load(index) == {"ids": stages} and prompt.read_bytes() == sent
+                        and not reply.exists() and not stopped.exists()):
+                    save(index, {"ids": stages[:-1]})
+                    prompt.unlink()
+                    folder.rmdir()
+                raise
             except (OutputLimit, ResponseStopped) as error:
                 # Keep accounting evidence without publishing a partial answer,
                 # a refusal body or any free-form error to the story engine.
