@@ -2,6 +2,20 @@
 
 实验入口为 [batch_v5.py](../../skills/loremark-batch/scripts/batch_v5.py)，在仓库根目录运行。当前使用 OpenAI Responses API 的 `gpt-6.2-sol`，默认推理强度 `high`。使用原有的 EPUB 段落提取器，独立建库。手机端、Ask 与 V4 存档不受影响。
 
+## 先用离线样例查看阅读边界
+
+[《潮汐钟》](../../test/fixtures/story_v5/tide.json) 是一篇为回归测试编写的短篇，分成 14 个微型卷、51 段。样例保留了一次 Sol high 建档的实际结果。以下命令不需要密钥，不会发送请求。
+
+```sh
+sample=test/fixtures/story_v5/tide.json
+dart tool/story_v5/inspect.dart "$sample" v14.section-001 p0004 --window
+dart tool/story_v5/inspect.dart "$sample" v14.section-001 p0004 --scene=v1.section-001/p0001
+dart tool/story_v5/inspect.dart "$sample" v14.section-001 p0005 E2
+dart tool/story_v5/inspect.dart "$sample" v14.section-001 p0006 E2
+```
+
+先看旧线索能否定位第一卷，再比较最后两张人物卡。回到 p0004，已显示的新身份关系应再次消失。样例用于校验程序行为，语义仍需核对原文。例如末段只说找到办法，场景却把实施情况未知写成尚未实施。微型卷的长度也不足以代表长篇连载。
+
 ## 从 EPUB 开始
 
 先确定要处理哪些卷和章节。每个系列用一个全新的输入目录，按实际卷次填 `v1`、`v2` 等。默认导出提取器判定的正文，请核对输出中的标题、未选章节、图片和提取备注。也可用 `--sections=002,003` 指定章节。输入目录中的 JSON 文件均须为章节文件，名称与卷章编号一致。形如 `v1.section-001.json.txt` 的错误扩展名会在付费前报错。对应章节旁的 `.json.lock` 可以保留。只发送希望纳入本次分析的文件。
