@@ -107,6 +107,36 @@ void main() {
     expect(bytes(bg.text), lessThanOrEqualTo(backgroundLimit));
   });
 
+  test('extra aliases cannot crowd a returning actor out of the roster', () {
+    final memory = StoryMemory();
+    for (var i = 1; i <= 40; i++) {
+      final labels = [
+        i == 1 ? '白塔信使' : '信使$i',
+        if (i == 1) '竹',
+        for (var j = 1; j <= 7; j++) '西岸第$i区第$j号送信员',
+      ];
+      final entry = scene(i, labels.join('，'), '信使收到了委托。');
+      entry['names'] = [
+        for (final name in labels)
+          {'kind': '人物', 'ref': 'E$i', 'name': name, 'at': 'p0001'},
+      ];
+      memory.remember(entry);
+    }
+    final query = Passage('v41.section-001', {
+      'p0001': '竹与${[for (var i = 2; i <= 40; i++) '信使$i'].join('、')}重逢。',
+    });
+    final bg = memory.recall(query);
+    final roster = jsonDecode(bg.text)['名册'] as List;
+    expect(roster, hasLength(40));
+    expect(
+      roster.singleWhere((row) => row.first == 'E1').last,
+      containsAll(['竹', '白塔信使']),
+    );
+    expect(roster.any((row) => row.last.length > 2), isTrue);
+    expect(bytes(bg.text), lessThanOrEqualTo(backgroundLimit));
+    expect(memory.recall(query).text, bg.text);
+  });
+
   test(
     'a rare short clue recalls an anonymous actor ahead of stock phrases',
     () {

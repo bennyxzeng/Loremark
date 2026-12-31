@@ -13,9 +13,14 @@ class _Pool {
   int remaining;
   final rows = <Object>[];
   bool add(Object row) {
+    if (!reserve(row)) return false;
+    rows.add(row);
+    return true;
+  }
+
+  bool reserve(Object row) {
     final size = bytes(jsonEncode(row)) + 1;
     if (size > remaining) return false;
-    rows.add(row);
     remaining -= size;
     return true;
   }
@@ -216,6 +221,7 @@ class StoryMemory {
     }
 
     final roster = _Pool(3000);
+    final extra = <(List<String>, Iterable<String>)>[];
     final visible = <String>{};
     // Recent introductions are useful for pronouns and anonymous returnees.
     final ids = alias.keys.toList().reversed.toList();
@@ -224,12 +230,22 @@ class StoryMemory {
     for (final (rank, i) in ranked) {
       if (rank == 0 && visible.length >= 20) break;
       final id = ids[-i], labels = alias[id]!;
-      final names = <String>{
-        ...labels.where(literal.contains),
-        labels.first,
-        ...labels.toList().reversed,
-      };
-      if (roster.add([id, kind[id], names.take(8).toList()])) visible.add(id);
+      // Give returning actors room before filling any spare space with
+      // aliases. Losing a single short name can split a long-running card.
+      final names = {...labels.where(literal.contains), labels.first};
+      final selected = names.take(8).toList();
+      if (roster.add([id, kind[id], selected])) {
+        visible.add(id);
+        extra.add((selected, labels.toList().reversed));
+      }
+    }
+    for (final (selected, rest) in extra) {
+      for (final name in rest) {
+        if (selected.length == 8) break;
+        if (!selected.contains(name) && roster.reserve(name)) {
+          selected.add(name);
+        }
+      }
     }
 
     final facts = _Pool(3950);
