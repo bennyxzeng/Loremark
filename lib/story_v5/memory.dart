@@ -142,7 +142,7 @@ class StoryMemory {
         hits = <String, double>{};
     String key(String id) => _view.groups.canonical(id);
     final literal = <String>{};
-    final owner = <String, String?>{};
+    final owners = <String, Set<String>>{};
     for (final row in _view.names) {
       final id = key(row['ref']);
       kind[id] = row['kind'];
@@ -152,7 +152,7 @@ class StoryMemory {
       if (term.isEmpty || !body.contains(term)) continue;
       literal.add(name);
       if (term.runes.length > 1) {
-        owner.update(term, (old) => old == id ? id : null, ifAbsent: () => id);
+        (owners[term] ??= {}).add(id);
       }
       final count = term.allMatches(body).take(6).length;
       hits[id] = max(
@@ -205,7 +205,8 @@ class StoryMemory {
     // For an unambiguous name returning after just one encounter, that
     // scene may be the only way to find the other participants.
     final appearances = {
-      for (final id in owner.values.whereType<String>()) id: 0,
+      for (final ids in owners.values)
+        if (ids.length == 1) ids.single: 0,
     };
     for (final scene in scenes) {
       for (final id in cast(scene).toSet()) {
@@ -273,7 +274,15 @@ class StoryMemory {
       }
     }
 
-    final facts = _Pool(3950);
+    // Only a label matched in this passage and shared by exactly two known
+    // identities singles out a pair. Count owners before trimming the roster.
+    final shared = <(String, String), List<String>>{};
+    for (final MapEntry(key: term, value: ids) in owners.entries) {
+      if (ids.length != 2 || !visible.containsAll(ids)) continue;
+      (shared[entityPair(ids.first, ids.last)] ??= []).add(term);
+    }
+
+    final identities = <(double, int)>[];
     final candidates = <(double, int)>[];
     final seen = <(String, String?, String, String)>{};
     final updates = _view.updates;
@@ -284,29 +293,30 @@ class StoryMemory {
       if (!visible.contains(who) && !visible.contains(other)) continue;
       final strength = max(focus[who] ?? 0.0, focus[other] ?? 0.0);
       final both = hits.containsKey(who) && hits.containsKey(other);
-      // If the earliest label is shared, recover direct identity
-      // evidence before ordinary interactions between the two namesakes.
-      final namesakes =
-          both &&
-          who != other &&
-          row['kind'] == '身份职责' &&
-          literal.contains(alias[who]!.first) &&
-          alias[other]!.contains(alias[who]!.first);
       final fresh = seen.add((who, other, row['kind'], row['basis']));
+      // Prefer only the newest identity record mentioning a matched label
+      // per unordered pair. All other facts keep their ordinary scores.
+      if (other != null && row['kind'] == '身份职责' && shared.isNotEmpty) {
+        final pair = entityPair(who, other);
+        final terms = shared[pair];
+        if (terms != null && terms.any(normalizedName(row['text']).contains)) {
+          identities.add((strength, i));
+          shared.remove(pair);
+          continue;
+        }
+      }
       final score =
           strength +
           (both ? 6 : 0) +
-          (namesakes ? 6 : 0) +
           (fresh ? 6 : 0) +
           4 / (updates.length - i);
       candidates.add((score, i));
     }
-    candidates.sort(_bestFirst);
-    for (final (_, i) in candidates) {
+    List<Object?> factLine(int i) {
       final row = updates[i];
       final who = key(row['who']),
           other = row['other'] == null ? null : key(row['other']);
-      facts.add([
+      return [
         '${row['section']}/${row['at']}',
         row['mode'],
         row['period'],
@@ -315,7 +325,27 @@ class StoryMemory {
         row['kind'],
         row['basis'],
         row['text'],
-      ]);
+      ];
+    }
+
+    const factLimit = 3950;
+    final facts = _Pool(factLimit);
+    identities.sort(_bestFirst);
+    for (final (_, i) in identities) {
+      facts.add(factLine(i));
+    }
+    // Charge identity rows to unused space first, so ordinary facts don't
+    // lose room when other pools have space left. Neither may grow unbounded.
+    final unused =
+        recent.remaining +
+        history.remaining +
+        tail.remaining +
+        roster.remaining +
+        overflow.remaining;
+    facts.remaining += min(unused, factLimit - facts.remaining);
+    candidates.sort(_bestFirst);
+    for (final (_, i) in candidates) {
+      facts.add(factLine(i));
     }
     // A scene can promote a long-absent actor. Only reuse those IDs
     // that also fit in the final roster.

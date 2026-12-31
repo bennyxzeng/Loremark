@@ -209,40 +209,125 @@ void main() {
     expect(oldScenes('东站来客').first.first, 'v14.section-001/p0001');
   });
 
-  test(
-    'identity evidence between namesakes survives ordinary shared events',
-    () {
-      String name(int i) =>
-          i <= 2 ? '春灯' : '中转员${i.toString().padLeft(2, '0')}';
-      final labels = [for (var i = 1; i <= 40; i++) name(i)];
-      final entry = scene(1, labels.join('、'), '大家聚在码头。');
-      entry['names'] = [
-        for (final (i, label) in labels.indexed)
-          {'kind': '人物', 'ref': 'E${i + 1}', 'name': label, 'at': 'p0001'},
+  group('identity evidence in a crowded background', () {
+    const distinction = '写信的春灯与送信的春灯只是同名。';
+    const shared = ['春灯'];
+    ({List<String> identities, List<String> ordinary}) recall({
+      List<String> first = shared,
+      List<String> second = shared,
+      bool reverse = false,
+      bool linked = false,
+      bool anotherPair = false,
+      List<String> records = const [distinction],
+    }) {
+      String worker(int i) => '中转员${i.toString().padLeft(2, '0')}';
+      final workers = [for (var i = 3; i <= 40; i++) worker(i)];
+      final labels = [
+        first,
+        second,
+        for (final (i, name) in workers.indexed)
+          [name, if (anotherPair && i < 2) '秋月'],
+        if (linked) shared,
       ];
+      final entry = scene(1, labels.expand((row) => row).join('、'), '大家聚在码头。');
+      entry['names'] = [
+        for (final (i, names) in labels.indexed)
+          for (final name in names)
+            {'kind': '人物', 'ref': 'E${i + 1}', 'name': name, 'at': 'p0001'},
+      ];
+      if (linked) {
+        entry['links'] = [
+          {'a': 'E41', 'b': 'E2', 'at': 'p0001'},
+        ];
+      }
+      Json change(String who, String other, String kind, String text) => {
+        'who': who,
+        'other': other,
+        'kind': kind,
+        'text': text,
+        'at': 'p0001',
+        'mode': '主线',
+        'period': '冬季',
+        'basis': '事实',
+      };
       entry['changes'] = [
-        for (var i = 2; i <= 40; i++)
-          {
-            'who': 'E1',
-            'other': 'E$i',
-            'at': 'p0001',
-            'mode': '主线',
-            'period': '冬季',
-            'basis': '事实',
-            'kind': i == 2 ? '身份职责' : '关系',
-            'text': i == 2 ? '写信的春灯与送信的春灯只是同名。' : '春灯和${name(i)}约好轮流去下游的港口接船。',
-          },
+        if (anotherPair) change('E3', 'E4', '身份职责', '秋月是两任船长的呼号。'),
+        for (final text in records)
+          change(reverse ? 'E2' : 'E1', reverse ? 'E1' : 'E2', '身份职责', text),
+        for (var i = 3; i <= 40; i++)
+          change('E1', 'E$i', '关系', '春灯和${worker(i)}约好轮流去下游的港口接船。'),
       ];
       final memory = StoryMemory()..remember(entry);
       final query = Passage('v2.section-001', {
-        'p0001': labels.skip(1).join('、'),
+        'p0001': '春灯、${workers.join("、")}${anotherPair ? "、秋月" : ""}',
       });
       final bg = memory.recall(query);
-      expect(bg.text, contains('只是同名'));
-      expect(bg.text, contains('中转员40约好'));
+      expect(bg.visible, hasLength(40));
       expect(bytes(bg.text), lessThanOrEqualTo(backgroundLimit));
-    },
-  );
+      final rows = jsonDecode(bg.text)['历次变化（按相关性，非现状）'] as List;
+      expect(rows.length, lessThan(workers.length));
+      expect(rows.any((r) => r.last.contains('中转员40约好')), isTrue);
+      List<String> texts(String kind) => [
+        for (final row in rows)
+          if (row[5] == kind) row.last as String,
+      ];
+      return (identities: texts('身份职责'), ordinary: texts('关系'));
+    }
+
+    test('unused space preserves the ordinary facts in order', () {
+      final before = recall(records: []);
+      final after = recall();
+      expect(after.identities, [distinction]);
+      expect(after.ordinary, before.ordinary);
+    });
+
+    test('shared aliases work in either direction and in any position', () {
+      for (final reverse in [false, true]) {
+        for (final names in [
+          ['春灯', '林枫'],
+          ['林枫', '春灯'],
+        ]) {
+          final result = recall(
+            first: names,
+            second: ['沈青', '春灯'],
+            reverse: reverse,
+          );
+          expect(result.identities, [distinction]);
+        }
+      }
+    });
+
+    test('count normalized aliases once per linked identity', () {
+      final result = recall(first: ['春·灯'], second: ['沈青', '春灯'], linked: true);
+      expect(result.identities, [distinction]);
+    });
+
+    test('unrelated duties get no priority', () {
+      expect(recall(records: ['林枫指派沈青管理仓库。']).identities, isEmpty);
+    });
+
+    test('a title shared with a third identity gets no priority', () {
+      // Worker E3 is also known as 中转员03.
+      expect(
+        recall(
+          first: ['中转员03'],
+          second: ['中转员03'],
+          records: ['两任中转员03分属不同辖区。'],
+        ).identities,
+        isEmpty,
+      );
+    });
+
+    test('each pair gets priority for its latest matching record', () {
+      expect(
+        recall(
+          anotherPair: true,
+          records: ['上一任春灯是写信人。', distinction, '林枫调去东站。'],
+        ).identities,
+        unorderedEquals([distinction, '秋月是两任船长的呼号。']),
+      );
+    });
+  });
 
   test(
     'a rare short clue recalls an anonymous actor ahead of stock phrases',
