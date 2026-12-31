@@ -1,27 +1,38 @@
-"""One isolated Codex or Antigravity subscription turn per V5 request."""
+"""One isolated Claude, Codex or Antigravity subscription turn per V5 request."""
 
+import math
 import re
 import time
 from datetime import datetime
 
+import claude_print
 from subscription_cli import SubscriptionCLI, UsageWarning, options
 
 NEON_MODEL = "gemini-4-neon"
 NEON_SLUG = NEON_MODEL + "-high"
+LABELS = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
+USAGE_CHECKS = {"claude": "Claude usage and overage settings",
+                "codex": "Codex /status and overage settings", "antigravity": "agy usage"}
 
 
 def model_settings(provider, model, effort):
+    if provider == "claude":
+        if model not in (None, claude_print.MODEL) or effort != claude_print.EFFORT:
+            raise ValueError("V5 Claude requires Claude Opus 5.6 high.")
+        return claude_print.MODEL, claude_print.EFFORT
     if provider == "antigravity":
         if model not in (None, NEON_MODEL, NEON_SLUG) or effort != "high":
             raise ValueError("V5 Antigravity requires Gemini Neon high.")
         return NEON_MODEL, effort
-    if provider != "codex" or model in (NEON_MODEL, NEON_SLUG):
+    if provider != "codex" or model in (NEON_MODEL, NEON_SLUG, claude_print.MODEL):
         raise ValueError("Expected a Codex model ID.")
     return options(provider, model, effort)
 
 
-def prepare(provider, request, schema, previous=None):
-    # Only Codex supports a separate schema without CLI-driven retries.
+def prepare(provider, request, schema, previous=None, *, reserve):
+    if provider == "claude":
+        # Match the Opus comparison, counting the full correction each time.
+        return request, schema, len(request.encode()) + len(schema.encode()) + 8192 + reserve
     if provider == "codex":
         body, output_schema = request, schema
     else:
@@ -43,6 +54,9 @@ def prepare(provider, request, schema, previous=None):
 
 
 def client(args):
+    if args.provider == "claude":
+        claude_print.preflight(subscription_checked=args.subscription_checked)
+        return claude_print
     cli = SubscriptionCLI(args.provider, args.model, args.effort, subscription_checked=args.subscription_checked)
     if args.provider == "antigravity" and cli.slug != NEON_SLUG:
         raise RuntimeError("Gemini Neon high is unavailable. Check agy models.")
@@ -81,12 +95,15 @@ def quota_ready(cli, wait):
     return min(current.values()) >= 0.02
 
 
-def ask(cli, body, output_schema):
+def ask(cli, body, output_schema, *, reserve):
     try:
+        if cli is claude_print:
+            return cli.ask(body, model=cli.MODEL, effort=cli.EFFORT, timeout=1500,
+                           schema=output_schema, max_output_tokens=reserve)
         if output_schema is not None:
             return cli.ask(body, schema=output_schema, timeout=1800)
         return cli.ask(body, timeout=1200)
-    except UsageWarning as warning:
+    except (UsageWarning, claude_print.UsageWarning) as warning:
         # Save a complete answer before pausing. A subsequent explicitly
         # authorized run can reuse the receipt without sending it again.
         return warning.answer, dict(warning.metadata, quota_warning=True)
@@ -94,11 +111,23 @@ def ask(cli, body, output_schema):
 
 def usage(args, metadata):
     expected = NEON_SLUG if args.provider == "antigravity" else args.model
-    if (metadata.get("requested_model") != expected or metadata.get("effort") != args.effort
+    field = "model" if args.provider == "claude" else "requested_model"
+    if (metadata.get(field) != expected or metadata.get("effort") != args.effort
             or type(metadata.get("num_turns")) is not int or metadata["num_turns"] != 1
             or type(metadata.get("quota_warning", False)) is not bool):
         raise ValueError("Unexpected CLI model, effort, turn count or quota warning.")
     raw = metadata["usage"]
+    if args.provider == "claude":
+        # Claude reports uncached input, cache reads and cache writes separately.
+        uncached, cached, written, output = (raw.get(key) for key in (
+            "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"))
+        price = metadata.get("total_cost_usd")
+        if (any(type(n) is not int or n < 0 for n in (uncached, cached, written, output))
+                or type(price) not in (float, int) or not math.isfinite(price) or price < 0):
+            raise ValueError("Invalid Claude usage or CLI price estimate.")
+        incoming = uncached + cached + written
+        return dict(input_tokens=incoming, cached_input_tokens=cached, cache_write_input_tokens=written,
+                    output_tokens=output, total_tokens=incoming + output)
     if args.provider == "codex":
         return raw
     # The CLI includes cache reads and thinking in its input/output counts.

@@ -5,7 +5,7 @@ description: Run or resume a Loremark EPUB Story Map through an explicitly reque
 
 # Loremark Batch
 
-Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. For a new LAMS V5 series with Codex CLI, the OpenAI API or Gemini Neon high, use [Series V5](#series-v5). For an explicit V4 batch or V4 work directory, use [Series V4](#series-v4). Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
+Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. For a new LAMS V5 series with Claude Code, Codex CLI, the OpenAI API or Gemini Neon high, use [Series V5](#series-v5). For an explicit V4 batch or V4 work directory, use [Series V4](#series-v4). Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
 
 ## Identify the run
 
@@ -26,7 +26,7 @@ For paid or subscription calls always pass `--provider`. For a new run or trial,
 | Provider | Model arguments |
 | --- | --- |
 | `openai` (V4 and V5) | `model_args=(--model "$model")`, add `--effort` only when requested and supported |
-| `claude` (through V4) | `model_args=()` uses the fixed Claude Opus 5.6 at high effort |
+| `claude` | `model_args=()` uses the fixed Claude Opus 5.6 at high effort |
 | `codex` | `model_args=(--model "$model" --effort "$effort")` using a model available to the account |
 | `antigravity` | `model_args=(--model "$model" --effort "$effort")` using a compatible pair from `agy models` |
 
@@ -34,9 +34,17 @@ Use the requested model and effort. If effort is unspecified, V5 defaults to `hi
 
 ## Series V5
 
-Set `effort` to the requested reasoning effort (default `high`). For a new LAMS series using Codex CLI, the OpenAI API with GPT-6.2 Sol or Antigravity with Gemini Neon high, prefer [the V5 workflow](../../tool/story_v5/README.md) unless the user selected an earlier version. Keep existing work on its original version. V5 uses the V4 EPUB cutter, then `skills/loremark-batch/scripts/batch_v5.py`. Export just the authorized chapters into an empty private directory under `.scratch/loremark-v5/`, checking titles, coverage and volume numbering. All selected volumes are processed in numeric order. A new continuation takes `--base=PREVIOUS_WORK/story.json` and only later chapters. V5 performs no separate volume briefing.
+Set `effort` to the requested reasoning effort (default `high`). For a new LAMS series using Claude Opus 5.6 high, Codex CLI, the OpenAI API with GPT-6.2 Sol or Antigravity with Gemini Neon high, prefer [the V5 workflow](../../tool/story_v5/README.md) unless the user selected an earlier version. Keep existing work on its original version. V5 uses the V4 EPUB cutter, then `skills/loremark-batch/scripts/batch_v5.py`. Export just the authorized chapters into an empty private directory under `.scratch/loremark-v5/`, checking titles, coverage and volume numbering. All selected volumes are processed in numeric order. A new continuation takes `--base=PREVIOUS_WORK/story.json` and only later chapters. V5 performs no separate volume briefing.
 
 Set `batch=skills/loremark-batch/scripts/batch_v5.py`. Run only the authorized provider below. Keep separate work directories even when Codex and the API use the same model.
+
+For Claude Code, check `claude auth status`, [plan usage](https://claude.ai/settings/usage) and overage settings first. Use a personal claude.ai subscription. V5 runs one isolated `claude -p` request per passage or correction, fixed to Opus 5.6 high with a 20,000 token output limit. A warning on a verified reply saves it and stops. Recheck the account before resuming. The report's `cli_list_usd` is a CLI price estimate. Report actual subscription charges separately if known. Leave old experimental `contract.json` directories intact.
+
+```sh
+python3 "$batch" run "$work" --inputs="$inputs" --provider=claude --subscription-checked \
+  --max-calls="$limit"
+python3 "$batch" replay "$work" --report
+```
 
 For Codex CLI, verify ChatGPT login with `codex login status`, check `/status` and overage settings, and specify an available model ID. The batch passes the V5 schema to one isolated `codex exec` turn per passage or correction. It checks estimated and actual token usage without a server-side output cap. A warning on a complete reply saves it and stops. Recheck the subscription before resuming. Do not switch to API billing.
 

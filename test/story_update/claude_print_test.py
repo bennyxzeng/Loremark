@@ -120,6 +120,16 @@ class ClaudePrintTest(unittest.TestCase):
         self.assertEqual((meta["num_turns"], meta["stop_reason"]), (1, "tool_use"))
         self.assertNotIn("private", str(meta))
 
+    def test_output_limit_is_local_to_the_requested_generation(self):
+        cli.preflight(subscription_checked=True)
+        for invalid in (True, 0, -1, "20000"):
+            with self.assertRaises(RuntimeError):
+                self.ask(max_output_tokens=invalid)
+        self.ask(max_output_tokens=20000)
+        self.ask()
+        limits = [kw["env"].get("CLAUDE_CODE_MAX_OUTPUT_TOKENS") for _, kw in self.calls]
+        self.assertEqual(limits, [None, None, "20000", None, None])
+
     def test_rejected_schema_answer_is_returned_for_the_caller_to_save(self):
         cli.preflight(subscription_checked=True)
         stopped = dict(subtype="error_max_turns", is_error=True, terminal_reason="max_turns")

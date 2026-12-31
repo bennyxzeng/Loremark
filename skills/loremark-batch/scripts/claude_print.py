@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 from output_limit import check_length
+from subscription_cli import NotSubmitted
 
 MODEL = "claude-opus-5-6"
 EFFORT = "high"
@@ -66,16 +67,19 @@ def _environment():
     }
 
 
-def _run(binary, args, *, timeout, prompt="", schema=None):
+def _run(binary, args, *, timeout, prompt="", schema=None, max_output_tokens=None):
     # --bare would disable subscription login. Apply identical isolation to
     # auth and print so user/project config can't change the provider.
     command = [binary, "--safe-mode", "--restricted", "--setting-sources", "",
                "--strict-mcp-config", *args]
     stage = "claude -p" if prompt else "claude auth status"
+    env = _environment()
+    if max_output_tokens is not None:
+        env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(max_output_tokens)
     try:
         with tempfile.TemporaryDirectory(prefix="loremark-claude-") as cwd:
             result = subprocess.run(
-                command, cwd=cwd, env=_environment(), input=prompt.encode("utf-8"),
+                command, cwd=cwd, env=env, input=prompt.encode("utf-8"),
                 capture_output=True, timeout=timeout,
             )
         if result.returncode and schema is None:
@@ -154,7 +158,8 @@ def preflight(*, subscription_checked: bool = False) -> dict:
             "subscriptionType": _confirmed[-1]}
 
 
-def ask(prompt: str, *, model: str, effort: str, timeout: int, schema: str | None = None) -> tuple[str, dict]:
+def ask(prompt: str, *, model: str, effort: str, timeout: int, schema: str | None = None,
+        max_output_tokens: int | None = None) -> tuple[str, dict]:
     """Submit exactly one request. Neither CLI output nor prompts go to logs.
 
     With a schema the answer may still break it. The caller must check it.
@@ -165,9 +170,15 @@ def ask(prompt: str, *, model: str, effort: str, timeout: int, schema: str | Non
         raise RuntimeError("Only Claude Opus 5.6 at high effort is supported.")
     if not isinstance(prompt, str) or not prompt.strip() or type(timeout) is not int or timeout <= 0:
         raise RuntimeError("Provide a nonempty prompt and positive timeout in seconds.")
-    binary = _binary()
-    if _confirmed != _identity(binary):
-        raise RuntimeError("Claude login or installation changed. Repeat preflight.")
+    if max_output_tokens is not None and (type(max_output_tokens) is not int or max_output_tokens <= 0):
+        raise RuntimeError("Provide a positive output token limit.")
+    try:
+        binary = _binary()
+        current = _identity(binary)
+    except (OSError, RuntimeError, ValueError) as error:
+        raise NotSubmitted("Claude identity check failed. Repeat preflight.") from error
+    if _confirmed != current:
+        raise NotSubmitted("Claude login or installation changed. Repeat preflight.")
     data = _run(binary, [
         "-p", "--input-format", "text", "--output-format", "json",
         "--model", model, "--effort", effort, "--max-turns", "1",
@@ -176,7 +187,7 @@ def ask(prompt: str, *, model: str, effort: str, timeout: int, schema: str | Non
         "--settings", json.dumps({"disableAllHooks": True, "availableModels": [model]}),
         # --max-turns 1 also stops the CLI from asking again after a mismatch.
         *(["--json-schema", schema, "--verbose"] if schema is not None else []),
-    ], timeout=timeout, prompt=prompt, schema=schema)
+    ], timeout=timeout, prompt=prompt, schema=schema, max_output_tokens=max_output_tokens)
     # Only a verbose reply includes the separate rate-limit event.
     # Stop on visible warnings. This cannot pre-empt charges on the current call.
     answer = data.get("result" if schema is None else "answer")

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/loremark-batch/scripts"))
 import batch_v5 as batch  # noqa: E402
+import claude_print  # noqa: E402
 import openai_api  # noqa: E402
 import subscription_cli  # noqa: E402
 
@@ -231,6 +232,119 @@ class BatchV5Test(unittest.TestCase):
             self.assertNotIn(private, out.getvalue())
         return out.getvalue()
 
+    @patch.object(claude_print, "preflight")
+    def test_claude_requires_subscription_and_opus_high(self, preflight):
+        for option in ("--model=gpt-6.2-sol", "--effort=medium", "--max-usd=1", "--wait-for-5h-reset"):
+            with self.assertRaises(SystemExit):
+                self.subscription("claude", option)
+        with self.assertRaises(SystemExit):
+            self.codex(model=claude_print.MODEL)
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            batch.parse_args(["run", str(self.work), f"--inputs={self.inputs}", "--provider=claude",
+                              "--api-billing-checked", "--max-calls=1"])
+        self.assertFalse(self.work.exists())
+        preflight.assert_not_called()
+
+    @patch.object(batch, "ENGINE", REAL_ENGINE)
+    @patch.object(claude_print, "_confirmed", None)
+    @patch.object(claude_print, "_binary", return_value="claude")
+    @patch.object(claude_print, "_run")
+    def test_claude_dart_correction_quota_resume_and_cache_accounting(self, run, binary):
+        scene = dict(end="p0001", period="雨季", mode="主线", present=[], summary="原文")
+        valid = dict(names=[], links=[], scenes=[scene], changes=[])
+        answers = iter([{}, valid, valid])
+        prompts = []
+
+        def simulate(path, flags, **kwargs):
+            if flags == ["auth", "status", "--json"]:
+                return dict(loggedIn=True, authMethod="claude.ai", apiProvider="firstParty",
+                            subscriptionType="max", email="test@example.org", orgId="test")
+            prompts.append(kwargs["prompt"])
+            self.assertEqual(path, "claude")
+            self.assertEqual(flags[0], "-p")
+            self.assertEqual(flags[flags.index("--max-turns") + 1], "1")
+            self.assertEqual(flags[flags.index("--tools") + 1], "")
+            self.assertEqual(flags[flags.index("--json-schema") + 1], kwargs["schema"])
+            self.assertIn("scenes", json.loads(kwargs["schema"])["properties"])
+            self.assertEqual(kwargs["max_output_tokens"], 20000)
+            self.assertEqual(kwargs["timeout"], 1500)
+            model = dict(provider="firstParty", canonicalModel=claude_print.MODEL)
+            return dict(type="result", answer=json.dumps(next(answers)), num_turns=2, stop_reason="tool_use",
+                        usage=dict(input_tokens=10, cache_read_input_tokens=100, cache_creation_input_tokens=50,
+                                   output_tokens=200), duration_ms=100, total_cost_usd=0.12,
+                        modelUsage={claude_print.MODEL: model}, _stderr_usage_warning=len(prompts) == 2)
+
+        run.side_effect = simulate
+        self.assertIn(".repair", self.subscription("claude", calls=1))
+        pin = batch.load(self.work / "batch.json")
+        self.assertEqual((pin["provider"], pin["model"], pin["effort"]), ("claude", "claude-opus-5-6", "high"))
+        self.assertFalse((self.work / "budget.json").exists())
+        self.assertIn("Changed", self.codex(expected=1))
+        self.assertIn("Changed", self.cli(expected=1))
+        self.assertIn("Claude usage", self.subscription("claude", expected=1))
+        self.assertTrue(prompts[1].startswith(prompts[0] + "\n上次答复未入库"))
+        self.assertIn("1 new", self.subscription("claude", "--model=claude-opus-5-6", "--effort=high"))
+        self.assertEqual(len(prompts), 3)
+        self.assertEqual(run.call_count, 9)  # Three startup checks, three rechecks, three prompts.
+        for prompt, key in zip(prompts, batch.load(self.work / "stages.json")["ids"]):
+            sent = batch.load(self.work / "calls" / key / "request.json")
+            self.assertEqual(sent["request"], prompt)
+            self.assertEqual(sent["max_output_tokens"], 20000)
+            self.assertEqual(sent["preflight_estimate"],
+                             len(prompt.encode()) + len(batch.compact(sent["schema"])) + 8192 + 20000)
+        binary.reset_mock()
+        self.assertIn("Claude subscription", self.subscription("claude"))
+        stats = json.loads(self.cli(replay=True, report=True))
+        binary.assert_not_called()
+        total = stats["total"]
+        self.assertEqual((total["calls"], total["corrections"], total["quota_warnings"]), (3, 1, 1))
+        self.assertEqual((total["input_tokens"], total["output_tokens"], total["total_tokens"]), (480, 600, 1080))
+        self.assertEqual((total["cached_input_tokens"], total["cache_write_input_tokens"]), (300, 150))
+        self.assertEqual(total["cli_list_usd"], 0.36)
+        self.assertNotIn("usd_upper_estimate", total)
+        self.assertNotIn("usd_standard_estimate", total)
+        self.assertEqual(stats["sections"]["v2.section-002"]["total_tokens"], 720)
+
+    @patch.object(claude_print, "_confirmed", None)
+    @patch.object(claude_print, "_binary", return_value="claude")
+    @patch.object(claude_print, "_run")
+    def test_claude_changed_login_is_unsent_but_unknown_outcome_is_never_retried(self, run, binary):
+        status = dict(loggedIn=True, authMethod="claude.ai", apiProvider="firstParty",
+                      subscriptionType="pro", email="test@example.org", orgId="test")
+        run.side_effect = [dict(status, authMethod="apiKey"), status, dict(status, orgId="other"),
+                           status, status, RuntimeError("network")]
+        self.assertIn("subscription login", self.subscription("claude", expected=1))
+        self.assertIn("installation changed", self.subscription("claude", expected=1))
+        self.assertFalse(self.first.exists())
+        self.assertEqual(batch.load(self.work / "stages.json"), {"ids": []})
+        self.assertIn("network", self.subscription("claude", expected=1))
+        self.assertIn("Unknown call outcome", self.subscription("claude", expected=1))
+        self.assertEqual(sum("-p" in c.args[1] for c in run.call_args_list), 1)
+
+    @patch.object(claude_print, "preflight")
+    @patch.object(claude_print, "ask")
+    def test_claude_rejects_oversize_or_inconsistent_receipts_even_on_replay(self, ask, preflight):
+        self.chapter(2, "雨" * 24000)
+        self.assertIn("100K", self.subscription("claude", expected=1))
+        preflight.assert_not_called()
+        self.chapter(2)
+        raw = dict(input_tokens=100, cache_read_input_tokens=200, cache_creation_input_tokens=50,
+                   output_tokens=150)
+        meta = dict(model=claude_print.MODEL, effort="high", num_turns=1, usage=raw, total_cost_usd=0.5)
+        for i, change in enumerate([
+                dict(model="other"), dict(num_turns=2), dict(effort="low"), dict(total_cost_usd=-1),
+                dict(usage=dict(raw, output_tokens=20001)), dict(usage=dict(raw, cache_read_input_tokens=99000)),
+                dict(usage=dict(raw, cache_creation_input_tokens=True)), dict(usage=dict(raw, input_tokens=-1)),
+                dict(usage={"input_tokens": 5, "output_tokens": 1})]):
+            self.work = self.root / f"bad-claude-{i}"
+            ask.return_value = ("{}", dict(meta, **change))
+            self.subscription("claude", expected=1)
+            self.subscription("claude", expected=1)
+            self.cli(replay=True, expected=1)
+            self.assertFalse((self.work / "story.json").exists())
+            self.assertEqual(ask.call_count, i + 1)
+        preflight.assert_called_with(subscription_checked=True)
+
     def codex(self, *options, model=batch.MODEL, **kwargs):
         return self.subscription("codex", f"--model={model}", *options, **kwargs)
 
@@ -384,15 +498,15 @@ class BatchV5Test(unittest.TestCase):
 
     def test_neon_only_reuses_exact_measured_prefix_and_a_single_fenced_object(self):
         prompt = "甲" * 10500
-        body, schema, _ = batch.cli_v5.prepare("antigravity", prompt, "{}")
+        body, schema, _ = batch.cli_v5.prepare("antigravity", prompt, "{}", reserve=20000)
         self.assertIsNone(schema)
         extra = "\n" + "乙" * 6000
-        _, _, unmeasured = batch.cli_v5.prepare("antigravity", prompt + extra, "{}")
+        _, _, unmeasured = batch.cli_v5.prepare("antigravity", prompt + extra, "{}", reserve=20000)
         self.assertGreater(unmeasured, batch.LIMIT)
-        _, _, measured = batch.cli_v5.prepare("antigravity", prompt + extra, "{}", (body, 12000))
+        _, _, measured = batch.cli_v5.prepare("antigravity", prompt + extra, "{}", (body, 12000), reserve=20000)
         self.assertEqual(measured, 12000 + len(extra.encode()) + 4096 + 24576 + 30000)
         with self.assertRaises(ValueError):
-            batch.cli_v5.prepare("antigravity", prompt + extra, '{"other":true}', (body, 12000))
+            batch.cli_v5.prepare("antigravity", prompt + extra, '{"other":true}', (body, 12000), reserve=20000)
         for value in ['notes\n```json\n{}\n```', '```json\n{} {}\n```', '```\n{"x":1,"x":2}\n```']:
             with self.assertRaises(ValueError):
                 batch.single_object(batch.cli_v5.neon_content(value))

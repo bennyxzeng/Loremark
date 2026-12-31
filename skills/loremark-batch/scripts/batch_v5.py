@@ -46,12 +46,12 @@ def parse_args(argv):
     run.add_argument("work", type=Path)
     run.add_argument("--inputs", type=Path, required=True)
     run.add_argument("--base", type=Path, help="previous completed V5 story.json, for new sections only")
-    run.add_argument("--provider", choices=["openai", "codex", "antigravity"], required=True)
+    run.add_argument("--provider", choices=["openai", *cli_v5.LABELS], required=True)
     auth = run.add_mutually_exclusive_group(required=True)
     auth.add_argument("--api-billing-checked", action="store_true")
     auth.add_argument("--subscription-checked", action="store_true",
                       help="confirm CLI login, remaining subscription allowance and overage settings")
-    run.add_argument("--model", help="required for Codex CLI, use an available model ID")
+    run.add_argument("--model", help="required for Codex CLI, fixed to Claude Opus 5.6 for Claude")
     run.add_argument("--effort", default="high", help="reasoning effort (default high)")
     run.add_argument("--max-calls", required=True, type=int, help="new calls this invocation")
     run.add_argument("--wait-for-5h-reset", action="store_true",
@@ -239,6 +239,9 @@ def usage_report(calls, provider="openai"):
         if provider != "openai":
             result["max_preflight_estimate"] = max(values("preflight_estimate"))
             result["quota_warnings"] = sum(values("quota_warning"))
+            if provider == "claude":
+                result["cache_write_input_tokens"] = sum(values("cache_write_input_tokens"))
+                result["cli_list_usd"] = round(sum(values("cli_list_usd")), 8)
         else:
             # Writes and reads are disjoint subsets of input. Older receipts
             # don't include write counts; keep their no-surcharge estimate.
@@ -259,6 +262,7 @@ def usage_report(calls, provider="openai"):
 def dispatch(args, engine, pin):
     work = args.work
     subscription = args.provider != "openai"
+    claude = args.provider == "claude"
     neon = args.provider == "antigravity"
     previous = None
     calls, story = safe(work / "calls"), safe(work / "story.json")
@@ -274,7 +278,7 @@ def dispatch(args, engine, pin):
 
     def cost():
         if subscription:
-            return "Antigravity subscription" if neon else "Codex subscription"
+            return f"{cli_v5.LABELS[args.provider]} subscription"
         return f"estimated <= ${spent / UNITS_PER_USD:.6f}"
 
     while True:
@@ -318,11 +322,13 @@ def dispatch(args, engine, pin):
         envelope = dict(task, batch_sha256=pin, number=len(seen))
         if subscription:
             prior = previous if key.endswith(".repair") else None
-            request, output_schema, estimate = cli_v5.prepare(args.provider, request, schema.decode(), prior)
+            request, output_schema, estimate = cli_v5.prepare(args.provider, request, schema.decode(), prior,
+                                                              reserve=reserve)
             if estimate > LIMIT:
                 raise ValueError(f"{args.provider} request could exceed 100K at {key}.")
-            # max_output_tokens is an API control. Pin the actual CLI payload.
-            del envelope["max_output_tokens"]
+            # Only Claude passes the engine's output limit to the CLI.
+            if not claude:
+                del envelope["max_output_tokens"]
             envelope.update(input_sha256=digest(request.encode()), preflight_estimate=estimate)
         sent = compact(envelope)
         fresh = len(seen) > len(stages)
@@ -378,7 +384,7 @@ def dispatch(args, engine, pin):
             started = time.monotonic()
             try:
                 if subscription:
-                    text, metadata = cli_v5.ask(client, request, output_schema)
+                    text, metadata = cli_v5.ask(client, request, output_schema, reserve=reserve)
                 else:
                     text, metadata = client.ask(request, schema=schema.decode(), max_output_tokens=reserve, timeout=1800)
             except NotSubmitted:
@@ -412,7 +418,7 @@ def dispatch(args, engine, pin):
         metadata = data["metadata"]
         if subscription:
             usage = cli_v5.usage(args, metadata)
-            total, _ = check_usage({"usage": usage}, LIMIT)
+            total, _ = check_usage({"usage": usage}, reserve if claude else LIMIT)
             if total > estimate:
                 raise ValueError(f"{args.provider} usage exceeds preflight estimate at {key}.")
             units = 0
@@ -420,8 +426,11 @@ def dispatch(args, engine, pin):
             if neon:
                 text = cli_v5.neon_content(text)
             bounds = dict(preflight_estimate=estimate, quota_warning=metadata.get("quota_warning", False))
+            if claude:
+                bounds.update(cache_write_input_tokens=usage["cache_write_input_tokens"],
+                              cli_list_usd=metadata["total_cost_usd"])
             if fresh and bounds["quota_warning"]:
-                check = "agy usage" if neon else "Codex /status and overage settings"
+                check = cli_v5.USAGE_CHECKS[args.provider]
                 raise ValueError(f"Quota warning. Receipt saved. Check {check} before resuming.")
         else:
             total, units = check_usage(metadata, reserve)
