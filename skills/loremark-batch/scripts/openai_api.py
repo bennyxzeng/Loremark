@@ -60,7 +60,12 @@ def _post(body, key, timeout):
 def _metadata(data, request_id):
     usage = data.get("usage") or {}
     counts = {name: usage.get(name) for name in ("input_tokens", "output_tokens", "total_tokens")}
-    counts["cached_input_tokens"] = (usage.get("input_tokens_details") or {}).get("cached_tokens")
+    inputs = usage.get("input_tokens_details") or {}
+    counts["cached_input_tokens"] = inputs.get("cached_tokens")
+    counts["cache_write_input_tokens"] = inputs.get("cache_write_tokens")
+    writes = inputs.get("cache_write_tokens_details") or {}
+    counts["cache_write_30m_tokens"] = writes.get("ttl_30m_tokens")
+    counts["cache_write_12h_tokens"] = writes.get("ttl_12h_tokens")
     counts["reasoning_output_tokens"] = (usage.get("output_tokens_details") or {}).get("reasoning_tokens")
     metadata = {"usage": {k: v for k, v in counts.items() if type(v) is int}}
     for name, value in (("request_id", request_id), ("response_id", data.get("id")), ("model", data.get("model"))):

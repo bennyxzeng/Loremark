@@ -85,7 +85,7 @@ dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --window
 
 - `calls` 等于正文片数 `passages` 加自动纠正次数 `corrections`。`total_tokens` 含缓存输入和推理输出。缺少推理细分时报告空值。
 - `max_request_tokens` 是单次输入加输出的实收峰值。OpenAI 的 `max_preflight_bound` 含完整输出预留。Neon 的 `max_preflight_estimate` 是估算，另报 `quota_warnings`，不折算美元。整章累计用量可以高于单次窗口。
-- OpenAI 的 `usd_standard_estimate` 按每百万 tokens 的未命中输入 2 美元、缓存命中输入 0.10 美元、含推理输出 10 美元估算。`usd_upper_estimate` 使用与预算相同的保守输入单价。两项都包括纠正，以实际账单为准。
+- OpenAI 的 `usd_standard_estimate` 按每百万 tokens 的普通输入 2 美元、缓存读取 0.10 美元、30 分钟写入 2.50 美元、含推理输出 10 美元估算。读取和写入都包含在输入里。[缓存计量规则](https://developers.openai.com/api/docs/guides/prompt-caching)有示例。若回执提供写入量，报告列出 `cache_write_input_tokens` 和提供此项的 `calls_with_write_counts`。缺写入量的请求按普通输入计未命中部分，会低估发生写入的费用。V5 不要求 12 小时存留。若回执显示长期写入，程序停止以核查价格。`usd_upper_estimate` 将全部输入按 30 分钟写入计算。两项都包括纠正，以实际账单为准。
 
 `inspect` 默认返回截至指定段的可见称呼、同一身份关联、场景和变化。提供实体编号时仅返回该身份组的记录。`--source` 读取该章截至该段的原文。身份、旧称、角色认知和故事时间要分开看。人物卡按阅读顺序列出有时期和来源的变化，后读到的回忆不会覆盖先前读到的后事。
 

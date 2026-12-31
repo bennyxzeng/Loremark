@@ -594,6 +594,36 @@ class BatchV5Test(unittest.TestCase):
         self.assertEqual(stats["volumes"]["v2"]["sections"], 2)
         self.assertEqual(stats["total"]["total_tokens"], 123000)
 
+    def test_sol_receipts_keep_write_counts_without_billing_cache_hits_twice(self):
+        raw = dict(input_tokens=4000, output_tokens=3000, total_tokens=7000,
+                   input_tokens_details=dict(cached_tokens=2000, cache_write_tokens=1500,
+                                             cache_write_tokens_details=dict(ttl_30m_tokens=1500, ttl_12h_tokens=0)),
+                   output_tokens_details=dict(reasoning_tokens=1000))
+        receipt = openai_api._metadata({"usage": raw}, "request")
+        self.assertEqual(receipt["usage"], dict(USAGE, cache_write_input_tokens=1500,
+                                               cache_write_30m_tokens=1500, cache_write_12h_tokens=0))
+        self.ask.side_effect = [("{}", receipt), ("{}", {"usage": USAGE})]
+        self.cli()
+        stats = json.loads(self.cli(replay=True, report=True))
+        first = stats["sections"]["v2.section-002"]
+        self.assertEqual(first["usd_standard_estimate"], 0.03495)
+        self.assertEqual(stats["total"]["total_tokens"], 14000)
+        self.assertEqual(stats["total"]["cache_write_input_tokens"], 1500)
+        self.assertEqual(stats["total"]["calls_with_write_counts"], 1)
+        self.assertEqual(stats["total"]["usd_standard_estimate"], 0.06915)
+        self.assertEqual(stats["total"]["usd_upper_estimate"], 0.08)
+        self.assertNotIn("cache_write_input_tokens", stats["requests"][1])
+
+    def test_sol_rejects_overlapping_writes_and_unrequested_long_retention(self):
+        for changes in [
+            {"cache_write_input_tokens": 2001}, {"cache_write_input_tokens": -1},
+            {"cache_write_input_tokens": True}, {"cache_write_30m_tokens": 500},
+            {"cache_write_input_tokens": 1000, "cache_write_30m_tokens": 999},
+            {"cache_write_input_tokens": 1000, "cache_write_30m_tokens": 999, "cache_write_12h_tokens": 1},
+        ]:
+            with self.assertRaisesRegex(ValueError, "cache writes"):
+                batch.check_usage({"usage": dict(USAGE, **changes)}, 20000)
+
     def test_optional_reasoning_breakdown_does_not_silently_report_zero(self):
         usage = dict(USAGE)
         del usage["reasoning_output_tokens"]

@@ -182,6 +182,14 @@ def check_usage(metadata, reserve):
             or not incoming or not output or cached > incoming or reasoning > output or total != incoming + output
             or output > reserve or total > LIMIT):
         raise ValueError("Missing, inconsistent or excessive usage. Inspect the saved receipt.")
+    if any(k in usage for k in ("cache_write_input_tokens", "cache_write_30m_tokens", "cache_write_12h_tokens")):
+        written = usage.get("cache_write_input_tokens")
+        short = usage.get("cache_write_30m_tokens", written)
+        long = usage.get("cache_write_12h_tokens", 0)
+        if (any(type(n) is not int or n < 0 for n in (written, short, long))
+                or written + cached > incoming or written != short + long or long):
+            # V5 never asks for 12-hour retention. Its rate would exceed the budget guard.
+            raise ValueError("Unexpected cache writes. Check the saved usage and retention rate.")
     return total, incoming + 4 * output
 
 
@@ -214,9 +222,15 @@ def usage_report(calls, provider="openai"):
             result["max_preflight_estimate"] = max(values("preflight_estimate"))
             result["quota_warnings"] = sum(values("quota_warning"))
         else:
-            # Sol standard $2/M input, $0.10/M cached, $10/M output.
+            # Writes and reads are disjoint subsets of input. Older receipts
+            # don't include write counts; keep their no-surcharge estimate.
             result["max_preflight_bound"] = max(values("preflight_bound"))
-            result["usd_standard_estimate"] = (20 * (incoming - cached) + cached + 100 * output) / 10_000_000
+            writes = [r["cache_write_input_tokens"] for r in rows if "cache_write_input_tokens" in r]
+            if writes:
+                result.update(cache_write_input_tokens=sum(writes), calls_with_write_counts=len(writes))
+            result["usd_standard_estimate"] = (
+                20 * (incoming - cached) + 5 * sum(writes) + cached + 100 * output
+            ) / 10_000_000
             result["usd_upper_estimate"] = (incoming + 4 * output) / UNITS_PER_USD
         return result
 
@@ -380,6 +394,8 @@ def dispatch(args, engine, pin):
             total, units = check_usage(metadata, reserve)
             usage = metadata["usage"]
             bounds = dict(preflight_bound=upper + reserve)
+            if "cache_write_input_tokens" in usage:
+                bounds["cache_write_input_tokens"] = usage["cache_write_input_tokens"]
         if report:
             receipts.append(dict(id=key, background_bytes=task["background_bytes"], **bounds,
                                  reasoning_output_tokens=usage.get("reasoning_output_tokens"), **{
