@@ -55,7 +55,13 @@ dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --source
 dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --window
 ```
 
-使用实际卷、章节、段号和人物编号。回放按顺序重算请求、核对输入和回执哈希、重新生成档案并逐字节比较，完全离线。`--report` 输出每次调用、每卷与整批用量。`passages` 是正文片数，`corrections` 是额外自动纠正次数。缓存已包含在输入内，推理已包含在输出内。缺少推理细分时报告空值。`max_preflight_bound` 是含全部输出预留的保守估计峰值。`max_request_tokens` 是单次输入加输出峰值，不能拿全章多次合计与窗口比较。回放通过只能证明可复现。
+使用实际卷、章节、段号和人物编号。回放按顺序重算请求、核对输入和回执哈希、重新生成档案并逐字节比较，完全离线。回放通过只能证明可复现。
+
+`--report` 分别列出整批 `total`、每卷 `volumes`、每章 `sections` 和单次请求 `requests`。例如查 `sections["v2.section-003"]` 可以看到这一章所有正文片与额外纠正的合计。续建只统计当前工作目录。
+
+- `calls` 等于正文片数 `passages` 加自动纠正次数 `corrections`。`total_tokens` 含缓存输入和推理输出。缺少推理细分时报告空值。
+- `max_request_tokens` 是单次输入加输出的实收峰值。`max_preflight_bound` 是带完整输出预留的预检峰值。整章累计用量可以高于单次窗口。
+- `usd_standard_estimate` 按每百万 tokens 的未命中输入 2 美元、缓存命中输入 0.10 美元、含推理输出 10 美元估算。`usd_upper_estimate` 使用与预算相同的保守输入单价。两项都包括纠正，以实际账单为准。
 
 `inspect` 默认返回截至指定段的可见称呼、同一身份关联、场景和变化。提供实体编号时仅返回该身份组的记录。`--source` 读取该章截至该段的原文。身份、旧称、角色认知和故事时间要分开看。人物卡按阅读顺序列出有时期和来源的变化，后读到的回忆不会覆盖先前读到的后事。
 

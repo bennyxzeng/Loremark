@@ -357,7 +357,30 @@ class BatchV5Test(unittest.TestCase):
         self.assertEqual(stats["total"]["max_request_tokens"], 7000)
         self.assertEqual(stats["total"]["cached_input_tokens"], 6000)
         self.assertEqual(stats["total"]["usd_upper_estimate"], 0.12)
+        self.assertEqual(stats["total"]["usd_standard_estimate"], 0.1026)
+        self.assertEqual(list(stats["sections"]), ["v2.section-002", "v10.section-002"])
+        self.assertEqual(stats["sections"]["v2.section-002"], stats["volumes"]["v2"])
+        self.assertEqual(stats["sections"]["v2.section-002"]["corrections"], 1)
+        self.assertEqual(stats["sections"]["v2.section-002"]["usd_standard_estimate"], 0.0684)
         self.assertEqual(self.ask.call_count, 3)
+
+    def test_chapter_cost_includes_all_passages_and_corrections_but_peak_is_one_call(self):
+        rows = [
+            dict(USAGE, id="v2.section-002." + part, background_bytes=12000, preflight_bound=80000)
+            for part in ("p0001-p0030", "p0031-p0070", "p0031-p0070.repair")
+        ]
+        rows[-1].update(input_tokens=55000, total_tokens=58000, cached_input_tokens=0)
+        rows[0].update(input_tokens=48000, total_tokens=51000, cached_input_tokens=48000)
+        rows.append(dict(rows[1], id="v2.section-003.p0001-p0020"))
+        stats = batch.usage_report(rows)
+        chapter = stats["sections"]["v2.section-002"]
+        self.assertEqual((chapter["calls"], chapter["passages"], chapter["corrections"]), (3, 2, 1))
+        self.assertEqual(chapter["total_tokens"], 116000)
+        self.assertEqual(chapter["max_request_tokens"], 58000)
+        self.assertEqual(chapter["usd_standard_estimate"], 0.209)
+        self.assertEqual(chapter["usd_upper_estimate"], 0.3575)
+        self.assertEqual(stats["volumes"]["v2"]["sections"], 2)
+        self.assertEqual(stats["total"]["total_tokens"], 123000)
 
     def test_optional_reasoning_breakdown_does_not_silently_report_zero(self):
         usage = dict(USAGE)
@@ -366,6 +389,7 @@ class BatchV5Test(unittest.TestCase):
         self.cli()
         stats = json.loads(self.cli(replay=True, report=True))
         self.assertIsNone(stats["total"]["reasoning_output_tokens"])
+        self.assertIsNone(stats["sections"]["v2.section-002"]["reasoning_output_tokens"])
         self.assertEqual(stats["total"]["output_tokens"], 6000)
         self.assertEqual(stats["total"]["total_tokens"], 14000)
 

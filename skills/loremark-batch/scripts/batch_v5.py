@@ -170,10 +170,11 @@ def check_usage(metadata, reserve):
 
 def usage_report(calls):
     """Summarize receipts for this WORK only. Section sums are not context sizes."""
-    volumes = {}
+    volumes, sections = {}, {}
     for call in calls:
-        volume = call["id"].split(".")[0]
-        volumes.setdefault(volume, []).append(call)
+        section = call["id"].split(".p", 1)[0]
+        volumes.setdefault(section.split(".", 1)[0], []).append(call)
+        sections.setdefault(section, []).append(call)
 
     def summary(rows):
         def values(key):
@@ -181,19 +182,25 @@ def usage_report(calls):
 
         corrections = sum(r["id"].endswith(".repair") for r in rows)
         reasoning = values("reasoning_output_tokens")
+        incoming, cached = sum(values("input_tokens")), sum(values("cached_input_tokens"))
+        output = sum(values("output_tokens"))
         return dict(
             calls=len(rows), passages=len(rows) - corrections, corrections=corrections,
             sections=len({r["id"].split(".p")[0] for r in rows}),
-            input_tokens=sum(values("input_tokens")), cached_input_tokens=sum(values("cached_input_tokens")),
+            input_tokens=incoming, cached_input_tokens=cached,
             reasoning_output_tokens=None if None in reasoning else sum(reasoning),
-            output_tokens=sum(values("output_tokens")), total_tokens=sum(values("total_tokens")),
+            output_tokens=output, total_tokens=sum(values("total_tokens")),
             max_input_tokens=max(values("input_tokens")), max_request_tokens=max(values("total_tokens")),
             max_preflight_bound=max(values("preflight_bound")),
             max_background_bytes=max(values("background_bytes")),
-            usd_upper_estimate=sum(r["input_tokens"] + 4 * r["output_tokens"] for r in rows) / UNITS_PER_USD,
+            # Sol standard $2/M input, $0.10/M cached, $10/M output.
+            # Reserve the higher write price in the run budget regardless of cache hits.
+            usd_standard_estimate=(20 * (incoming - cached) + cached + 100 * output) / 10_000_000,
+            usd_upper_estimate=(incoming + 4 * output) / UNITS_PER_USD,
         )
 
-    return dict(total=summary(calls), volumes={k: summary(v) for k, v in volumes.items()}, requests=calls)
+    return dict(total=summary(calls), volumes={k: summary(v) for k, v in volumes.items()},
+                sections={k: summary(v) for k, v in sections.items()}, requests=calls)
 
 
 def dispatch(args, engine, pin):
