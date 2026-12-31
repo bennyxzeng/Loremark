@@ -5,7 +5,7 @@ description: Run or resume a Loremark EPUB Story Map through an explicitly reque
 
 # Loremark Batch
 
-Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. For a new LAMS V5 series with the OpenAI API or Gemini Neon high, use [Series V5](#series-v5). For an explicit V4 batch or V4 work directory, use [Series V4](#series-v4). Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
+Work from the Loremark checkout. Run `flutter pub get` if dependencies are missing. Use `skills/loremark-batch/scripts/batch.py` for 2.x serial CLI runs. For an explicit Series V3 request or a V3 series directory, use the [Series V3 workflow](#series-v3) below. For a new LAMS V5 series with Codex CLI, the OpenAI API or Gemini Neon high, use [Series V5](#series-v5). For an explicit V4 batch or V4 work directory, use [Series V4](#series-v4). Do not dispatch desktop readers, run the desktop coordinator separately, or paste chapter text into the main conversation.
 
 ## Identify the run
 
@@ -26,18 +26,29 @@ For paid or subscription calls always pass `--provider`. For a new run or trial,
 | Provider | Model arguments |
 | --- | --- |
 | `openai` (V4 and V5) | `model_args=(--model "$model")`, add `--effort` only when requested and supported |
-| `claude` | `model_args=()` uses the fixed Claude Opus 5.6 at high effort |
+| `claude` (through V4) | `model_args=()` uses the fixed Claude Opus 5.6 at high effort |
 | `codex` | `model_args=(--model "$model" --effort "$effort")` using a model available to the account |
 | `antigravity` | `model_args=(--model "$model" --effort "$effort")` using a compatible pair from `agy models` |
 
-Use the requested model and effort. If effort is unspecified, omit the effort flag to use the model suffix or the script default of `medium` for Codex and Antigravity. For missing provider or model information, check the current request and saved settings first. Resolve any remaining ambiguity before dispatch.
+Use the requested model and effort. If effort is unspecified, V5 defaults to `high`. Earlier versions use the model suffix or default to `medium` for Codex and Antigravity. For missing provider or model information, check the current request and saved settings first. Resolve any remaining ambiguity before dispatch.
 
 ## Series V5
 
-Set `effort` to the requested reasoning effort (default `high`). For a new LAMS series using the OpenAI API with GPT-6.2 Sol or Antigravity with Gemini Neon high, prefer [the V5 workflow](../../tool/story_v5/README.md) unless the user selected an earlier version. Keep existing work on its original version. V5 uses the V4 EPUB cutter, then `skills/loremark-batch/scripts/batch_v5.py`. Export just the authorized chapters into an empty private directory under `.scratch/loremark-v5/`, checking titles, coverage and volume numbering. All selected volumes are processed in numeric order. A new continuation takes `--base=PREVIOUS_WORK/story.json` and only later chapters. V5 performs no separate volume briefing.
+Set `effort` to the requested reasoning effort (default `high`). For a new LAMS series using Codex CLI, the OpenAI API with GPT-6.2 Sol or Antigravity with Gemini Neon high, prefer [the V5 workflow](../../tool/story_v5/README.md) unless the user selected an earlier version. Keep existing work on its original version. V5 uses the V4 EPUB cutter, then `skills/loremark-batch/scripts/batch_v5.py`. Export just the authorized chapters into an empty private directory under `.scratch/loremark-v5/`, checking titles, coverage and volume numbering. All selected volumes are processed in numeric order. A new continuation takes `--base=PREVIOUS_WORK/story.json` and only later chapters. V5 performs no separate volume briefing.
+
+Set `batch=skills/loremark-batch/scripts/batch_v5.py`. Run only the authorized provider below. Keep separate work directories even when Codex and the API use the same model.
+
+For Codex CLI, verify ChatGPT login with `codex login status`, check `/status` and overage settings, and specify an available model ID. The batch passes the V5 schema to one isolated `codex exec` turn per passage or correction. It checks estimated and actual token usage without a server-side output cap. A warning on a complete reply saves it and stops. Recheck the subscription before resuming. Do not switch to API billing.
 
 ```sh
-batch=skills/loremark-batch/scripts/batch_v5.py
+python3 "$batch" run "$work" --inputs="$inputs" --provider=codex --subscription-checked \
+  --model="$model" --effort="$effort" --max-calls="$limit"
+python3 "$batch" replay "$work" --report
+```
+
+Use the following command only with separate authorization for the OpenAI API.
+
+```sh
 python3 "$batch" run "$work" --inputs="$inputs" --provider=openai --api-billing-checked \
   --model=gpt-6.2-sol --effort="$effort" --max-calls="$limit" --max-usd="$budget"
 python3 "$batch" replay "$work" --report
@@ -53,9 +64,9 @@ python3 "$batch" replay "$work" --report
 
 For long Neon runs, `--wait-for-5h-reset` lets the running process wait for a known five-hour quota reset before a new request. It rechecks the account and all limits once after the wait. A low weekly allowance, missing reset time or warning on a reply still pauses the batch.
 
-On a planned pause, resume within the remaining authorization. The call limit applies per invocation. If a subscription warning paused the run, recheck quota first. A new OpenAI work directory needs an explicit dollar limit, and a resumed run inherits the last limit unless changed explicitly. The dollar estimate is cumulative per work directory. Count all directories against the user's total budget. One fully received invalid draft may trigger a separately metered correction. Never resubmit an unknown call, change an existing reply or silently switch models. Only run replay after completion.
+On a planned pause, repeat the same run command within the remaining authorization. The call limit applies per invocation. If a subscription warning paused the run, recheck quota first. A new OpenAI API work directory needs an explicit dollar limit, and a resumed run inherits the last limit unless changed explicitly. The dollar estimate is cumulative per work directory. Count all directories against the user's total budget. One fully received invalid draft may trigger a separately metered correction. Never resubmit an unknown call, change an existing reply or silently switch models. Only run replay after completion.
 
-Use the replay report's `sections` for chapter totals including corrections. Report the single-call peak `max_request_tokens` separately from `total_tokens`. For OpenAI use `usd_standard_estimate` for comparisons and `usd_upper_estimate` for budget tracking. Both are estimates.
+Use the replay report's `sections` for chapter totals including corrections. Report the single-call peak `max_request_tokens` separately from `total_tokens`. For the OpenAI API use `usd_standard_estimate` for comparisons and `usd_upper_estimate` for budget tracking. Both are estimates.
 
 Check both actual receipt totals and paragraph-bounded views with `tool/story_v5/inspect.dart`. Cards and identity groups include only completed passages. For a long character history, use `--card=E1` and page with `--card=E1:OFFSET` at the same reading position until `next` is null. Each page is bounded to 13,000 bytes. The plain ID exports the entire visible card and may be very large. Even the first literal label on a new ID can give away an identity before it is revealed. Use `inspect.dart STORY SECTION PARAGRAPH --window` to retrieve bounded evidence offline, excluding every annotation from an unfinished passage. For an exact cutoff, `--prefix=NEW_DIR` exports completed history and at most one pending excerpt offline. The optional [prefix run](../../tool/story_v5/README.md#读到片中时) uses the same model protocol and a separate budget. It can continue at the next paragraph of the same chapter. Never splice its newly assigned IDs into the original archive. Report corrections, semantic gaps, delayed visibility and paid prefix calls separately from mechanical completion.
 

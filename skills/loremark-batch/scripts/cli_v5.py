@@ -1,34 +1,50 @@
-"""One isolated Antigravity turn per V5 request. Never invoke CLI schema retries."""
+"""One isolated Codex or Antigravity subscription turn per V5 request."""
 
 import re
 import time
 from datetime import datetime
 
-from subscription_cli import SubscriptionCLI, UsageWarning
+from subscription_cli import SubscriptionCLI, UsageWarning, options
 
-MODEL = "gemini-4-neon"
-SLUG = MODEL + "-high"
+NEON_MODEL = "gemini-4-neon"
+NEON_SLUG = NEON_MODEL + "-high"
 
 
-def prepare(request, schema, previous=None):
-    # agy does not expose an output token cap. Reserve space for reasoning
-    # and the CLI envelope, then check the actual single-turn receipt.
-    body = "严格依下列 JSON Schema 输出一个 JSON 对象。不要添加 Markdown 或说明。\n"
-    body += schema + "\n" + request
+def model_settings(provider, model, effort):
+    if provider == "antigravity":
+        if model not in (None, NEON_MODEL, NEON_SLUG) or effort != "high":
+            raise ValueError("V5 Antigravity requires Gemini Neon high.")
+        return NEON_MODEL, effort
+    if provider != "codex" or model in (NEON_MODEL, NEON_SLUG):
+        raise ValueError("Expected a Codex model ID.")
+    return options(provider, model, effort)
+
+
+def prepare(provider, request, schema, previous=None):
+    # Only Codex supports a separate schema without CLI-driven retries.
+    if provider == "codex":
+        body, output_schema = request, schema
+    else:
+        body = "严格依下列 JSON Schema 输出一个 JSON 对象。不要添加 Markdown 或说明。\n"
+        body += schema + "\n" + request
+        output_schema = None
     estimate = len(body.encode())
     if previous is not None:
         prefix, measured = previous
         if not body.startswith(prefix + "\n"):
-            raise ValueError("Changed Neon correction prefix.")
+            raise ValueError("Changed CLI correction prefix.")
         # An exact previously measured prefix plus at most one token per
         # additional UTF-8 byte and a margin for the join.
         estimate = min(estimate, measured + len(body[len(prefix):].encode()) + 4096)
-    return body, estimate + 24576 + 30000
+    # Neither CLI enforces the API output cap. Account for the schema file
+    # even on corrections, then reserve for the CLI envelope and generation.
+    estimate += len((output_schema or "").encode()) + 24576 + 30000
+    return body, output_schema, estimate
 
 
-def client(checked):
-    cli = SubscriptionCLI("antigravity", MODEL, "high", subscription_checked=checked)
-    if cli.slug != SLUG:
+def client(args):
+    cli = SubscriptionCLI(args.provider, args.model, args.effort, subscription_checked=args.subscription_checked)
+    if args.provider == "antigravity" and cli.slug != NEON_SLUG:
         raise RuntimeError("Gemini Neon high is unavailable. Check agy models.")
     return cli
 
@@ -65,8 +81,10 @@ def quota_ready(cli, wait):
     return min(current.values()) >= 0.02
 
 
-def ask(cli, body):
+def ask(cli, body, output_schema):
     try:
+        if output_schema is not None:
+            return cli.ask(body, schema=output_schema, timeout=1800)
         return cli.ask(body, timeout=1200)
     except UsageWarning as warning:
         # Save a complete answer before pausing. A subsequent explicitly
@@ -74,11 +92,15 @@ def ask(cli, body):
         return warning.answer, dict(warning.metadata, quota_warning=True)
 
 
-def usage(metadata):
-    if (metadata.get("requested_model") != SLUG or metadata.get("effort") != "high"
-            or type(metadata.get("num_turns")) is not int or metadata["num_turns"] != 1):
-        raise ValueError("Unexpected Neon model, effort or turn count.")
+def usage(args, metadata):
+    expected = NEON_SLUG if args.provider == "antigravity" else args.model
+    if (metadata.get("requested_model") != expected or metadata.get("effort") != args.effort
+            or type(metadata.get("num_turns")) is not int or metadata["num_turns"] != 1
+            or type(metadata.get("quota_warning", False)) is not bool):
+        raise ValueError("Unexpected CLI model, effort, turn count or quota warning.")
     raw = metadata["usage"]
+    if args.provider == "codex":
+        return raw
     # The CLI includes cache reads and thinking in its input/output counts.
     counts = {key: raw[key] for key in ("input_tokens", "output_tokens", "total_tokens")}
     counts["cached_input_tokens"] = raw.get("cache_read_tokens", raw.get("cached_input_tokens"))
@@ -87,7 +109,7 @@ def usage(metadata):
     return counts
 
 
-def content(text):
+def neon_content(text):
     # Only unwrap a single outer fence. The caller still parses exactly one
     # JSON object, rejecting duplicate keys, prose and trailing objects.
     match = re.fullmatch(r"```(?:json)?\s*(\{.*\})\s*```", text.strip(), re.S)

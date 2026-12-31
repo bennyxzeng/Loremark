@@ -11,7 +11,7 @@ import time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-import neon_v5
+import cli_v5
 from batch import single_object
 from batch_io import digest, load, lock, safe, save
 from openai_api import OpenAI, ResponseStopped
@@ -31,6 +31,14 @@ def compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
 
 
+def model_settings(provider, model, effort):
+    if provider == "openai":
+        if model not in (None, MODEL) or effort not in ("low", "medium", "high"):
+            raise ValueError("V5 OpenAI API requires GPT-6.2 Sol and low, medium or high effort.")
+        return MODEL, effort
+    return cli_v5.model_settings(provider, model, effort)
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -38,16 +46,17 @@ def parse_args(argv):
     run.add_argument("work", type=Path)
     run.add_argument("--inputs", type=Path, required=True)
     run.add_argument("--base", type=Path, help="previous completed V5 story.json, for new sections only")
-    run.add_argument("--provider", choices=["openai", "antigravity"], required=True)
+    run.add_argument("--provider", choices=["openai", "codex", "antigravity"], required=True)
     auth = run.add_mutually_exclusive_group(required=True)
     auth.add_argument("--api-billing-checked", action="store_true")
-    auth.add_argument("--subscription-checked", action="store_true")
-    run.add_argument("--model", choices=[MODEL, neon_v5.MODEL, neon_v5.SLUG])
-    run.add_argument("--effort", choices=["low", "medium", "high"], default="high")
+    auth.add_argument("--subscription-checked", action="store_true",
+                      help="confirm CLI login, remaining subscription allowance and overage settings")
+    run.add_argument("--model", help="required for Codex CLI, use an available model ID")
+    run.add_argument("--effort", default="high", help="reasoning effort (default high)")
     run.add_argument("--max-calls", required=True, type=int, help="new calls this invocation")
     run.add_argument("--wait-for-5h-reset", action="store_true",
                      help="Neon only: wait for a known 5h quota reset, recheck once before sending")
-    run.add_argument("--max-usd", help="OpenAI only: cumulative WORK limit up to 100 USD, required until saved")
+    run.add_argument("--max-usd", help="API only: cumulative WORK limit up to 100 USD, required until saved")
     replay = commands.add_parser("replay")
     replay.add_argument("work", type=Path)
     replay.add_argument("--report", action="store_true", help="emit verified usage as JSON")
@@ -55,18 +64,17 @@ def parse_args(argv):
     if args.command == "run":
         if args.max_calls <= 0:
             parser.error("Positive call limit required.")
-        if args.provider == "antigravity":
-            if not args.subscription_checked or args.max_usd is not None:
-                parser.error("Antigravity requires --subscription-checked and no API budget.")
-            if args.model not in (None, neon_v5.MODEL, neon_v5.SLUG) or args.effort != "high":
-                parser.error("V5 Antigravity requires Gemini Neon high.")
-            args.model = neon_v5.MODEL
-        else:
-            if args.wait_for_5h_reset:
-                parser.error("--wait-for-5h-reset requires Antigravity.")
-            if not args.api_billing_checked or args.model not in (None, MODEL):
-                parser.error("V5 OpenAI requires --api-billing-checked and GPT-6.2 Sol.")
-            args.model = MODEL
+        if args.wait_for_5h_reset and args.provider != "antigravity":
+            parser.error("--wait-for-5h-reset requires Antigravity.")
+        if args.provider == "openai":
+            if not args.api_billing_checked:
+                parser.error("V5 OpenAI API requires --api-billing-checked.")
+        elif not args.subscription_checked or args.max_usd is not None:
+            parser.error("CLI providers require --subscription-checked and no API budget.")
+        try:
+            args.model, args.effort = model_settings(args.provider, args.model, args.effort)
+        except ValueError as error:
+            parser.error(str(error))
         if args.max_usd is not None:
             try:
                 budget = Decimal(args.max_usd)
@@ -149,21 +157,20 @@ def pin_batch(args):
                 save(base, prefix)
             save(work / "stages.json", {"ids": []})
             save(manifest, dict(config, chapters=chapters))
-        elif load(manifest) != dict(config, chapters=chapters):
-            raise ValueError("Changed source or model settings.")
-    pin = load(manifest)
+    raw = manifest.read_bytes()
+    pin = single_object(raw.decode())
     if args.command == "replay":
-        args.provider = pin["provider"]
+        args.provider, args.model, args.effort = pin["provider"], pin["model"], pin["effort"]
+    elif pin != dict(config, chapters=chapters):
+        raise ValueError("Changed source or model settings.")
     args.disable_implicit_cache = pin.get("prompt_cache_mode") == "explicit"
-    valid = (pin["provider"] == "openai" and pin["model"] == MODEL and pin["effort"] in ("low", "medium", "high")
-             or (pin["provider"], pin["model"], pin["effort"]) == ("antigravity", neon_v5.MODEL, "high"))
-    if (pin["version"] != 5 or not valid
+    if (pin["version"] != 5 or model_settings(args.provider, args.model, args.effort) != (args.model, args.effort)
             or ("prompt_cache_mode" in pin and (args.provider != "openai" or not args.disable_implicit_cache))
             or pin.get("base_sha256") != (digest(base.read_bytes()) if base.exists() else None)
             or pin["chapters"] != inventory(inputs)
             or work_names(inputs) != {c["name"] for c in pin["chapters"]}):
         raise ValueError("Changed batch or copied inputs.")
-    return digest(manifest.read_bytes())
+    return digest(raw)
 
 
 def work_budget(args, pin):
@@ -229,7 +236,7 @@ def usage_report(calls, provider="openai"):
             max_input_tokens=max(values("input_tokens")), max_request_tokens=max(values("total_tokens")),
             max_background_bytes=max(values("background_bytes")),
         )
-        if provider == "antigravity":
+        if provider != "openai":
             result["max_preflight_estimate"] = max(values("preflight_estimate"))
             result["quota_warnings"] = sum(values("quota_warning"))
         else:
@@ -251,6 +258,7 @@ def usage_report(calls, provider="openai"):
 
 def dispatch(args, engine, pin):
     work = args.work
+    subscription = args.provider != "openai"
     neon = args.provider == "antigravity"
     previous = None
     calls, story = safe(work / "calls"), safe(work / "story.json")
@@ -261,11 +269,13 @@ def dispatch(args, engine, pin):
     seen = set()
     report = args.command == "replay" and args.report
     receipts = []
-    api = None
+    client = None
     new = spent = tokens = peak = 0
 
     def cost():
-        return "Antigravity subscription" if neon else f"estimated <= ${spent / UNITS_PER_USD:.6f}"
+        if subscription:
+            return "Antigravity subscription" if neon else "Codex subscription"
+        return f"estimated <= ${spent / UNITS_PER_USD:.6f}"
 
     while True:
         line = engine.stdout.readline()
@@ -306,11 +316,11 @@ def dispatch(args, engine, pin):
         prompt, reply = safe(folder / "request.json"), safe(folder / "reply.json")
         stopped = safe(folder / "stopped.json")
         envelope = dict(task, batch_sha256=pin, number=len(seen))
-        if neon:
+        if subscription:
             prior = previous if key.endswith(".repair") else None
-            request, estimate = neon_v5.prepare(request, schema.decode(), prior)
+            request, output_schema, estimate = cli_v5.prepare(args.provider, request, schema.decode(), prior)
             if estimate > LIMIT:
-                raise ValueError(f"Neon request could exceed 100K at {key}.")
+                raise ValueError(f"{args.provider} request could exceed 100K at {key}.")
             # max_output_tokens is an API control. Pin the actual CLI payload.
             del envelope["max_output_tokens"]
             envelope.update(input_sha256=digest(request.encode()), preflight_estimate=estimate)
@@ -335,16 +345,16 @@ def dispatch(args, engine, pin):
         else:
             if story.exists() or args.command == "replay":
                 raise ValueError(f"Missing or out-of-order receipt at {key}.")
-            if new >= args.max_calls or (not neon and spent + upper + 4 * reserve > args.budget):
+            if new >= args.max_calls or (not subscription and spent + upper + 4 * reserve > args.budget):
                 reason = "--max-calls" if new >= args.max_calls else "--max-usd"
                 print(f"Paused before {key} at {reason} | {new} new | {cost()}", flush=True)
                 return
-            if api is None:
-                api = neon_v5.client(args.subscription_checked) if neon else OpenAI(
+            if client is None:
+                client = cli_v5.client(args) if subscription else OpenAI(
                     args.model, args.effort, disable_implicit_cache=args.disable_implicit_cache)
             # Once a request is marked as sent, its outcome cannot safely be
             # inferred from an exhausted subscription. Check before marking it.
-            if neon and not neon_v5.quota_ready(api, args.wait_for_5h_reset):
+            if neon and not cli_v5.quota_ready(client, args.wait_for_5h_reset):
                 print(f"Paused before {key} | Gemini quota below 2% | {new} new | Check agy usage.", flush=True)
                 return
             # Flush progress before marking this call as possibly sent. A
@@ -367,14 +377,14 @@ def dispatch(args, engine, pin):
             stages.append(key)
             started = time.monotonic()
             try:
-                if neon:
-                    text, metadata = neon_v5.ask(api, request)
+                if subscription:
+                    text, metadata = cli_v5.ask(client, request, output_schema)
                 else:
-                    text, metadata = api.ask(request, schema=schema.decode(), max_output_tokens=reserve, timeout=1800)
+                    text, metadata = client.ask(request, schema=schema.decode(), max_output_tokens=reserve, timeout=1800)
             except NotSubmitted:
                 # The CLI may have updated since the quota check. Only its
                 # pre-launch identity check can establish that nothing was sent.
-                if (neon and load(index) == {"ids": stages} and prompt.read_bytes() == sent
+                if (subscription and load(index) == {"ids": stages} and prompt.read_bytes() == sent
                         and not reply.exists() and not stopped.exists()):
                     save(index, {"ids": stages[:-1]})
                     prompt.unlink()
@@ -400,17 +410,19 @@ def dispatch(args, engine, pin):
                 or data["answer_sha256"] != digest(text.encode())):
             raise ValueError(f"Receipt mismatch at {key}.")
         metadata = data["metadata"]
-        if neon:
-            usage = neon_v5.usage(metadata)
+        if subscription:
+            usage = cli_v5.usage(args, metadata)
             total, _ = check_usage({"usage": usage}, LIMIT)
             if total > estimate:
-                raise ValueError(f"Neon usage exceeds preflight estimate at {key}.")
+                raise ValueError(f"{args.provider} usage exceeds preflight estimate at {key}.")
             units = 0
             previous = request, usage["input_tokens"]
-            text = neon_v5.content(text)
+            if neon:
+                text = cli_v5.neon_content(text)
             bounds = dict(preflight_estimate=estimate, quota_warning=metadata.get("quota_warning", False))
             if fresh and bounds["quota_warning"]:
-                raise ValueError("Quota warning. Receipt saved. Check agy usage before resuming.")
+                check = "agy usage" if neon else "Codex /status and overage settings"
+                raise ValueError(f"Quota warning. Receipt saved. Check {check} before resuming.")
         else:
             total, units = check_usage(metadata, reserve)
             usage = metadata["usage"]

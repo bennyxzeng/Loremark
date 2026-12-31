@@ -2,6 +2,8 @@
 
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -217,15 +219,158 @@ class BatchV5Test(unittest.TestCase):
                 self.cli(usd=usd)
         self.OpenAI.assert_not_called()
 
-    def neon(self, *options, calls=2, expected=0):
-        args = ["run", str(self.work), f"--inputs={self.inputs}", "--provider=antigravity",
+    def subscription(self, provider, *options, calls=2, expected=0):
+        args = ["run", str(self.work), f"--inputs={self.inputs}", f"--provider={provider}",
                 "--subscription-checked", f"--max-calls={calls}", *options]
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(out):
             code = batch.main(args)
         self.assertEqual(code, expected, out.getvalue())
         self.OpenAI.assert_not_called()
+        for private in ("小兰", "原文", "private error"):
+            self.assertNotIn(private, out.getvalue())
         return out.getvalue()
+
+    def codex(self, *options, model=batch.MODEL, **kwargs):
+        return self.subscription("codex", f"--model={model}", *options, **kwargs)
+
+    @patch.object(batch.cli_v5, "SubscriptionCLI")
+    def test_codex_requires_explicit_subscription_and_model_without_api_options(self, client):
+        for option in ("--api-billing-checked", "--max-usd=1", "--wait-for-5h-reset", "--effort=invalid"):
+            with self.assertRaises(SystemExit):
+                self.codex(option)
+        for option in ([], ["--model=--config"], ["--model=gemini-4-neon-high"]):
+            with self.assertRaises(SystemExit):
+                self.subscription("codex", *option)
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            batch.parse_args(["run", str(self.work), f"--inputs={self.inputs}", "--provider=codex",
+                              "--model=gpt-6.2-sol", "--api-billing-checked", "--max-calls=1"])
+        self.assertFalse(self.work.exists())
+        client.assert_not_called()
+
+    @patch.object(batch, "ENGINE", REAL_ENGINE)
+    @patch.object(subscription_cli, "_identity", return_value=(1, "codex"))
+    @patch.object(subscription_cli, "_run")
+    def test_codex_schema_dart_repair_warning_resume_and_offline_report(self, run, identity):
+        scene = dict(end="p0001", period="雨季", mode="主线", present=[], summary="原文")
+        valid = json.dumps(dict(names=[], links=[], scenes=[scene], changes=[]))
+
+        def result(answer, warning=b""):
+            usage = dict(USAGE)
+            del usage["total_tokens"]
+            events = [dict(type="thread.started"), dict(type="turn.started"),
+                      dict(type="item.completed", item=dict(type="agent_message", text=answer, phase="final_answer")),
+                      dict(type="turn.completed", usage=usage)]
+            return subprocess.CompletedProcess([], 0, b"\n".join(map(batch.compact, events)), warning)
+
+        run.side_effect = [result("{}"), result(valid, b"usage limit"), result(valid)]
+        self.assertIn(".repair", self.codex(calls=1))
+        pin = batch.load(self.work / "batch.json")
+        self.assertEqual((pin["provider"], pin["model"], pin["effort"]), ("codex", batch.MODEL, "high"))
+        self.assertNotIn("prompt_cache_mode", pin)
+        self.assertFalse((self.work / "budget.json").exists())
+        self.assertIn("Changed", self.codex("--effort=medium", expected=1))
+        self.assertIn("Changed", self.codex(model="gpt-6.3-astra", expected=1))
+        self.assertIn("Changed", self.cli(expected=1))
+        self.assertIn("Changed", self.neon(expected=1))
+        run.assert_called_once()
+        self.assertIn("Codex /status", self.codex(expected=1))
+        self.assertFalse((self.work / "story.json").exists())
+        self.assertIn("1 new", self.codex())
+        self.assertEqual(run.call_count, 3)
+        original, repair, _ = run.call_args_list
+        self.assertEqual(original.args[:2], ("codex", "codex"))
+        self.assertEqual(original.args[2][:5], ["exec", "--model", batch.MODEL, "--effort", "high"])
+        self.assertIn("--ephemeral", original.args[2])
+        self.assertIn("--no-subagents", original.args[2])
+        self.assertTrue(repair.kwargs["payload"].decode().startswith(
+            original.kwargs["payload"].decode() + "\n上次答复未入库"))
+        for call, key in zip(run.call_args_list, batch.load(self.work / "stages.json")["ids"]):
+            sent = batch.load(self.work / "calls" / key / "request.json")
+            self.assertEqual(call.kwargs["payload"], sent["request"].encode())
+            self.assertEqual(call.kwargs["schema"], batch.compact(sent["schema"]).decode())
+            self.assertIn("scenes", sent["schema"]["properties"])
+            self.assertNotIn("max_output_tokens", sent)
+            self.assertEqual(sent["input_sha256"], batch.digest(call.kwargs["payload"]))
+        identity.reset_mock()
+        self.assertIn("Codex subscription", self.codex())
+        stats = json.loads(self.cli(replay=True, report=True))
+        identity.assert_not_called()
+        self.assertEqual(stats["sections"]["v2.section-002"]["corrections"], 1)
+        self.assertEqual(stats["total"]["quota_warnings"], 1)
+        self.assertEqual(stats["total"]["total_tokens"], 21000)
+        self.assertEqual(stats["total"]["cached_input_tokens"], 6000)
+        self.assertEqual(stats["total"]["reasoning_output_tokens"], 3000)
+        self.assertEqual(stats["requests"][0]["preflight_estimate"],
+                         len(original.kwargs["payload"]) + len(original.kwargs["schema"].encode()) + 24576 + 30000)
+        self.assertLessEqual(stats["total"]["max_preflight_estimate"], 100000)
+        self.assertNotIn("usd_", str(stats))
+
+    @patch.object(subscription_cli, "_binary")
+    @patch.object(subprocess, "run")
+    def test_codex_rejects_auth_overrides_and_key_login_before_sending(self, run, binary):
+        binary.return_value = sys.executable
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "private error"}, clear=True):
+            self.assertIn("overrides", self.codex(expected=1))
+        run.assert_not_called()
+        run.return_value = subprocess.CompletedProcess([], 0, b"", b"Logged in using an API key: private error")
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIn("ChatGPT login", self.codex(expected=1))
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][1:], ["login", "status"])
+        self.assertFalse(self.first.exists())
+
+    @patch.object(subscription_cli, "_identity")
+    @patch.object(subscription_cli, "_run")
+    def test_codex_only_resets_markers_before_launch(self, run, identity):
+        identity.side_effect = [(1, "codex", 10), (1, "codex", 11)] + [(1, "codex", 11)] * 2
+        self.assertIn("installation changed", self.codex(expected=1))
+        self.assertFalse(self.first.exists())
+        run.assert_not_called()
+        run.side_effect = RuntimeError("network")
+        self.assertIn("network", self.codex(expected=1))
+        self.assertIn("Unknown call outcome", self.codex(expected=1))
+        run.assert_called_once()
+
+    @patch.object(subscription_cli, "_identity", return_value=(1, "codex"))
+    @patch.object(subscription_cli, "_run")
+    def test_codex_length_stop_never_sends_a_correction_or_retries(self, run, identity):
+        events = [dict(type="thread.started"), dict(type="turn.started"),
+                  dict(type="item.completed", item=dict(type="agent_message", text="private error")),
+                  dict(type="turn.failed", incomplete_details=dict(reason="max_output_tokens"))]
+        run.return_value = subprocess.CompletedProcess([], 0, b"\n".join(map(batch.compact, events)), b"")
+        self.assertIn("max_output_tokens", self.codex(expected=1))
+        self.assertNotIn("private error", (self.first / "stopped.json").read_text())
+        self.assertFalse((self.first / "reply.json").exists())
+        self.assertIn("No automatic retry", self.codex(expected=1))
+        self.assertIn("No automatic retry", self.cli(replay=True, expected=1))
+        run.assert_called_once()
+
+    @patch.object(batch.cli_v5, "SubscriptionCLI")
+    def test_codex_preflight_replay_and_single_turn_limits(self, client):
+        self.chapter(2, "复" * 16000)
+        self.assertIn("100K", self.codex(expected=1))
+        client.assert_not_called()
+        self.chapter(2)
+        cli = client.return_value
+        meta = dict(requested_model=batch.MODEL, effort="medium", num_turns=1, usage=USAGE)
+        for i, change in enumerate([
+            dict(requested_model="other"), dict(effort="high"), dict(num_turns=True), dict(num_turns=2),
+            dict(usage=dict(USAGE, cached_input_tokens=5000)), dict(usage=dict(USAGE, total_tokens=7001)),
+            dict(usage=dict(USAGE, input_tokens=53000, total_tokens=56000)),
+        ]):
+            self.work = self.root / f"invalid-{i}"
+            cli.ask.return_value = ("{}", dict(meta, **change))
+            self.codex("--effort=medium", expected=1)
+            self.codex("--effort=medium", expected=1)
+            self.cli(replay=True, expected=1)
+            self.assertFalse((self.work / "story.json").exists())
+            self.assertEqual(cli.ask.call_count, i + 1)
+        client.assert_called_with("codex", batch.MODEL, "medium", subscription_checked=True)
+        cli.gemini_quota.assert_not_called()
+
+    def neon(self, *options, **kwargs):
+        return self.subscription("antigravity", *options, **kwargs)
 
     def test_neon_cannot_switch_billing_model_or_effort(self):
         for opt in ["--model=gpt-6.2-sol", "--api-billing-checked", "--effort=medium", "--max-usd=1"]:
@@ -239,23 +384,24 @@ class BatchV5Test(unittest.TestCase):
 
     def test_neon_only_reuses_exact_measured_prefix_and_a_single_fenced_object(self):
         prompt = "甲" * 10500
-        body, _ = batch.neon_v5.prepare(prompt, "{}")
+        body, schema, _ = batch.cli_v5.prepare("antigravity", prompt, "{}")
+        self.assertIsNone(schema)
         extra = "\n" + "乙" * 6000
-        _, unmeasured = batch.neon_v5.prepare(prompt + extra, "{}")
+        _, _, unmeasured = batch.cli_v5.prepare("antigravity", prompt + extra, "{}")
         self.assertGreater(unmeasured, batch.LIMIT)
-        _, measured = batch.neon_v5.prepare(prompt + extra, "{}", (body, 12000))
+        _, _, measured = batch.cli_v5.prepare("antigravity", prompt + extra, "{}", (body, 12000))
         self.assertEqual(measured, 12000 + len(extra.encode()) + 4096 + 24576 + 30000)
         with self.assertRaises(ValueError):
-            batch.neon_v5.prepare(prompt + extra, '{"other":true}', (body, 12000))
+            batch.cli_v5.prepare("antigravity", prompt + extra, '{"other":true}', (body, 12000))
         for value in ['notes\n```json\n{}\n```', '```json\n{} {}\n```', '```\n{"x":1,"x":2}\n```']:
             with self.assertRaises(ValueError):
-                batch.single_object(batch.neon_v5.content(value))
+                batch.single_object(batch.cli_v5.neon_content(value))
 
     @staticmethod
     def neon_metadata(**changes):
         raw = dict(input_tokens=8700, output_tokens=21000, total_tokens=29700,
                    cache_read_tokens=32, thinking_tokens=18000)
-        return dict(requested_model=batch.neon_v5.SLUG, effort="high", num_turns=1, usage=dict(raw, **changes))
+        return dict(requested_model=batch.cli_v5.NEON_SLUG, effort="high", num_turns=1, usage=dict(raw, **changes))
 
     @patch.object(subscription_cli, "_identity")
     @patch.object(subscription_cli, "_run")
@@ -287,10 +433,10 @@ class BatchV5Test(unittest.TestCase):
             cli.gemini_quota()
         run.assert_not_called()
 
-    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    @patch.object(batch.cli_v5, "SubscriptionCLI")
     def test_neon_checks_quota_before_marking_or_sending_a_new_stage(self, client):
         cli = client.return_value
-        cli.slug = batch.neon_v5.SLUG
+        cli.slug = batch.cli_v5.NEON_SLUG
         cli.ask.return_value = ("{}", self.neon_metadata())
         cli.gemini_quota.side_effect = [
             RuntimeError("Check agy usage."), {"weekly": 0.01, "5h": 0.85},
@@ -309,11 +455,11 @@ class BatchV5Test(unittest.TestCase):
         self.assertIn("0 new", self.neon())
         self.assertEqual(cli.gemini_quota.call_count, 5)
 
-    @patch.object(batch.neon_v5, "time")
-    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    @patch.object(batch.cli_v5, "time")
+    @patch.object(batch.cli_v5, "SubscriptionCLI")
     def test_neon_can_wait_for_the_announced_reset_without_starting_a_request(self, client, clock):
         cli = client.return_value
-        cli.slug = batch.neon_v5.SLUG
+        cli.slug = batch.cli_v5.NEON_SLUG
         cli.ask.return_value = ("{}", self.neon_metadata())
         clock.time.return_value = 0
         first = {"weekly": 0.5, "5h": 0.01}
@@ -337,11 +483,11 @@ class BatchV5Test(unittest.TestCase):
         self.assertIn("0 new", self.neon("--wait-for-5h-reset"))
         self.assertEqual(cli.gemini_quota.call_count, 3)
 
-    @patch.object(batch.neon_v5, "time")
-    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    @patch.object(batch.cli_v5, "time")
+    @patch.object(batch.cli_v5, "SubscriptionCLI")
     def test_neon_does_not_wait_for_weekly_or_unverified_resets_and_rechecks_once(self, client, clock):
         cli = client.return_value
-        cli.slug = batch.neon_v5.SLUG
+        cli.slug = batch.cli_v5.NEON_SLUG
         clock.time.return_value = 0
         times = {"5h": "1970-01-01T01:00:00Z"}
         low = {"weekly": 0.9, "5h": 0}
@@ -375,9 +521,9 @@ class BatchV5Test(unittest.TestCase):
         self.assertFalse(self.first.exists())
         self.assertEqual(batch.load(self.work / "stages.json"), {"ids": []})
         # The same message after launch is not enough to prove non-submission.
-        with patch.object(batch.neon_v5, "SubscriptionCLI") as client:
+        with patch.object(batch.cli_v5, "SubscriptionCLI") as client:
             cli = client.return_value
-            cli.slug = batch.neon_v5.SLUG
+            cli.slug = batch.cli_v5.NEON_SLUG
             cli.gemini_quota.return_value = {"5h": 1}
             cli.ask.side_effect = [("{}", self.neon_metadata()), RuntimeError("installation changed")]
             self.assertIn("installation changed", self.neon(expected=1))
@@ -385,14 +531,14 @@ class BatchV5Test(unittest.TestCase):
             self.assertIn("Unknown call outcome", self.neon(expected=1))
             self.assertEqual(cli.ask.call_count, 2)
 
-    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    @patch.object(batch.cli_v5, "SubscriptionCLI")
     def test_neon_quota_warning_stops_then_reuses_the_full_answer(self, client):
         cli = client.return_value
-        cli.slug = batch.neon_v5.SLUG
+        cli.slug = batch.cli_v5.NEON_SLUG
         cli.gemini_quota.return_value = {"5h": 1}
         answer = '```json\n{"name":"小兰"}\n```'
         meta = self.neon_metadata()
-        cli.ask.side_effect = [batch.neon_v5.UsageWarning(answer, meta), ("{}", meta)]
+        cli.ask.side_effect = [batch.cli_v5.UsageWarning(answer, meta), ("{}", meta)]
         self.assertIn("Quota warning", self.neon("--model=gemini-4-neon-high", expected=1))
         client.assert_called_once_with("antigravity", "gemini-4-neon", "high", subscription_checked=True)
         prompt = cli.ask.call_args.args[0]
@@ -416,7 +562,7 @@ class BatchV5Test(unittest.TestCase):
         self.assertNotIn("usd_upper_estimate", stats["total"])
         self.assertNotIn("usd_standard_estimate", stats["sections"]["v2.section-002"])
 
-    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    @patch.object(batch.cli_v5, "SubscriptionCLI")
     def test_neon_preflight_and_receipt_limits_are_both_checked(self, client):
         self.chapter(2, "复" * 16000)
         self.assertIn("100K", self.neon(expected=1))
@@ -427,7 +573,7 @@ class BatchV5Test(unittest.TestCase):
         self.work = self.root / "fallback"
         self.assertIn("unavailable", self.neon(expected=1))
         cli.ask.assert_not_called()
-        cli.slug = batch.neon_v5.SLUG
+        cli.slug = batch.cli_v5.NEON_SLUG
         cli.gemini_quota.return_value = {"5h": 1}
         for fault, meta in [
             ("overflow", self.neon_metadata(output_tokens=91301, total_tokens=100001)),
@@ -446,10 +592,10 @@ class BatchV5Test(unittest.TestCase):
             self.assertFalse((self.work / "story.json").exists())
 
     @patch.object(batch, "ENGINE", REAL_ENGINE)
-    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    @patch.object(batch.cli_v5, "SubscriptionCLI")
     def test_neon_dart_correction_reuses_measured_input_and_stays_on_subscription(self, client):
         cli = client.return_value
-        cli.slug = batch.neon_v5.SLUG
+        cli.slug = batch.cli_v5.NEON_SLUG
         cli.gemini_quota.return_value = {"5h": 1}
         scene = dict(end="p0001", period="雨季", mode="主线", present=[], summary="原文")
         valid = json.dumps(dict(names=[], links=[], scenes=[scene], changes=[]))

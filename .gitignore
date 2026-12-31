@@ -52,6 +52,7 @@ app.*.map.json
 /.scratch/loremark-analyze/
 /.scratch/loremark-v3/
 /.scratch/loremark-v4/
+/.scratch/loremark-v5/
 
 # Local API credentials
 .env
