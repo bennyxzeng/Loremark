@@ -316,6 +316,11 @@ def dispatch(args, engine, pin):
                 return
             if api is None:
                 api = neon_v5.client(args.subscription_checked) if neon else OpenAI(args.model, args.effort)
+            # Once a request is marked as sent, its outcome cannot safely be
+            # inferred from an exhausted subscription. Check before marking it.
+            if neon and min(api.gemini_quota().values()) < 0.02:
+                print(f"Paused before {key} | Gemini quota below 2% | {new} new | Check agy usage.", flush=True)
+                return
             # Flush progress before marking this call as possibly sent. A
             # detached log reader must not leave a false unknown outcome.
             print(f"Calling {len(seen)} | {key} | background {task['background_bytes']} B", flush=True)

@@ -250,6 +250,30 @@ class SubscriptionCLI:
             elif self.model not in slugs:
                 raise RuntimeError("Model/effort unavailable. Check agy models.")
 
+    def gemini_quota(self):
+        """Read Gemini subscription fractions without sending a prompt."""
+        if self.provider != "antigravity" or self.identity != _identity(self.provider):
+            raise RuntimeError("Repeat the Antigravity login preflight.")
+        result = _run(self.provider, self.identity[1], ["usage", "--json"])
+        try:
+            report = json.loads(result.stdout)
+            command = report["command"]
+            if report["status"] != "SUCCESS" or command["name"] != "usage":
+                raise ValueError
+            group, = [g for g in command["data"]["groups"] if g["name"] == "Gemini Models"]
+            limits = {}
+            for bucket in group["buckets"]:
+                window, value = bucket["window"], bucket["remaining_fraction"]
+                if (not isinstance(window, str) or not window or window in limits
+                        or type(value) not in (float, int) or not 0 <= value <= 1):
+                    raise ValueError
+                limits[window] = value
+            if not limits:
+                raise ValueError
+            return limits
+        except (ValueError, TypeError, KeyError, RecursionError):
+            raise RuntimeError("Cannot verify Gemini quota. Check agy usage.") from None
+
     def ask(self, prompt, *, timeout, schema=None):
         if not isinstance(prompt, str) or not prompt.strip() or type(timeout) is not int or timeout <= 0:
             raise RuntimeError("Provide a nonempty prompt and positive timeout in seconds.")

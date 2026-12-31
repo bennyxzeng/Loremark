@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/loremark-batch/scripts"))
 import batch_v5 as batch  # noqa: E402
 import openai_api  # noqa: E402
+import subscription_cli  # noqa: E402
 
 REAL_ENGINE = batch.ENGINE
 ENGINE = """
@@ -252,10 +253,59 @@ class BatchV5Test(unittest.TestCase):
                    cache_read_tokens=32, thinking_tokens=18000)
         return dict(requested_model=batch.neon_v5.SLUG, effort="high", num_turns=1, usage=dict(raw, **changes))
 
+    @patch.object(subscription_cli, "_identity")
+    @patch.object(subscription_cli, "_run")
+    def test_neon_quota_uses_only_the_current_gemini_subscription(self, run, identity):
+        identity.return_value = (1, "agy")
+        run.return_value.stdout = b"gemini-4-neon-high"
+        cli = subscription_cli.SubscriptionCLI("antigravity", "gemini-4-neon", "high", subscription_checked=True)
+        buckets = [dict(window="weekly", remaining_fraction=0.5), dict(window="5h", remaining_fraction=0)]
+        group = dict(name="Gemini Models", buckets=buckets)
+        unrelated = dict(name="Other", buckets=[dict(window="extra", remaining_fraction=0)])
+        command = dict(name="usage", data=dict(groups=[group, unrelated]))
+        report = dict(status="SUCCESS", command=command, response="private error")
+        run.return_value.stdout = json.dumps(report).encode()
+        self.assertEqual(cli.gemini_quota(), {"weekly": 0.5, "5h": 0})
+        run.assert_called_with("antigravity", "agy", ["usage", "--json"])
+        for bad in [[], [buckets[0]] * 2, [{}], *[
+                [dict(window="5h", remaining_fraction=x)] for x in (None, True, "low", -1, 1.1, float("nan"))]]:
+            group["buckets"] = bad
+            run.return_value.stdout = json.dumps(report).encode()
+            with self.assertRaisesRegex(RuntimeError, "^Cannot verify Gemini quota. Check agy usage.$"):
+                cli.gemini_quota()
+        identity.return_value = (2, "agy")
+        run.reset_mock()
+        with self.assertRaisesRegex(RuntimeError, "login"):
+            cli.gemini_quota()
+        run.assert_not_called()
+
+    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    def test_neon_checks_quota_before_marking_or_sending_a_new_stage(self, client):
+        cli = client.return_value
+        cli.slug = batch.neon_v5.SLUG
+        cli.ask.return_value = ("{}", self.neon_metadata())
+        cli.gemini_quota.side_effect = [
+            RuntimeError("Check agy usage."), {"weekly": 0.01, "5h": 0.85},
+            {"weekly": 0.5, "5h": 0.02}, {"weekly": 0.5, "5h": 0.019}, {"weekly": 0.3, "5h": 1},
+        ]
+        self.assertIn("Check agy usage", self.neon(expected=1))
+        self.assertIn("0 new", self.neon())
+        cli.ask.assert_not_called()
+        self.assertFalse(self.first.exists())
+        self.assertIn("below 2%", self.neon())
+        self.assertEqual(batch.load(self.work / "stages.json")["ids"], [self.first.name])
+        self.assertFalse((self.first.parent / "v10.section-002").exists())
+        self.assertIn("1 new", self.neon())
+        self.assertEqual(cli.ask.call_count, 2)
+        self.assertEqual(cli.gemini_quota.call_count, 5)
+        self.assertIn("0 new", self.neon())
+        self.assertEqual(cli.gemini_quota.call_count, 5)
+
     @patch.object(batch.neon_v5, "SubscriptionCLI")
     def test_neon_quota_warning_stops_then_reuses_the_full_answer(self, client):
         cli = client.return_value
         cli.slug = batch.neon_v5.SLUG
+        cli.gemini_quota.return_value = {"5h": 1}
         answer = '```json\n{"name":"小兰"}\n```'
         meta = self.neon_metadata()
         cli.ask.side_effect = [batch.neon_v5.UsageWarning(answer, meta), ("{}", meta)]
@@ -294,6 +344,7 @@ class BatchV5Test(unittest.TestCase):
         self.assertIn("unavailable", self.neon(expected=1))
         cli.ask.assert_not_called()
         cli.slug = batch.neon_v5.SLUG
+        cli.gemini_quota.return_value = {"5h": 1}
         for fault, meta in [
             ("overflow", self.neon_metadata(output_tokens=91301, total_tokens=100001)),
             ("bad-sum", self.neon_metadata(total_tokens=5000)),
@@ -315,10 +366,15 @@ class BatchV5Test(unittest.TestCase):
     def test_neon_dart_correction_reuses_measured_input_and_stays_on_subscription(self, client):
         cli = client.return_value
         cli.slug = batch.neon_v5.SLUG
+        cli.gemini_quota.return_value = {"5h": 1}
         scene = dict(end="p0001", period="雨季", mode="主线", present=[], summary="原文")
         valid = json.dumps(dict(names=[], links=[], scenes=[scene], changes=[]))
         cli.ask.side_effect = [(text, self.neon_metadata()) for text in ("{}", valid, valid)]
         self.assertIn(".repair", self.neon(calls=1))
+        cli.gemini_quota.return_value = {"5h": 0}
+        self.assertIn("below 2%", self.neon())
+        self.assertEqual(cli.ask.call_count, 1)
+        cli.gemini_quota.return_value = {"5h": 1}
         self.assertIn("2 new", self.neon())
         original, repair, _ = [call.args[0] for call in cli.ask.call_args_list]
         self.assertTrue(repair.startswith(original + "\n上次答复未入库"))
