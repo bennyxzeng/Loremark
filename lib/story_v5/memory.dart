@@ -56,8 +56,12 @@ class Background {
 Json readingWindow(List<Json> entries, String section, String at) {
   final cut = readingCut(entries, section, at);
   final memory = StoryMemory();
-  for (final entry in cut.completed) {
-    memory.remember(entry);
+  for (final (i, entry) in cut.completed.indexed) {
+    // At the boundary its annotations are visible, but the current text is
+    // still the query. Indexing it would make a unique old quote ambiguous
+    // and replace the previous tail with paragraphs we already return.
+    final current = cut.atEnd && i == cut.completed.length - 1;
+    memory._remember(entry, indexSource: !current);
   }
   final background = memory.recall(cut.current);
   return {
@@ -79,23 +83,27 @@ class StoryMemory {
   List<String> _tail = [];
   int _lastChangeStart = 0;
 
-  void remember(Json entry) {
+  void remember(Json entry) => _remember(entry, indexSource: true);
+
+  void _remember(Json entry, {required bool indexSource}) {
     _lastChangeStart = _view.updates.length;
     _view.include(entry);
     final paragraphs = (entry['paragraphs'] as Map).cast<String, String>();
     for (final row in rowsOf(entry, 'scenes')) {
       final index = _termsByScene.length;
-      final last = paragraphNumber(row['end']);
-      final raw = StringBuffer();
-      for (var i = paragraphNumber(row['start']); i <= last; i++) {
-        raw.write(paragraphs[paragraphId(i)]!);
-      }
-      for (final phrase in _phrases(raw.toString(), step: 6)) {
-        _sourceScene.update(
-          phrase,
-          (old) => old == index ? index : -1,
-          ifAbsent: () => index,
-        );
+      if (indexSource) {
+        final last = paragraphNumber(row['end']);
+        final raw = StringBuffer();
+        for (var i = paragraphNumber(row['start']); i <= last; i++) {
+          raw.write(paragraphs[paragraphId(i)]!);
+        }
+        for (final phrase in _phrases(raw.toString(), step: 6)) {
+          _sourceScene.update(
+            phrase,
+            (old) => old == index ? index : -1,
+            ifAbsent: () => index,
+          );
+        }
       }
       final text = (row['summary'] as String).toLowerCase();
       final terms = _pairs(text);
@@ -104,7 +112,9 @@ class StoryMemory {
         _frequency[term] = (_frequency[term] ?? 0) + 1;
       }
     }
-    _tail = paragraphs.values.toList().reversed.take(8).toList();
+    if (indexSource) {
+      _tail = paragraphs.values.toList().reversed.take(8).toList();
+    }
   }
 
   int? _quotedScene(String raw, int boundary) {

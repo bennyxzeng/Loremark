@@ -158,6 +158,7 @@ void main() {
     final done = readingWindow(records, _section, 'p0004');
     expect(done['passage_complete'], isTrue);
     expect(done['paragraphs'], records.last['paragraphs']);
+    expect(done['background']['上段末尾'], ['又到北站。']);
     expect(jsonEncode(done['background']), contains('真凶'));
     expect(readSource(records, _section, 'p0003').keys, [
       'p0001',
@@ -173,6 +174,35 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test(
+    'finishing a passage still finds the original speaker of a repeated line',
+    () {
+      final log = Ledger();
+      const line = '潮水向西退去的时候，把第四扇蓝窗打开。';
+      for (var i = 1; i <= 14; i++) {
+        final p = Passage('v$i.section-001', {
+          'p0001': i == 1 || i == 14 ? line : '今天有雨。',
+          if (i == 14) 'p0002': '她合上信。',
+        });
+        final summary = i == 1
+            ? '守塔人叮嘱信使。'
+            : i == 14
+            ? '姑娘读完来信。'
+            : '气温骤降。';
+        final answer = _scene(p.last, summary);
+        answer['scenes'].single['present'] = [];
+        log.append(p, answer, {});
+      }
+      for (final at in ['p0001', 'p0002']) {
+        final w = readingWindow(log.entries, 'v14.section-001', at);
+        final bg = w['background'];
+        expect(bg['旧场'].first.first, 'v1.section-001/p0001');
+        expect(bg['上段末尾'], ['今天有雨。']);
+        expect(jsonEncode(bg).contains('姑娘读完来信。'), at == 'p0002');
+      }
+    },
+  );
 
   test('opening window has no background before its first passage ends', () {
     final records = rowsOf(_story(), 'entries');
