@@ -50,6 +50,96 @@ Json draft() => {
 };
 
 void main() {
+  test('card pages keep the current identity when opening older evidence', () {
+    final log = Ledger();
+    for (var v = 1; v <= 14; v++) {
+      final p = Passage('v$v.section-002', sample.source);
+      final a = draft();
+      if (v != 14) a['links'] = <Json>[];
+      if (v > 1) {
+        a['names'] = <Json>[];
+        a['scenes'][0]['present'] = ['E1'];
+        a['scenes'][1]['present'] = ['E2'];
+        a['changes'][0]['who'] = 'E2';
+      }
+      if (v == 14) {
+        a['links'][0]['a'] = 'E1';
+        a['links'][0]['b'] = 'E2';
+      }
+      a['scenes'][0]['summary'] = '旅客第$v次到访。${'灯🌙"\n' * 210}';
+      log.append(p, a, {'E1', 'E2'});
+    }
+    const last = 'v14.section-002';
+    final before = ReadingView.at(log.entries, last, 'p0003');
+    expect(jsonEncode(before.cardPage('E1')), isNot(contains('阿汀')));
+    expect(before.cardPage('E3'), {'records': [], 'next': null});
+    final view = ReadingView.at(log.entries, last, 'p0004');
+    final items = <Json>[];
+    int? offset = 0;
+    var count = 0;
+    while (offset != null) {
+      final page = view.cardPage('E2', offset: offset);
+      expect(view.cardPage('E1', offset: offset), page);
+      expect(bytes(jsonEncode(page)), lessThanOrEqualTo(backgroundLimit));
+      items.addAll(rowsOf(page, 'records'));
+      offset = page['next'];
+      if (offset != null) expect(offset, items.length);
+      expect(++count, lessThan(50));
+    }
+    expect(count, greaterThan(1));
+    expect(items.first['section'], last);
+    expect(items.last['section'], sample.section);
+    final full = view.snapshot(entity: 'E1');
+    for (final table in full.keys) {
+      final restored = [
+        for (final item in items.reversed)
+          if (item['table'] == table) ({...item}..remove('table')),
+      ];
+      expect(restored, full[table]);
+    }
+    expect(() => view.cardPage('E1', offset: -1), throwsFormatException);
+    expect(
+      () => view.cardPage('E1', offset: items.length),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'an oversized card record returns its locator, never a clipped claim',
+    () {
+      final a = draft();
+      a['scenes'][0]['summary'] = '他离开了。' * 1000;
+      final log = Ledger()..append(sample, a, {});
+      final view = ReadingView.at(log.entries, sample.section, sample.last);
+      final page = view.cardPage('E1');
+      expect(bytes(jsonEncode(page)), lessThanOrEqualTo(backgroundLimit));
+      final ref = rowsOf(
+        page,
+        'records',
+      ).singleWhere((r) => r['source_only'] == true);
+      expect(ref, {
+        'table': 'scenes',
+        'section': sample.section,
+        'at': 'p0001',
+        'source_only': true,
+      });
+      expect(page['next'], isNull);
+      expect(
+        sceneSource(
+          log.entries,
+          sample.section,
+          sample.last,
+          "${ref['section']}/${ref['at']}",
+        )['paragraphs'],
+        {'p0001': sample.source['p0001']},
+      );
+      expect(
+        view.snapshot(entity: 'E1')['scenes'][0]['summary'],
+        a['scenes'][0]['summary'],
+      );
+    },
+  );
+
   test('the same literal can be a person, place or group until revealed', () {
     final snapshots = <String>{};
     for (final kind in kinds) {

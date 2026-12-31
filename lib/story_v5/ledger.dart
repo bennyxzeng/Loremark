@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../story_v4/answer_schema.dart';
 import '../story_v4/series_model.dart';
 import 'passage.dart';
@@ -232,6 +234,60 @@ class ReadingView {
           if (matches(row['who']) || matches(row['other'])) row,
       ],
     };
+  }
+
+  /// Page over an already cut view. Moving the reading cursor back to get
+  /// older events could undo an identity link and hide half the history.
+  /// Offsets are local to this entity, archive and reading position.
+  Json cardPage(String entity, {int offset = 0}) {
+    final card = snapshot(entity: entity);
+    final rows = [
+      for (final table in card.keys)
+        for (final row in rowsOf(card, table)) {'table': table, ...row},
+    ];
+    int at(Json row) => paragraphNumber(row['at'] ?? row['end']);
+    final ordered = rows.indexed.toList()
+      ..sort((a, b) {
+        final x = a.$2, y = b.$2;
+        final section = compareSeriesSections(y['section'], x['section']);
+        if (section != 0) return section;
+        final para = at(y).compareTo(at(x));
+        return para == 0 ? b.$1.compareTo(a.$1) : para;
+      });
+    require(
+      offset == 0 || (offset > 0 && offset < rows.length),
+      'Invalid card offset',
+    );
+    final records = <Json>[];
+    // Reserve the envelope, a comma per row and enough digits for next.
+    final capacity =
+        backgroundLimit - bytes(jsonEncode({'records': [], 'next': null})) - 20;
+    var left = capacity;
+    for (final (_, row) in ordered.skip(offset)) {
+      var item = row;
+      var size = bytes(jsonEncode(item)) + 1;
+      if (size > capacity) {
+        // Never cut a sentence into a potentially misleading assertion.
+        item = {
+          'table': row['table'],
+          'section': row['section'],
+          'at': row['at'] ?? row['start'],
+          'source_only': true,
+        };
+        size = bytes(jsonEncode(item)) + 1;
+      }
+      if (size > left) break;
+      records.add(item);
+      left -= size;
+    }
+    final end = offset + records.length;
+    final page = {'records': records, 'next': end < rows.length ? end : null};
+    require(
+      (rows.isEmpty || records.isNotEmpty) &&
+          bytes(jsonEncode(page)) <= backgroundLimit,
+      'Card page exceeds budget',
+    );
+    return page;
   }
 }
 

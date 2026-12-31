@@ -80,6 +80,7 @@ python3 "$batch" replay "$project/work" --report
 story="$project/work/story.json"
 dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020
 dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 E1
+dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --card=E1
 dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --source
 dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --window
 ```
@@ -93,6 +94,16 @@ dart tool/story_v5/inspect.dart "$story" v2.section-002 p0020 --window
 - OpenAI 的 `usd_standard_estimate` 按每百万 tokens 的普通输入 2 美元、缓存读取 0.10 美元、30 分钟写入 2.50 美元、含推理输出 10 美元估算。读取和写入都包含在输入里。[缓存计量规则](https://developers.openai.com/api/docs/guides/prompt-caching)有示例。若回执提供写入量，报告列出 `cache_write_input_tokens` 和提供此项的 `calls_with_write_counts`。缺写入量的请求按普通输入计未命中部分，会低估发生写入的费用。V5 不要求 12 小时存留。若回执显示长期写入，程序停止以核查价格。`usd_upper_estimate` 将全部输入按 30 分钟写入计算。两项都包括纠正，以实际账单为准。
 
 `inspect` 默认返回截至指定段的可见称呼、同一身份关联、场景和变化。提供实体编号时仅返回该身份组的记录。`--source` 读取该章截至该段的原文。身份、旧称、角色认知和故事时间要分开看。人物卡按阅读顺序列出有时期和来源的变化，后读到的回忆不会覆盖先前读到的后事。
+
+## 逐页查看人物卡
+
+直接给 `E1` 会导出完整的已读人物卡，大小随卷数增长。用 `--card=E1` 查看最近的一页，输出的 JSON 最多 13,000 个 UTF-8 字节。分页完全在本机进行，不会修改档案或增加建档调用。
+
+- `records` 按正文位置从新到旧排列，场景按末段排序，其他记录按出处排序。每行的 `table` 标明来自哪一张表。倒叙依然保留原来的时期和时序。
+- `next` 为下一页起点。例如返回 28 时，下一次用 `--card=E1:28`。返回 `null` 表示已到最早的记录。翻页时沿用同一份档案、同一个阅读位置和编号。这样可以保留已经揭晓的身份连接。改变阅读进度后从第一页重新查。
+- 极长的单条记录若连空页也放不下，只返回标有 `source_only` 的出处，避免截断句意。用 `--scene=卷章/段号` 读原场景，或用完整导出查看模型原记录。普通场景行的段号可用 `start`，其余行用 `at`。
+
+完整导出用于本地查阅。若将来把选中的页面或原段交给模型，还需要按整个请求计算预算。
 
 ## 读到片中时
 

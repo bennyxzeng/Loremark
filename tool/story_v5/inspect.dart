@@ -8,12 +8,19 @@ import 'package:loremark/story_v5/memory.dart';
 
 import 'archive.dart';
 
+Json _card(ReadingView view, String option) {
+  final match = RegExp(r'^--card=(E[1-9][0-9]*)(?::([0-9]+))?$')
+      .firstMatch(option);
+  require(match != null, 'Expected --card=ENTITY[:OFFSET]');
+  return view.cardPage(match![1]!, offset: int.parse(match[2] ?? '0'));
+}
+
 void main(List<String> args) {
   try {
     require(
       args.length == 3 || args.length == 4,
       'Usage: inspect.dart STORY.json v1.section-002 p0010 '
-      '[E1|--source|--window|--scene=SECTION/PARAGRAPH|--prefix=NEW_DIR]',
+      '[E1|--card=E1[:OFFSET]|--source|--window|--scene=SECTION/PARAGRAPH|--prefix=NEW_DIR]',
     );
     final archive = readArchive(File(args[0]));
     if (args.length == 4 && args.last.startsWith('--prefix=')) {
@@ -45,6 +52,10 @@ void main(List<String> args) {
     final result = switch (option) {
       '--source' => readSource(entries, section, at),
       '--window' => readingWindow(entries, section, at),
+      String value when value.startsWith('--card=') => _card(
+        ReadingView.at(entries, section, at),
+        value,
+      ),
       String value when value.startsWith('--scene=') => sceneSource(
         entries,
         section,
