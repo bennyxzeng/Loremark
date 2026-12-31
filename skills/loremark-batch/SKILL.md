@@ -51,6 +51,8 @@ python3 "$batch" run "$work" --inputs="$inputs" --provider=antigravity --subscri
 python3 "$batch" replay "$work" --report
 ```
 
+For long Neon runs, `--wait-for-5h-reset` lets the running process wait for a known five-hour quota reset before a new request. It rechecks the account and all limits once after the wait. A low weekly allowance, missing reset time or warning on a reply still pauses the batch.
+
 On a planned pause, resume within the remaining authorization. The call limit applies per invocation. If a subscription warning paused the run, recheck quota first. A new OpenAI work directory needs an explicit dollar limit, and a resumed run inherits the last limit unless changed explicitly. The dollar estimate is cumulative per work directory. Count all directories against the user's total budget. One fully received invalid draft may trigger a separately metered correction. Never resubmit an unknown call, change an existing reply or silently switch models. Only run replay after completion.
 
 Use the replay report's `sections` for chapter totals including corrections. Report the single-call peak `max_request_tokens` separately from `total_tokens`. For OpenAI use `usd_standard_estimate` for comparisons and `usd_upper_estimate` for budget tracking. Both are estimates.

@@ -45,6 +45,8 @@ def parse_args(argv):
     run.add_argument("--model", choices=[MODEL, neon_v5.MODEL, neon_v5.SLUG])
     run.add_argument("--effort", choices=["low", "medium", "high"], default="high")
     run.add_argument("--max-calls", required=True, type=int, help="new calls this invocation")
+    run.add_argument("--wait-for-5h-reset", action="store_true",
+                     help="Neon only: wait for a known 5h quota reset, recheck once before sending")
     run.add_argument("--max-usd", help="OpenAI only: cumulative WORK limit up to 100 USD, required until saved")
     replay = commands.add_parser("replay")
     replay.add_argument("work", type=Path)
@@ -60,6 +62,8 @@ def parse_args(argv):
                 parser.error("V5 Antigravity requires Gemini Neon high.")
             args.model = neon_v5.MODEL
         else:
+            if args.wait_for_5h_reset:
+                parser.error("--wait-for-5h-reset requires Antigravity.")
             if not args.api_billing_checked or args.model not in (None, MODEL):
                 parser.error("V5 OpenAI requires --api-billing-checked and GPT-6.2 Sol.")
             args.model = MODEL
@@ -340,7 +344,7 @@ def dispatch(args, engine, pin):
                     args.model, args.effort, disable_implicit_cache=args.disable_implicit_cache)
             # Once a request is marked as sent, its outcome cannot safely be
             # inferred from an exhausted subscription. Check before marking it.
-            if neon and min(api.gemini_quota().values()) < 0.02:
+            if neon and not neon_v5.quota_ready(api, args.wait_for_5h_reset):
                 print(f"Paused before {key} | Gemini quota below 2% | {new} new | Check agy usage.", flush=True)
                 return
             # Flush progress before marking this call as possibly sent. A

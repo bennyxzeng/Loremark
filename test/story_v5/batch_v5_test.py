@@ -209,6 +209,9 @@ class BatchV5Test(unittest.TestCase):
     def test_authorization_and_dollar_limits(self):
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
             batch.parse_args(["run", str(self.work), f"--inputs={self.inputs}", "--provider=openai", "--max-calls=1"])
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            batch.parse_args(["run", str(self.work), f"--inputs={self.inputs}", "--provider=openai",
+                              "--api-billing-checked", "--max-calls=1", "--wait-for-5h-reset"])
         for usd in ["nan", "inf", "100.01", "0", "-3", "oops"]:
             with self.assertRaises(SystemExit):
                 self.cli(usd=usd)
@@ -268,6 +271,10 @@ class BatchV5Test(unittest.TestCase):
         run.return_value.stdout = json.dumps(report).encode()
         self.assertEqual(cli.gemini_quota(), {"weekly": 0.5, "5h": 0})
         run.assert_called_with("antigravity", "agy", ["usage", "--json"])
+        buckets[1]["reset_time"] = "2026-12-31T06:58:09Z"
+        run.return_value.stdout = json.dumps(report).encode()
+        self.assertEqual(cli.gemini_quota(with_resets=True), (
+            {"weekly": 0.5, "5h": 0}, {"weekly": None, "5h": buckets[1]["reset_time"]}))
         for bad in [[], [buckets[0]] * 2, [{}], *[
                 [dict(window="5h", remaining_fraction=x)] for x in (None, True, "low", -1, 1.1, float("nan"))]]:
             group["buckets"] = bad
@@ -301,6 +308,58 @@ class BatchV5Test(unittest.TestCase):
         self.assertEqual(cli.gemini_quota.call_count, 5)
         self.assertIn("0 new", self.neon())
         self.assertEqual(cli.gemini_quota.call_count, 5)
+
+    @patch.object(batch.neon_v5, "time")
+    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    def test_neon_can_wait_for_the_announced_reset_without_starting_a_request(self, client, clock):
+        cli = client.return_value
+        cli.slug = batch.neon_v5.SLUG
+        cli.ask.return_value = ("{}", self.neon_metadata())
+        clock.time.return_value = 0
+        first = {"weekly": 0.5, "5h": 0.01}
+        times = {"5h": "1970-01-01T02:00:00+01:00"}
+        recovered = {"weekly": 0.4, "5h": 0.99}
+        cli.gemini_quota.side_effect = [(first, times), recovered, (recovered, times)]
+
+        def before_reset(seconds):
+            self.assertEqual(seconds, 3605)
+            cli.ask.assert_not_called()
+            self.assertFalse(self.first.exists())
+            self.assertEqual(batch.load(self.work / "stages.json"), {"ids": []})
+
+        clock.sleep.side_effect = before_reset
+        self.assertIn("Waiting for Gemini", self.neon("--wait-for-5h-reset", calls=1))
+        clock.sleep.assert_called_once()
+        self.assertEqual(cli.ask.call_count, 1)
+        self.assertIn("1 new", self.neon("--wait-for-5h-reset"))
+        self.assertEqual(cli.ask.call_count, 2)
+        self.assertEqual(cli.gemini_quota.call_count, 3)
+        self.assertIn("0 new", self.neon("--wait-for-5h-reset"))
+        self.assertEqual(cli.gemini_quota.call_count, 3)
+
+    @patch.object(batch.neon_v5, "time")
+    @patch.object(batch.neon_v5, "SubscriptionCLI")
+    def test_neon_does_not_wait_for_weekly_or_unverified_resets_and_rechecks_once(self, client, clock):
+        cli = client.return_value
+        cli.slug = batch.neon_v5.SLUG
+        clock.time.return_value = 0
+        times = {"5h": "1970-01-01T01:00:00Z"}
+        low = {"weekly": 0.9, "5h": 0}
+        for state in [({"5h": 0, "weekly": 0.01}, times), ({"weekly": 0}, times),
+                      (low, {}), (low, {"5h": "invalid"}), (low, {"5h": "1970-01-01T01:00:00"}),
+                      (low, {"5h": "1970-01-01T06:00:00Z"}), (low, {"5h": "1969-12-30T01:00:00Z"})]:
+            cli.gemini_quota.return_value = state
+            self.assertIn("below 2%", self.neon("--wait-for-5h-reset"))
+        clock.sleep.assert_not_called()
+        cli.gemini_quota.side_effect = [(low, times), low]
+        self.assertIn("below 2%", self.neon("--wait-for-5h-reset"))
+        clock.sleep.assert_called_once_with(3605)
+        cli.gemini_quota.side_effect = [(low, times), {"weekly": 0.6}]
+        self.assertIn("windows changed", self.neon("--wait-for-5h-reset", expected=1))
+        cli.gemini_quota.side_effect = [(low, times), RuntimeError("Repeat the Antigravity login preflight.")]
+        self.assertIn("Repeat the Antigravity", self.neon("--wait-for-5h-reset", expected=1))
+        self.assertFalse(self.first.exists())
+        cli.ask.assert_not_called()
 
     @patch.object(subscription_cli, "_identity")
     @patch.object(subscription_cli, "_run")
