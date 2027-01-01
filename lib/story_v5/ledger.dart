@@ -1,8 +1,8 @@
 import 'dart:convert';
 
-import '../story_v4/answer_schema.dart';
-import '../story_v4/series_model.dart';
+import 'answer_schema.dart';
 import 'passage.dart';
+import 'series_model.dart';
 
 /// A single append-only ledger. Neither a later viewpoint nor a flashback
 /// edits a prior statement. Caller supplies only IDs actually in the prompt.

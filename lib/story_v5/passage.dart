@@ -1,7 +1,7 @@
 import 'dart:convert';
 
-import '../story_v4/answer_schema.dart';
-import '../story_v4/series_model.dart';
+import 'answer_schema.dart';
+import 'series_model.dart';
 
 const sourceLimit = 14000;
 const backgroundLimit = 13000;

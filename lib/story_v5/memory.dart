@@ -1,10 +1,9 @@
 import 'dart:convert';
 import 'dart:math';
 
-import '../story_v3/story_matching.dart' show normalizedName;
-import '../story_v4/series_model.dart';
 import 'ledger.dart';
 import 'passage.dart';
+import 'series_model.dart';
 
 /// Exact serialized sizes, including delimiters. All pools are optional;
 /// in particular even a protagonist's relationships compete for space.

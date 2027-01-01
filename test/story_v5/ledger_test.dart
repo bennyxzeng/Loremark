@@ -1,9 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:loremark/story_v4/series_model.dart';
 import 'package:loremark/story_v5/ledger.dart';
 import 'package:loremark/story_v5/passage.dart';
+import 'package:loremark/story_v5/series_model.dart';
 
 final sample = Passage('v1.section-002', {
   'p0001': '北站来了一位旅客。',

@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:loremark/story_v4/series_model.dart';
 import 'package:loremark/story_v5/memory.dart';
 import 'package:loremark/story_v5/passage.dart';
+import 'package:loremark/story_v5/series_model.dart';
 
 import '../../tool/story_v5/engine.dart';
 import 'ledger_test.dart' show sample, draft;

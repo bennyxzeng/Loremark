@@ -1,6 +1,6 @@
 # LAMS V5 · 按阅读进度建立系列档案
 
-实验入口为 [batch_v5.py](../../skills/loremark-batch/scripts/batch_v5.py)，在仓库根目录运行。支持 Claude Code 的个人订阅、Codex CLI 的 ChatGPT 订阅、OpenAI Responses API 的 `gpt-6.2-sol` 和 Antigravity CLI 的 Gemini Neon high。推理强度默认为 `high`。使用原有的 EPUB 段落提取器，独立建库。手机端、Ask 与 V4 存档不受影响。
+实验入口为 [batch_v5.py](../../skills/loremark-batch/scripts/batch_v5.py)，在仓库根目录运行。支持 Claude Code 的个人订阅、Codex CLI 的 ChatGPT 订阅、OpenAI Responses API 的 `gpt-6.2-sol` 和 Antigravity CLI 的 Gemini Neon high。推理强度默认为 `high`。使用与手机端共用的 EPUB 段落提取器，独立建库。手机端和 Ask 仍使用各自原有的流程。
 
 ## 先用离线样例查看阅读边界
 
@@ -18,16 +18,19 @@ dart tool/story_v5/inspect.dart "$sample" v14.section-001 p0006 E2
 
 ## 从 EPUB 开始
 
-先确定要处理哪些卷和章节。每个系列用一个全新的输入目录，按实际卷次填 `v1`、`v2` 等。默认导出提取器判定的正文，请核对输出中的标题、未选章节、图片和提取备注。也可用 `--sections=002,003` 指定章节。输入目录中的 JSON 文件均须为章节文件，名称与卷章编号一致。形如 `v1.section-001.json.txt` 的错误扩展名会在付费前报错。对应章节旁的 `.json.lock` 可以保留。只发送希望纳入本次分析的文件。
+先用 [chapters.dart](chapters.dart) 查看目录，确定要处理哪些卷和章节。每个系列用一个全新的输入目录，按实际卷次填 `v1`、`v2` 等。默认导出提取器判定的正文，请核对输出中的标题、未选章节、图片和提取备注。也可用 `--sections=002,003` 指定章节。输入目录中的 JSON 文件均须为章节文件，名称与卷章编号一致。形如 `v1.section-001.json.txt` 的错误扩展名会在付费前报错。对应章节旁的 `.json.lock` 可以保留。只发送希望纳入本次分析的文件。
 
 ```sh
 umask 077
 mkdir -p .scratch/loremark-v5
 project=$(mktemp -d .scratch/loremark-v5/book.XXXXXX)
 batch=skills/loremark-batch/scripts/batch_v5.py
-dart tool/story_v4/chapters.dart --epub="$epub1" --volume=v1 --out="$project/inputs"
-dart tool/story_v4/chapters.dart --epub="$epub2" --volume=v2 --out="$project/inputs"
+dart tool/story_v5/chapters.dart --epub="$epub1"
+dart tool/story_v5/chapters.dart --epub="$epub1" --volume=v1 --out="$project/inputs"
+dart tool/story_v5/chapters.dart --epub="$epub2" --volume=v2 --out="$project/inputs"
 ```
+
+章节文件保留原来的 `schema_version: "4.0"`，确保已有 V5 批次校验输入时哈希一致。V5 档案仍使用 `version: 5`。已有 V5 章节文件和档案无需转换。
 
 只运行获准接收这些原文的入口。每个批次使用独立工作目录，即使 Codex CLI 和 API 选用同一模型也要分开。续跑时重复原来的 `run` 命令，保持输入、服务、模型与推理强度一致。`--max-calls` 限制本次执行的新调用次数，正文片和额外纠正分别计数。
 
