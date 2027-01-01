@@ -33,7 +33,7 @@ def prepare(provider, request, schema, previous=None, *, reserve):
     if provider == "claude":
         # Match the Opus comparison, counting the full correction each time.
         return request, schema, len(request.encode()) + len(schema.encode()) + 8192 + reserve
-    if provider == "codex":
+    if provider == "codex" or schema is None:
         body, output_schema = request, schema
     else:
         body = "严格依下列 JSON Schema 输出一个 JSON 对象。不要添加 Markdown 或说明。\n"
@@ -109,8 +109,8 @@ def ask(cli, body, output_schema, *, reserve):
         return warning.answer, dict(warning.metadata, quota_warning=True)
 
 
-def usage(args, metadata):
-    expected = NEON_SLUG if args.provider == "antigravity" else args.model
+def usage(args, metadata, *, gemini_slug=NEON_SLUG):
+    expected = gemini_slug if args.provider == "antigravity" else args.model
     field = "model" if args.provider == "claude" else "requested_model"
     if (metadata.get(field) != expected or metadata.get("effort") != args.effort
             or type(metadata.get("num_turns")) is not int or metadata["num_turns"] != 1

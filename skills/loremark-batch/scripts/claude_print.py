@@ -20,6 +20,8 @@ from subscription_cli import NotSubmitted
 
 MODEL = "claude-opus-5-6"
 EFFORT = "high"
+READER_MODELS = (MODEL, "claude-sonnet-5-6", "claude-sonnet-5-5")
+READER_EFFORTS = ("low", "medium", "high")
 _confirmed = None
 
 
@@ -164,10 +166,19 @@ def ask(prompt: str, *, model: str, effort: str, timeout: int, schema: str | Non
 
     With a schema the answer may still break it. The caller must check it.
     """
-    if _confirmed is None:
-        raise RuntimeError("Run subscription preflight first.")
     if model != MODEL or effort != EFFORT:
         raise RuntimeError("Only Claude Opus 5.6 at high effort is supported.")
+    return ask_reader(prompt, model=model, effort=effort, timeout=timeout,
+                      schema=schema, max_output_tokens=max_output_tokens)
+
+
+def ask_reader(prompt: str, *, model: str, effort: str, timeout: int, schema: str | None,
+               max_output_tokens: int | None) -> tuple[str, dict]:
+    """Shared transport with extra model choices for the reader experiments."""
+    if _confirmed is None:
+        raise RuntimeError("Run subscription preflight first.")
+    if model not in READER_MODELS or effort not in READER_EFFORTS:
+        raise RuntimeError("Unsupported Claude reader model or effort.")
     if not isinstance(prompt, str) or not prompt.strip() or type(timeout) is not int or timeout <= 0:
         raise RuntimeError("Provide a nonempty prompt and positive timeout in seconds.")
     if max_output_tokens is not None and (type(max_output_tokens) is not int or max_output_tokens <= 0):
