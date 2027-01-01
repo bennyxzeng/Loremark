@@ -1,4 +1,4 @@
-"""Shared local receipts, locks and single-turn clients for the V3 and V4 coordinators."""
+"""Strict JSON parsing and local batch file operations."""
 
 import fcntl
 import hashlib
@@ -11,7 +11,22 @@ from pathlib import Path
 
 import claude_print
 import subscription_cli
-from batch import single_object
+
+
+def single_object(text):
+    def unique(items):
+        obj = dict(items)
+        if len(items) != len(obj):
+            raise ValueError("Duplicate JSON key")
+        return obj
+
+    def invalid(_):
+        raise ValueError("Invalid JSON constant")
+
+    value = json.loads(text, object_pairs_hook=unique, parse_constant=invalid)
+    if not isinstance(value, dict):
+        raise ValueError("Expected a single JSON object")
+    return value
 
 
 def digest(data):

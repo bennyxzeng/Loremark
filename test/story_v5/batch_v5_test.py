@@ -787,6 +787,35 @@ class BatchV5Test(unittest.TestCase):
         self.assertIn("Unknown call outcome", self.cli(expected=1))
         self.assertEqual(self.ask.call_count, 2)
 
+    @patch.dict(os.environ, OPENAI_API_KEY="")
+    def test_local_key_is_never_exported_and_environment_has_priority(self):
+        env = self.root / ".env"
+        with patch.object(openai_api, "ENV_FILE", env):
+            with self.assertRaisesRegex(ValueError, "OPENAI_API_KEY"):
+                openai_api.api_key()
+            env.write_text("OTHER=$(exit 1)\nexport OPENAI_API_KEY = 'sk-private' # local\n")
+            self.assertEqual(openai_api.api_key(), "sk-private")
+            self.assertFalse(os.environ["OPENAI_API_KEY"])
+            with patch.dict(os.environ, OPENAI_API_KEY="sk-other"):
+                self.assertEqual(openai_api.api_key(), "sk-other")
+            env.write_text("OPENAI_API_KEY=sk-private\nOPENAI_API_KEY=sk-other")
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                openai_api.api_key()
+
+    @patch.dict(os.environ, OPENAI_API_KEY="sk-private")
+    @patch("http.client.HTTPSConnection")
+    def test_http_error_leaves_private_body_unread_and_does_not_retry(self, connection):
+        http = connection.return_value
+        response = http.getresponse.return_value
+        response.status = 401
+        client = openai_api.OpenAI(batch.MODEL, "high")
+        with self.assertRaisesRegex(RuntimeError, "HTTP 401") as failure:
+            client.ask("private text", timeout=5, schema="{}", max_output_tokens=20)
+        self.assertNotIn("private", str(failure.exception))
+        response.read.assert_not_called()
+        http.request.assert_called_once()
+        http.close.assert_called_once()
+
     @patch.object(batch, "OpenAI", openai_api.OpenAI)
     @patch.object(openai_api, "api_key", return_value="sk-local-test")
     @patch.object(openai_api, "_post")
@@ -805,6 +834,12 @@ class BatchV5Test(unittest.TestCase):
             self.assertIsInstance(body["input"], str)
             self.assertFalse(body["store"])
             self.assertEqual(body["truncation"], "disabled")
+            self.assertEqual(body["max_output_tokens"], 20000)
+            self.assertEqual(body["reasoning"], {"effort": "high"})
+            output = body["text"]["format"]
+            self.assertEqual(output["type"], "json_schema")
+            self.assertTrue(output["strict"])
+            self.assertEqual(output["schema"], {"type": "object"})
         self.assertEqual(json.loads(self.cli(replay=True, report=True))["total"]["calls_with_write_counts"], 2)
         other = openai_api.OpenAI(batch.MODEL, "high")
         other.ask("sample", schema="{}", max_output_tokens=20000, timeout=10)

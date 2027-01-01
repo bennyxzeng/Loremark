@@ -16,6 +16,7 @@ from pathlib import Path
 
 import claude_print
 import subscription_cli
+from batch_io import single_object
 
 # Share the desktop workflow's offline coordinator and bundle validation.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "loremark-analyze/scripts"))
@@ -131,22 +132,6 @@ def trial_task(work, options):
         if digest != manifest[key] or (digest is None and key != "base_sha256"):
             raise ValueError(f"Trial {label} changed. Start a new trial in a new work directory.")
     return dict(ok=True, task=dict(section=section, kind="export", request=str(request), compact=True))
-
-
-def single_object(text):
-    def unique(items):
-        obj = dict(items)
-        if len(items) != len(obj):
-            raise ValueError("Duplicate JSON key")
-        return obj
-
-    def invalid(_):
-        raise ValueError("Invalid JSON constant")
-
-    value = json.loads(text, object_pairs_hook=unique, parse_constant=invalid)
-    if not isinstance(value, dict):
-        raise ValueError("Expected a single JSON object")
-    return value
 
 
 def generate(args, task, prompt, repair, draft):

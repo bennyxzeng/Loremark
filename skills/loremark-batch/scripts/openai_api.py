@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from batch import single_object
+from batch_io import single_object
 from output_limit import OutputLimit
 
 ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
