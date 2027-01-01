@@ -6,11 +6,7 @@ import json
 import os
 import tempfile
 from contextlib import contextmanager
-from functools import partial
 from pathlib import Path
-
-import claude_print
-import subscription_cli
 
 
 def single_object(text):
@@ -58,31 +54,10 @@ def save(path, data):
 
 
 @contextmanager
-def lock(directory, *, name='.batch-v3.lock'):
+def lock(directory, *, name):
     with safe(directory / name).open("a") as file:
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError(f"Another batch is active at {directory}.") from None
         yield
-
-
-def provider_options(args, previous):
-    model = args.model or previous.get("model")
-    effort = args.effort or previous.get("effort")
-    if args.provider == "claude":
-        model, effort = model or claude_print.MODEL, effort or claude_print.EFFORT
-        if (model, effort) != (claude_print.MODEL, claude_print.EFFORT):
-            raise ValueError("Claude requires Claude Opus 5.6 at high effort.")
-    else:
-        model, effort = subscription_cli.options(args.provider, model, effort)
-    return model, effort
-
-
-def client(args, pin):
-    model, effort = pin["model"], pin["effort"]
-    if args.provider == "claude":
-        claude_print.preflight(subscription_checked=args.subscription_checked)
-        return partial(claude_print.ask, model=model, effort=effort)
-    return subscription_cli.SubscriptionCLI(args.provider, model, effort,
-        subscription_checked=args.subscription_checked).ask

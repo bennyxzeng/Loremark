@@ -91,6 +91,8 @@ class OpenAI:
         self.key = api_key()
 
     def ask(self, request, *, timeout, schema, max_output_tokens):
+        # V5 has always sent this format name. Keep the wire request stable
+        # across resumes. The caller supplies the actual passage schema.
         body = dict(model=self.model, input=request, store=False, truncation="disabled",
                     max_output_tokens=max_output_tokens,
                     text={"format": dict(type="json_schema", name="LoremarkV4", strict=True,

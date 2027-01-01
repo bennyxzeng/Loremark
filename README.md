@@ -230,7 +230,7 @@ A diagram of the story model at a glance, and every field and label explained, a
 
 ### Build a Story Map with an AI assistant
 
-The experimental [Series V3 backend](tool/story_v3/README.md) has its own local CLI, chapter review and volume handoff workflow. It uses a separate series directory. The phone app and the instructions below still use the existing 2.x formats.
+The experimental [LAMS V5 CLI](tool/story_v5/README.md) builds a separate series archive from EPUB chapters and can show a character's history up to a reading position. The phone app and the instructions below use the existing 2.x formats. For historical V3 or V4 runs, see [archived workflows](tool/story_v5/README.md#旧版归档).
 
 Choose one of two skills in this checkout. Both use the [offline Dart CLI](tool/story_update/README.md) for export, validation and packaging. The assistant reading the book may process text remotely and use your plan allowance.
 
