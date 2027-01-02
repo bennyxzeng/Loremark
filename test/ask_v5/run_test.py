@@ -275,6 +275,33 @@ class ReaderRunTest(unittest.TestCase):
 
     @patch.object(runner, "ENGINE", REAL_ENGINE)
     @patch.object(runner, "PROMPTS", REAL_PROMPTS)
+    def test_no_persona_sends_only_evidence_protocol_and_identical_reader_data(self):
+        runner.save(self.sources, {"x": dict(chapters=["one.json"])})
+        runner.save(self.root / "one.json", dict(section_id="v1.section-002", paragraphs={"p0001": "雨"}))
+        data = []
+        for voice, protocol in [("A", "focused"), ("B", "focused"), ("none", "focused"),
+                                ("none", "pilot"), ("none", "grounded")]:
+            self.work = self.root / f"{voice}-{protocol}"
+            self.invoke(cases=None, dart="dart", extra=["--section", "v1.section-002", "--at", "p0001",
+                        "--book", "x", "--question", "天气？", "--persona", voice, "--protocol", protocol])
+            prompt = self.client.ask.call_args.args[0]
+            data.append(json.loads(prompt.splitlines()[-2]))
+            if voice == "none":
+                plan = runner.load(self.work / "manifest.json")
+                self.assertFalse({"A", "B", "reader"} & set(plan["prompts"]))
+                for term in ("你是 Loremark", "看板娘", "说话气质", "语气", "像在页边", "书签精灵",
+                             "阅读伙伴", "共读", "书卷气", "亲切、敏锐"):
+                    self.assertNotIn(term, prompt)
+                self.assertTrue(prompt.startswith("取证和回答协议"))
+                self.assertIn("find_text", prompt)
+                self.assertIn("只引用这轮出现的原段", prompt)
+                self.assertIn("0 new", self.invoke(replay=True, dart="dart"))
+            else:
+                self.assertIn("你是 Loremark", prompt)
+        self.assertTrue(all(row == data[0] for row in data))
+
+    @patch.object(runner, "ENGINE", REAL_ENGINE)
+    @patch.object(runner, "PROMPTS", REAL_PROMPTS)
     def test_guided_pins_careful_and_repeats_json_only_directions_after_local_lookup(self):
         runner.save(self.sources, {"x": dict(chapters=["one.json"])})
         runner.save(self.root / "one.json", dict(section_id="v1.section-002", paragraphs={"p0001": "雨"}))

@@ -42,7 +42,7 @@ python3 "$ask" run "$root/one" --sources "$root/sources.json" \
   --model gemini-4-neon --effort medium --subscription-checked --max-calls 7
 ```
 
-`--persona A` 是默认的温润版本。`--persona B` 用较活泼的口吻。可选 `--pinyin FILE` 加载 [生成的拼音表](make_pinyin.py)，只从已读材料提取候选。比较不同模型、强度、人格或拼音开关时使用不同的工作目录。
+`--persona A` 是默认的温润版本。`--persona B` 用较活泼的口吻。`--persona none` 完全省去人格模板、角色设定、语气和共读话术，只保留取证协议与所选答题规则。若只需最基本的原文、查书、作答与引用协议，可用 `--persona none --protocol pilot`。可选 `--pinyin FILE` 加载 [生成的拼音表](make_pinyin.py)，只从已读材料提取候选。比较不同模型、强度、人格或拼音开关时使用不同的工作目录。
 
 默认的 `--protocol grounded` 要求模型核查说话人、动作时序、条件和称谓，明确把查找交给阅读器。遇到 CLI 自行调用工具的事件仍立即停机。新批次固定本次使用的人格、取证规则和附加指引的文件摘要。
 

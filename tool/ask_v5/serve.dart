@@ -16,7 +16,7 @@ String _asset(String name) =>
         .trim();
 
 String instructions(String persona, String protocol) {
-  require(persona == 'A' || persona == 'B', 'Expected persona A or B');
+  require(const {'A', 'B', 'none'}.contains(persona), 'Unknown persona');
   require(
     const {
       'pilot',
@@ -27,11 +27,22 @@ String instructions(String persona, String protocol) {
     }.contains(protocol),
     'Unknown Ask protocol',
   );
+  final base = _asset('protocol');
+  final rules = protocol == 'pilot'
+      ? null
+      : _asset(protocol == 'guided' ? 'careful' : protocol);
+  if (persona == 'none') {
+    // Keep the original pinned A/B assets byte-identical for replays. Omit
+    // the reference to their wrapper and the old focused voice direction.
+    return [
+      base.replaceFirst('上面的语气和纯文本规则适用于 answer 字段。', ''),
+      if (rules != null) rules.replaceFirst('像在页边说几句话，', ''),
+    ].join('\n\n');
+  }
   return [
     _asset('reader').replaceFirst('{tone}', _asset(persona)),
-    _asset('protocol'),
-    if (protocol != 'pilot')
-      _asset(protocol == 'guided' ? 'careful' : protocol),
+    base,
+    ?rules,
   ].join('\n\n');
 }
 

@@ -57,7 +57,8 @@ def parse_args(argv):
     run.add_argument("--sources", type=Path, required=True)
     run.add_argument("--model", choices=MODELS, required=True)
     run.add_argument("--effort", choices=claude_print.READER_EFFORTS)
-    run.add_argument("--persona", choices=("A", "B"), default="A")
+    run.add_argument("--persona", choices=("A", "B", "none"), default="A",
+                     help="reader voice A (default), B, or none to omit the entire persona template")
     run.add_argument("--protocol", choices=PROTOCOLS, default="grounded",
                      help="evidence instructions (default grounded)")
     run.add_argument("--pinyin", type=Path, help="enable local homophone suggestions")
@@ -126,7 +127,7 @@ def questions(args):
 
 
 def prompt_hashes(persona, protocol, review=False):
-    names = ["reader", "protocol", persona]
+    names = ["protocol"] if persona == "none" else ["reader", "protocol", persona]
     if review:
         names.append("review")
     if protocol == "guided":
@@ -135,7 +136,7 @@ def prompt_hashes(persona, protocol, review=False):
         names.append("guided")
     if protocol != "pilot":
         names.append(protocol)
-    if persona not in ("A", "B") or protocol not in PROTOCOLS:
+    if persona not in ("A", "B", "none") or protocol not in PROTOCOLS:
         raise ValueError("Unknown reader instructions.")
     return {name: digest(safe(PROMPTS / f"{name}.txt").read_bytes()) for name in names}
 
@@ -193,7 +194,7 @@ def plan_for(args):
     journal = safe(args.work / "journal.json")
     if args.command == "run":
         legacy = manifest.exists() and "protocol" not in load(manifest)
-        if legacy and (args.protocol != "pilot" or args.review):
+        if legacy and (args.protocol != "pilot" or args.review or args.persona == "none"):
             raise ValueError("For a pre-protocol run, use replay or explicitly choose --protocol pilot.")
         plan = make_plan(args, legacy=legacy)
         if not manifest.exists():
