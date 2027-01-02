@@ -71,7 +71,7 @@ class ReaderRunTest(unittest.TestCase):
         self.enterContext(patch.object(runner, "PUBLIC", self.public))
         self.prompts = self.root / "prompts"
         self.prompts.mkdir()
-        for name in ("A", "B", "reader", "protocol", "focused", "careful"):
+        for name in ("A", "B", "reader", "protocol", "focused", "careful", "review"):
             (self.prompts / f"{name}.txt").write_text(name)
         self.enterContext(patch.object(runner, "PROMPTS", self.prompts))
 
@@ -249,6 +249,30 @@ class ReaderRunTest(unittest.TestCase):
         result = runner.load(self.work / "manual.standard.1/result.json")
         self.assertEqual(result["citations"], {"v1.section-002/p0001": "雨从南边来。"})
         self.assertNotIn("p0002", result["answer"])
+        self.assertIn("0 new", self.invoke(replay=True, dart="dart"))
+        self.assertEqual(self.client.ask.call_count, 2)
+
+    @patch.object(runner, "ENGINE", REAL_ENGINE)
+    @patch.object(runner, "PROMPTS", REAL_PROMPTS)
+    def test_real_dart_review_resume_uses_checked_draft_and_exactly_one_more_call(self):
+        runner.save(self.sources, {"x": dict(chapters=["one.json"])})
+        runner.save(self.root / "one.json", dict(section_id="v1.section-002",
+                                                  paragraphs={"p0001": "雨停了，船进港了。"}))
+        draft = '{"answer":"下着雨进港。[v1.section-002/p0001][v1.section-002/p0002]","actions":[]}'
+        final = '{"answer":"雨停了才进港。[v1.section-002/p0001]","actions":[]}'
+        self.client.ask.side_effect = [(draft, META), (final, META)]
+        flags = ["--section", "v1.section-002", "--at", "p0001", "--book", "x", "--question", "什么时候？"]
+        self.assertIn("Paused", self.invoke(cases=None, dart="dart", extra=flags + ["--review"], calls=1))
+        self.invoke(cases=None, dart="dart", extra=flags, code=1)
+        self.assertIn("1 new", self.invoke(cases=None, dart="dart", extra=flags + ["--review"]))
+        question, review = [c.args[0] for c in self.client.ask.call_args_list]
+        self.assertTrue(review.startswith(question + "\n"))
+        self.assertIn((REAL_PROMPTS / "review.txt").read_text().strip(), review)
+        self.assertIn("下着雨进港", review)
+        self.assertNotIn("p0002", review)
+        result = runner.load(self.work / "manual.standard.1/result.json")
+        self.assertEqual(result["history_entry"]["answer"], "雨停了才进港。")
+        self.assertEqual(result["review"]["draft"]["removed"], ["[v1.section-002/p0002]"])
         self.assertIn("0 new", self.invoke(replay=True, dart="dart"))
         self.assertEqual(self.client.ask.call_count, 2)
 

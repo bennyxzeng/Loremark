@@ -13,6 +13,7 @@ class AskTurn {
     required this.snapshot,
     required this.question,
     required String instructions,
+    this.reviewInstructions,
     List<Json> history = const [],
     Suggestions? suggest,
   }) : evidence = Evidence(snapshot, suggest: suggest) {
@@ -49,6 +50,7 @@ class AskTurn {
   }
   final AskSnapshot snapshot;
   final String question;
+  final String? reviewInstructions;
   final Evidence evidence;
   late final List<String> _hints;
   static const maxCalls = 7;
@@ -57,6 +59,7 @@ class AskTurn {
   var _call = 0;
   var _finalOnly = false;
   var _closed = false;
+  Json? _draft;
 
   void _next() {
     _call++;
@@ -68,6 +71,32 @@ class AskTurn {
   Json get request {
     require(!_closed, 'Question closed');
     return {'prompt': _prompt, 'final_only': _finalOnly};
+  }
+
+  // Repeat only citations which already passed the evidence gate. No new
+  // search rights, context reset or extra round beyond the original limits.
+  bool _review(Json checked) {
+    final instructions = reviewInstructions;
+    if (instructions == null || _finalOnly) return false;
+    final data = <String, dynamic>{
+      'draft': checked['answer'],
+      'cited_raw': checked['citations'],
+    };
+    final prefix = '$_prompt\n$instructions\n';
+    final suffix = '\n第${_call + 1}/$maxCalls 次，只可回答。';
+    String build() => '$prefix${jsonEncode(data)}$suffix';
+    var next = build();
+    if (bytes(next) > _maxPrompt) {
+      // All paragraphs are still present in the original prefix.
+      data.remove('cited_raw');
+      next = build();
+      if (bytes(next) > _maxPrompt) return false;
+    }
+    _draft = checked;
+    _prompt = next;
+    _call++;
+    _finalOnly = true;
+    return true;
   }
 
   Json accept(Json reply) {
@@ -83,6 +112,7 @@ class AskTurn {
     );
     if (answer.isNotEmpty) {
       final checked = evidence.verify(answer);
+      if (_review(checked)) return request;
       _closed = true;
       return {
         'result': {
@@ -99,7 +129,11 @@ class AskTurn {
           'page': snapshot.page.keys.toList(),
           'hints': _hints,
           'tools': evidence.trace,
-          'stop': _finalOnly ? 'limit' : 'answered',
+          if (reviewInstructions != null)
+            'review': _draft == null
+                ? {'status': 'skipped_limit'}
+                : {'status': 'reviewed', 'draft': _draft},
+          'stop': _finalOnly && _draft == null ? 'limit' : 'answered',
         },
       };
     }

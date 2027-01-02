@@ -10,20 +10,21 @@ import 'package:loremark/story_v5/series_model.dart';
 import '../story_v5/archive.dart';
 import '../story_v5/files.dart';
 
+String _asset(String name) =>
+    File.fromUri(Platform.script.resolve('../../assets/ask_v5/$name.txt'))
+        .readAsStringSync()
+        .trim();
+
 String instructions(String persona, String protocol) {
   require(persona == 'A' || persona == 'B', 'Expected persona A or B');
   require(
     const {'pilot', 'focused', 'careful'}.contains(protocol),
     'Unknown Ask protocol',
   );
-  String asset(String name) =>
-      File.fromUri(Platform.script.resolve('../../assets/ask_v5/$name.txt'))
-          .readAsStringSync()
-          .trim();
   return [
-    asset('reader').replaceFirst('{tone}', asset(persona)),
-    asset('protocol'),
-    if (protocol != 'pilot') asset(protocol),
+    _asset('reader').replaceFirst('{tone}', _asset(persona)),
+    _asset('protocol'),
+    if (protocol != 'pilot') _asset(protocol),
   ].join('\n\n');
 }
 
@@ -61,6 +62,7 @@ Future<AskTurn> startTurn(Json start) async {
   return AskTurn(
     snapshot: snapshot,
     question: start['question'],
+    reviewInstructions: start['review'] == true ? _asset('review') : null,
     instructions: instructions(
       start['persona'] ?? 'A',
       start['protocol'] ?? 'pilot',

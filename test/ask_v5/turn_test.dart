@@ -327,6 +327,56 @@ void main() {
     expect(() => finish(turn, '二次提交'), throwsFormatException);
   });
 
+  test(
+    'review only repeats granted citations and keeps drafts out of history',
+    () {
+      final turn = AskTurn(
+        snapshot: cut(),
+        question: '哪儿？',
+        instructions: '看书',
+        reviewInstructions: '复核原段',
+      );
+      final first = turn.request['prompt'] as String;
+      final review = turn.accept({
+        'answer': '草稿[$b][$a][$t/p0002]',
+        'actions': [],
+      });
+      expect(review['prompt'], startsWith('$first\n复核原段\n'));
+      expect(review['prompt'], contains('"cited_raw":{"$b":"旅行开始。"}'));
+      // The ledger prefix may contain a scene at a. The review cannot
+      // preserve a citation for it without the corresponding paragraph.
+      expect(review['prompt'].substring(first.length), isNot(contains(a)));
+      expect(review['prompt'], isNot(contains('$t/p0002')));
+      expect(review['final_only'], true);
+      expect(() => turn.accept(searchStep('查书')), throwsFormatException);
+      final result = finish(turn, '定稿[$b][$a]');
+      expect(result['review']['status'], 'reviewed');
+      expect(result['review']['draft']['removed'], ['[$a]', '[$t/p0002]']);
+      expect(result['history_entry']['answer'], '定稿');
+      expect(result['removed'], ['[$a]']);
+      expect(result['stop'], 'answered');
+      expect(() => turn.request, throwsFormatException);
+    },
+  );
+
+  test('review never exceeds the call or prompt budget', () {
+    AskTurn make() => AskTurn(
+      snapshot: cut(),
+      question: '谁？',
+      instructions: '书',
+      reviewInstructions: '再次核对',
+    );
+    final turn = make();
+    for (var n = 1; n < AskTurn.maxCalls; n++) {
+      turn.accept(searchStep('词$n'));
+    }
+    final result = finish(turn, '末轮[$b]');
+    expect(result['review']['status'], 'skipped_limit');
+    expect(result['stop'], 'limit');
+    final huge = finish(make(), '超' * 26000);
+    expect(huge['review']['status'], 'skipped_limit');
+  });
+
   test('seventh request is always final and there is no eighth', () {
     final turn = ask(cut());
     for (var n = 1; n < 7; n++) {

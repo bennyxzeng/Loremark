@@ -61,6 +61,8 @@ def parse_args(argv):
     run.add_argument("--protocol", choices=PROTOCOLS, default="focused",
                      help="evidence instructions (default focused)")
     run.add_argument("--pinyin", type=Path, help="enable local homophone suggestions")
+    run.add_argument("--review", action="store_true",
+                     help="request one final citation check within the same per-turn budget")
     run.add_argument("--confirm-echo", metavar="RECEIPT_SHA256",
                      help="accept one inspected, byte-identical duplicate lookup in an existing receipt")
     run.add_argument("--max-calls", type=int, required=True, help="new requests this invocation")
@@ -118,8 +120,10 @@ def questions(args):
                        book=case["book"], section=case["section_id"], at=case["at"])
 
 
-def prompt_hashes(persona, protocol):
+def prompt_hashes(persona, protocol, review=False):
     names = ["reader", "protocol", persona]
+    if review:
+        names.append("review")
     if protocol != "pilot":
         names.append(protocol)
     if persona not in ("A", "B") or protocol not in PROTOCOLS:
@@ -169,7 +173,9 @@ def make_plan(args, *, legacy=False):
     plan = dict(version=1, model=args.model, effort=args.effort, persona=args.persona,
                 pinyin=pinyin, files=files, turns=turns, rounds=ROUNDS)
     if not legacy:
-        plan.update(protocol=args.protocol, prompts=prompt_hashes(args.persona, args.protocol))
+        plan.update(protocol=args.protocol, prompts=prompt_hashes(args.persona, args.protocol, args.review))
+        if args.review:
+            plan["review"] = True
     return plan
 
 
@@ -178,7 +184,7 @@ def plan_for(args):
     journal = safe(args.work / "journal.json")
     if args.command == "run":
         legacy = manifest.exists() and "protocol" not in load(manifest)
-        if legacy and args.protocol != "pilot":
+        if legacy and (args.protocol != "pilot" or args.review):
             raise ValueError("For a pre-protocol run, use replay or explicitly choose --protocol pilot.")
         plan = make_plan(args, legacy=legacy)
         if not manifest.exists():
@@ -316,7 +322,7 @@ class Run:
 
     def check_prompts(self):
         if "protocol" in self.plan:
-            hashes = prompt_hashes(self.plan["persona"], self.plan["protocol"])
+            hashes = prompt_hashes(self.plan["persona"], self.plan["protocol"], self.plan.get("review", False))
             if hashes != self.plan["prompts"]:
                 raise ValueError("Reader instructions changed. Restore the original prompts.")
 
@@ -376,6 +382,8 @@ class Run:
         self.check_prompts()
         if "protocol" in self.plan:
             start["protocol"] = self.plan["protocol"]
+        if self.plan.get("review"):
+            start["review"] = True
         start.update(history=history, persona=self.plan["persona"])
         if self.plan["pinyin"]:
             start["pinyin"] = self.plan["pinyin"]
