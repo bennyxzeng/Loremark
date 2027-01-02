@@ -78,6 +78,40 @@ Json searchStep(String word) => {
 };
 
 void main() {
+  test(
+    'short lines keep the page budget without losing the cursor or lookup',
+    () {
+      final snap = AskSnapshot.at(
+        sourceId: 'dialogue',
+        entries: [],
+        volumes: {1},
+        section: s,
+        at: 'p1000',
+        unannotated: [
+          {
+            'section_id': s,
+            'paragraphs': {for (var i = 1; i <= 1000; i++) paragraphId(i): '嗯'},
+          },
+        ],
+      );
+      expect(snap.page.keys.last, '$s/p1000');
+      expect(bytes(jsonEncode(snap.page)), lessThanOrEqualTo(15000));
+      expect(snap.coverage['unindexed_before_page'].first, '$s/p0001');
+      final turn = ask(snap);
+      expect(turn.request['final_only'], false);
+      expect(
+        turn.accept({
+          'actions': [
+            read([a]),
+          ],
+          'answer': '',
+        })['prompt'],
+        contains(a),
+      );
+      expect(finish(turn, '读到了[$a]')['citations'], contains(a));
+    },
+  );
+
   test('mutating future prose, annotations, and later volumes leaves bytes unchanged', () {
     final changed = book(secret: '别的结局')..removeLast();
     changed[1]['links'] = [

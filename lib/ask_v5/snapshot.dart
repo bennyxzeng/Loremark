@@ -108,12 +108,17 @@ class AskSnapshot {
     final count = _alignedCount(xhtml, keys, raw);
     final selected = <String>[];
     var remaining = pageTextWindow;
+    // Very short dialogue lines can cost more in locators than prose.
+    // Preserve the cursor and expose dropped earlier lines through lookup.
+    var encoded = 2;
     for (final key in keys.reversed) {
       if (count != null && selected.length >= count) break;
       final line = raw[key]!;
       if (count == null && selected.isNotEmpty && remaining < line.length) {
         break;
       }
+      encoded += bytes(jsonEncode({key: line})) - 1;
+      if (encoded > 15000 && selected.isNotEmpty) break;
       selected.add(key);
       remaining -= line.length + 1;
     }
@@ -124,7 +129,7 @@ class AskSnapshot {
       Map.unmodifiable(raw),
       (jsonDecode(jsonEncode(published)) as List).cast<Json>(),
       Map.unmodifiable({for (final key in selected.reversed) key: raw[key]!}),
-      count != null,
+      count == selected.length,
     );
   }
 
