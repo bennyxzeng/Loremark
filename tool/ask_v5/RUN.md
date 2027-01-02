@@ -27,10 +27,11 @@
 
 ## 先核对账户，再运行
 
-Claude 用个人 Claude Code 订阅。先自行确认剩余额度及超额计费设置，CLI 回执中的标价不能当作实际扣费。Gemini 用 Antigravity 的 `agy`，可用 `agy models` 和 `agy usage` 查看。生成时禁用额外积分，任一额度窗口低于 2% 时暂停。固定选择以下模型和 `low`、`medium` 或 `high`，不自动切换。省略 `--effort` 时 Gemini 用 `medium`，Claude 用 `high`。Gemini 会检查所选档位是否在本机目录中。
+Claude 用个人 Claude Code 订阅。先自行确认剩余额度及超额计费设置，CLI 回执中的标价不能当作实际扣费。Gemini 用 Antigravity 的 `agy`，可用 `agy models` 和 `agy usage` 查看。生成时禁用额外积分，任一额度窗口低于 2% 时暂停。固定选择以下模型和 `low`、`medium` 或 `high`，不自动切换。省略 `--effort` 时 Gemini 和 GPT 用 `medium`，Claude 用 `high`。Gemini 会检查所选档位是否在本机目录中。
 
 - `claude-opus-5-6`、`claude-sonnet-5-6`、`claude-sonnet-5-5`
 - `gemini-4-neon`、`gemini-helium`
+- `gpt-` 开头的完整模型 ID 走 Codex CLI 的 ChatGPT 订阅。先用 `/status` 核对模型、额度和超额设置。指定当前订阅可用的模型与强度。只接受 ChatGPT 登录，不使用 API 密钥。
 
 下面的 `run` 会实际发送作品片段。先选择允许发送的资料和这次运行的新请求上限。可用 `--dart=/path/to/dart` 指定 SDK。
 
@@ -41,6 +42,12 @@ python3 "$ask" run "$root/one" --sources "$root/sources.json" \
   --book sample --section v1.section-002 --at p0008 --question '这句话是谁说的？' \
   --model gemini-4-neon --effort medium --subscription-checked --max-calls 7
 ```
+
+### Codex 逐次试问
+
+在上例中换一个工作目录，指定已确认的 GPT 模型，使用 `--max-calls 1`。每次只发送一条新请求，等待命令退出并检查 `status.json`。如果状态为 `paused` 且原因为 `Reached --max-calls.`，再按原命令续跑，同一问查书后的下一次回答也这样执行。出现额度警告、结果不明或 `stopped` 时先停下核实。
+
+每次调用使用临时会话。一个进程按顺序完成请求、保存回执、核对结果、执行本地查书，再准备下一次调用。同一个仓库工作区中的所有 Ask V5 GPT 批次还共用一把进程锁，其他目录启动的第二个批次会在登录检查前退出。锁不覆盖独立启动的 Codex、其他工作区或建档程序，请勿同时运行。离线重放不启动 CLI。
 
 `--persona A` 是默认的温润版本。`--persona B` 用较活泼的口吻。`--persona none` 完全省去人格模板、角色设定、语气和共读话术，只保留取证协议与所选答题规则。若只需最基本的原文、查书、作答与引用协议，可用 `--persona none --protocol pilot`。可选 `--pinyin FILE` 加载 [生成的拼音表](make_pinyin.py)，只从已读材料提取候选。比较不同模型、强度、人格或拼音开关时使用不同的工作目录。
 
@@ -80,7 +87,7 @@ python3 "$ask" replay "$root/pilot"
 
 - `manifest.json` 保存配置、文件摘要和提问顺序。`journal.json` 在每次发送前登记请求摘要。`status.json` 记录最近一次运行的状态、停止原因和本次新请求数。
 - 每问有单独的目录，如 `R86-08.noisy.1`。`request-N.json` 是该次完整提示和预估。`receipt-N.json` 保留原答、回执、用时及可用的额度记录。`result.json` 中的 `answer` 为核对标记后的答复，`citations` 为原段，`tools` 为查书轨迹，`calls` 为逐次用量。引用通过定位检查后仍需人工核对是否支持对应结论。
-- 每问最多 7 次请求，最后一次只允许作答。单次上下文上限为 100,000 tokens。Claude 计入 schema、8,192 余量和 10,000 生成上限。Gemini 预留 24,576 及 30,000 生成空间，后续同前缀可沿用实收输入加增量估算。Gemini 的生成预留不能替代服务端硬限制。回执会复核单轮模型、用量与上限。
+- 每问最多 7 次请求，最后一次只允许作答。单次上下文上限为 100,000 tokens。Claude 计入 schema、8,192 余量和 10,000 生成上限。Gemini 和 Codex 预留 24,576 及 30,000 生成空间，Codex 另计输出 schema，后续同前缀可沿用实收输入加增量估算。生成预留不能替代服务端硬限制。回执会复核单轮模型标识、用量与上限。
 - `Paused` 表示达到本次新请求上限或遇到额度限制。核对额度后，原样重跑 `run` 可接着进行，`--max-calls` 只计这一次新增的请求。已保存回执会先在本地重新处理。若 CLI 返回了完整答复并附额度警告，先存答复再暂停。
 - `Stopped` 时先检查本地记录。缺失回执、截断、解析错误、模型或材料变化均会停机。不要删除待确认记录或把结果不明的请求当作未发送。仅在 CLI 明确确认尚未启动生成时，程序才会撤销那次登记。
 - `replay` 不启动订阅 CLI，也不读取账户或发模型请求。使用原代码和输入逐次重算并核对请求、工具结果、引文和答复。重放时资料变更、回执损坏或试验未完成均会报错。

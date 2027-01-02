@@ -7,11 +7,13 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tool/ask_v5"))
 
 import run as runner  # noqa: E402
+import subscription_cli  # noqa: E402
 
 REAL_ENGINE = runner.ENGINE
 REAL_PROMPTS = runner.PROMPTS
@@ -44,6 +46,7 @@ class ReaderRunTest(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name).resolve()
+        self.enterContext(patch.object(runner, "LOCK_DIR", self.root / "shared"))
         self.work = self.root / "work"
         self.sources = self.root / "sources.json"
         self.public = self.root / "sheet.json"
@@ -367,6 +370,60 @@ class ReaderRunTest(unittest.TestCase):
         self.assertEqual(155, summary["calls"][0]["total_tokens"])
         self.cli.assert_not_called()
 
+    def test_codex_serializes_across_work_dirs_and_replays_without_login(self):
+        # Run the adapter, mocking both the account and the subprocess.
+        model = "gpt-test"
+        responses = iter([FIND, ANSWER, ANSWER])
+        events = []
+
+        def isolated(provider, binary, flags, *, payload, timeout, schema):
+            self.assertEqual(("codex", "mock"), (provider, binary))
+            self.assertIn("--ephemeral", flags)
+            self.assertIn("--no-subagents", flags)
+            self.assertIn(model, flags)
+            self.assertNotIn(b"privatematerial", payload)
+            kinds = json.loads(schema)["properties"]["actions"]["items"]["anyOf"]
+            self.assertEqual([["find_text"], ["find_text", "volume"], ["read_ranges"]],
+                             [action["required"] for action in kinds])
+            self.assertTrue(all(set(k["required"]) == set(k["properties"]) for k in kinds))
+            if not events:
+                with patch.object(self, "work", self.root / "second"):
+                    self.assertIn("Another batch", self.invoke(model=model, code=1))
+                    self.assertFalse((self.work / "journal.json").exists())
+            else:
+                self.assertTrue((self.first / f"receipt-{len(events)}.json").exists())
+            events.append(payload)
+            result = [{"type": "thread.started"}, {"type": "turn.started"},
+                      {"type": "item.completed", "item": {"type": "agent_message", "text": next(responses)}},
+                      {"type": "turn.completed", "usage": dict(input_tokens=100, output_tokens=40,
+                                                               cached_input_tokens=30, reasoning_output_tokens=8)}]
+            return SimpleNamespace(stdout=b"\n".join(json.dumps(v).encode() for v in result), stderr=b"")
+
+        with (patch.object(runner, "SubscriptionCLI", subscription_cli.SubscriptionCLI),
+              patch.object(subscription_cli, "_identity", return_value=(1, "mock")) as identity,
+              patch.object(subscription_cli, "_run", side_effect=isolated)):
+            for n in range(1, 4):
+                self.assertIn("1 new", self.invoke(model=model, calls=1))
+                self.assertEqual(n, len(events))
+            self.assertIn("核验", events[1].decode())
+            self.assertIn("下雨了", events[2].decode())
+            self.assertEqual(140, runner.load(self.first / "result.json")["calls"][0]["total_tokens"])
+            identity.reset_mock()
+            self.assertIn("3 requests, 0 new", self.invoke(replay=True))
+            identity.assert_not_called()
+        self.auth.assert_not_called()
+
+    def test_codex_rejects_changed_model_and_does_not_query_gemini_or_retry(self):
+        self.client.slug = "gpt-test"
+        self.client.ask.return_value = ANSWER, dict(META, requested_model="gpt-other")
+        self.assertIn("Unexpected CLI", self.invoke(model="gpt-test", code=1))
+        self.assertIn("Unexpected CLI", self.invoke(model="gpt-test", code=1))
+        self.client.ask.assert_called_once()
+        self.client.gemini_quota.assert_not_called()
+        for model in ("gpt-", "gpt-../path", "gpt- --flag", "model", "gemini-unknown"):
+            with self.assertRaises(ValueError):
+                runner.provider(model)
+
     def test_last_request_must_answer(self):
         self.client.ask.return_value = FIND, META
         self.assertIn("final request", self.invoke(code=1))
@@ -406,6 +463,7 @@ class ReaderRunTest(unittest.TestCase):
             return runner.parse_args(["run", str(self.work), "--model", model, "--sources", str(self.sources),
                                       "--subscription-checked", "--cases", "all", "--max-calls", "1"])
         self.assertEqual("medium", defaults("gemini-4-neon").effort)
+        self.assertEqual("medium", defaults("gpt-test").effort)
         self.assertEqual("high", defaults("claude-opus-5-6").effort)
         self.invoke(calls=1)
         manifest = runner.load(self.work / "manifest.json")

@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,6 +24,7 @@ from subscription_cli import NotSubmitted, SubscriptionCLI  # noqa: E402
 PUBLIC = ROOT / "LAMS/v5/benchmarks/ask_eval_public.json"
 PROMPTS = ROOT / "assets/ask_v5"
 MODELS = (*claude_print.READER_MODELS, "gemini-4-neon", "gemini-helium")
+LOCK_DIR = ROOT / ".scratch"
 ROUNDS = 7
 PROTOCOLS = ("grounded", "focused", "pilot", "careful", "guided")
 ENGINE = ["tool/ask_v5/serve.dart"]
@@ -38,6 +40,34 @@ SCHEMA = json.dumps({
         }},
     },
 }, separators=(",", ":"))
+# Each structured-output branch has its own complete set of required fields.
+# This leaves the Dart action protocol unchanged, including optional volume.
+_ACTION_FIELDS = {"find_text": STRINGS, "read_ranges": STRINGS, "volume": {"type": "integer"}}
+_codex_schema = json.loads(SCHEMA)
+_codex_schema["properties"]["actions"]["items"] = {"anyOf": [
+    {"type": "object", "additionalProperties": False, "required": keys,
+     "properties": {key: _ACTION_FIELDS[key] for key in keys}}
+    for keys in (["find_text"], ["find_text", "volume"], ["read_ranges"])
+]}
+CODEX_SCHEMA = json.dumps(_codex_schema, separators=(",", ":"))
+
+
+def provider(model):
+    if model in claude_print.READER_MODELS:
+        return "claude"
+    if model in MODELS:
+        return "antigravity"
+    if isinstance(model, str) and re.fullmatch(r"gpt-[a-zA-Z0-9][a-zA-Z0-9._-]{0,122}", model):
+        return "codex"
+    raise ValueError("Expected a supported Claude/Gemini model or an explicit gpt- model ID.")
+
+
+def serial_guard(args):
+    if args.command != "run" or provider(args.model) != "codex":
+        return nullcontext()
+    # Different WORK directories must not start simultaneous Codex sessions.
+    safe(LOCK_DIR).mkdir(mode=0o700, exist_ok=True)
+    return lock(LOCK_DIR, name=".ask-v5-codex.lock")
 
 
 def fingerprint(data):
@@ -55,7 +85,7 @@ def parse_args(argv):
         command.add_argument("work", type=Path)
         command.add_argument("--dart", default="dart", help="Dart SDK executable")
     run.add_argument("--sources", type=Path, required=True)
-    run.add_argument("--model", choices=MODELS, required=True)
+    run.add_argument("--model", required=True, help=", ".join(MODELS) + ", or gpt-… via Codex CLI")
     run.add_argument("--effort", choices=claude_print.READER_EFFORTS)
     run.add_argument("--persona", choices=("A", "B", "none"), default="A",
                      help="reader voice A (default), B, or none to omit the entire persona template")
@@ -84,8 +114,12 @@ def parse_args(argv):
         parser.error("WORK cannot be a symlink.")
     args.work = args.work.resolve()
     if args.command == "run":
+        try:
+            selected = provider(args.model)
+        except ValueError as error:
+            parser.error(str(error))
         if args.effort is None:
-            args.effort = "medium" if args.model.startswith("gemini-") else "high"
+            args.effort = "high" if selected == "claude" else "medium"
         if args.max_calls < 1:
             parser.error("Use a positive --max-calls.")
         direct = (args.book, args.section, args.at)
@@ -213,8 +247,9 @@ def plan_for(args):
             if sha != (digest(path.read_bytes()) if path.exists() else None):
                 raise ValueError("Changed reader input.")
     state = load(journal)
+    provider(plan["model"])
     if (state["plan"] != fingerprint(plan) or plan["version"] != 1 or plan["rounds"] != ROUNDS
-            or plan["model"] not in MODELS or plan["effort"] not in claude_print.READER_EFFORTS):
+            or plan["effort"] not in claude_print.READER_EFFORTS):
         raise ValueError("Invalid reader manifest.")
     return plan, state
 
@@ -237,9 +272,11 @@ class Transport:
     def __init__(self, args, plan):
         self.args = args
         self.settings = SimpleNamespace(model=plan["model"], effort=plan["effort"])
-        self.claude = self.settings.model in claude_print.READER_MODELS
-        self.settings.provider = "claude" if self.claude else "antigravity"
-        self.slug = f"{self.settings.model}-{self.settings.effort}"
+        self.settings.provider = provider(self.settings.model)
+        self.claude = self.settings.provider == "claude"
+        self.gemini = self.settings.provider == "antigravity"
+        self.slug = f"{self.settings.model}-{self.settings.effort}" if self.gemini else self.settings.model
+        self.schema = {"claude": SCHEMA, "codex": CODEX_SCHEMA}.get(self.settings.provider)
         self.reserve = 10000 if self.claude else 30000
         self.cli = None
         self.new = 0
@@ -251,7 +288,7 @@ class Transport:
         if previous and not prompt.startswith(previous[0] + "\n"):
             raise ValueError("Changed reader prompt prefix.")
         body, schema, estimate = cli_v5.prepare(
-            self.settings.provider, prompt, SCHEMA if self.claude else None, previous, reserve=self.reserve)
+            self.settings.provider, prompt, self.schema, previous, reserve=self.reserve)
         if estimate > 100000:
             raise ValueError("Request exceeds the 100K token preflight limit.")
         return dict(prompt=body, schema=schema, estimate=estimate, final_only=final)
@@ -266,11 +303,11 @@ class Transport:
                 claude_print.preflight(subscription_checked=self.args.subscription_checked)
                 self.cli = claude_print
             else:
-                self.cli = SubscriptionCLI("antigravity", self.settings.model, self.settings.effort,
+                self.cli = SubscriptionCLI(self.settings.provider, self.settings.model, self.settings.effort,
                                            subscription_checked=self.args.subscription_checked)
                 if self.cli.slug != self.slug:
-                    raise RuntimeError("Requested Gemini model/effort is unavailable.")
-        if not self.claude:
+                    raise RuntimeError("Requested CLI model/effort is unavailable.")
+        if self.gemini:
             left = self.cli.gemini_quota()
             if min(left.values()) < 0.02:
                 raise Paused("Gemini quota below 2%.")
@@ -286,7 +323,7 @@ class Transport:
                     timeout=1500, schema=request["schema"], max_output_tokens=self.reserve)
             except claude_print.UsageWarning as warning:
                 return warning.answer, dict(warning.metadata, quota_warning=True)
-        return cli_v5.ask(self.cli, request["prompt"], None, reserve=self.reserve)
+        return cli_v5.ask(self.cli, request["prompt"], request["schema"], reserve=self.reserve)
 
     def check(self, request, receipt):
         counts = cli_v5.usage(self.settings, receipt["metadata"], gemini_slug=self.slug)
@@ -506,7 +543,7 @@ def main(argv=None):
     try:
         if args.command == "run":
             args.work.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with lock(args.work, name=".lock"):
+        with serial_guard(args), lock(args.work, name=".lock"):
             run = Run(args)
             run.status("running")
             try:
