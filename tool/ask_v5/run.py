@@ -58,6 +58,8 @@ def parse_args(argv):
     run.add_argument("--protocol", choices=("focused", "pilot"), default="focused",
                      help="evidence instructions (default focused)")
     run.add_argument("--pinyin", type=Path, help="enable local homophone suggestions")
+    run.add_argument("--confirm-echo", metavar="RECEIPT_SHA256",
+                     help="accept one inspected, byte-identical duplicate lookup in an existing receipt")
     run.add_argument("--max-calls", type=int, required=True, help="new requests this invocation")
     run.add_argument("--subscription-checked", action="store_true", required=True,
                      help="confirm CLI login, subscription allowance and overage settings")
@@ -278,6 +280,20 @@ class Paused(RuntimeError):
     pass
 
 
+def echoed_lookup(raw):
+    """Never choose between different actions, repair JSON or extract prose."""
+    text = raw.strip()
+    _, end = json.JSONDecoder().raw_decode(text)
+    first = text[:end]
+    if len(text) < 2 * end or not text.endswith(first) or re.search(r'[{}\[\]]', text[end:-end]):
+        raise ValueError("Not two identical lookup objects.")
+    reply = single_object(first)
+    if set(reply) != {"answer", "actions"} or reply["answer"] != "" or not (
+            isinstance(reply["actions"], list) and 1 <= len(reply["actions"]) <= 3):
+        raise ValueError("Only an echoed lookup can be confirmed.")
+    return reply
+
+
 class Run:
     """Journal every request before launch. A missing receipt always stops the run."""
 
@@ -287,6 +303,7 @@ class Run:
         self.transport = Transport(args, self.plan)
         self.index = 0
         self.live = args.command == "run"
+        self.confirm = getattr(args, "confirm_echo", None)
 
     def status(self, state, reason=None):
         if self.live:
@@ -308,6 +325,8 @@ class Run:
         requests = self.state["requests"]
         fresh = self.index == len(requests)
         if fresh:
+            if self.confirm is not None:
+                raise ValueError("No matching echo to confirm. No new requests sent.")
             if req.exists() or got.exists() or (folder / "result.json").exists():
                 raise ValueError("Unjournaled request, result or receipt.")
             left = self.transport.preflight()
@@ -368,7 +387,22 @@ class Run:
             counts = self.transport.check(request, receipt)
             calls.append(counts)
             previous = request["prompt"], counts["input_tokens"]
-            reply = single_object(cli_v5.neon_content(receipt["raw"]))
+            try:
+                reply = single_object(cli_v5.neon_content(receipt["raw"]))
+            except json.JSONDecodeError:
+                # Default to a hard stop. An operator can inspect the original
+                # receipt, then allow only those exact bytes on a later run.
+                stamp = fingerprint(receipt)
+                confirmed = self.state.get("confirmed_echoes", [])
+                if fresh or (stamp != self.confirm and stamp not in confirmed):
+                    raise
+                reply = echoed_lookup(receipt["raw"])
+                if stamp == self.confirm:
+                    self.confirm = None
+                if stamp not in confirmed:
+                    self.state.setdefault("confirmed_echoes", []).append(stamp)
+                    save(self.work / "journal.json", self.state)
+                counts["confirmed_echo"] = stamp
             response = exchange(engine, {"reply": reply})
             warning = fresh and receipt["metadata"].get("quota_warning")
             if "result" in response:

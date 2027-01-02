@@ -158,6 +158,23 @@ class ReaderRunTest(unittest.TestCase):
         self.invoke(code=1)
         self.client.ask.assert_called_once()
 
+    def test_manual_confirmation_binds_one_identical_echo_and_never_retries(self):
+        self.client.ask.side_effect = [(FIND + " prose " + FIND, META), (ANSWER, META), (ANSWER, META)]
+        self.invoke(code=1)
+        original = runner.load(self.first / "receipt-1.json")
+        self.invoke(code=1, extra=["--confirm-echo", "wrong"])
+        self.assertEqual(1, self.client.ask.call_count)
+        self.invoke(extra=["--confirm-echo", original["sha256"]])
+        self.assertEqual(3, self.client.ask.call_count)
+        self.assertEqual(original, runner.load(self.first / "receipt-1.json"))
+        call = runner.load(self.first / "result.json")["calls"][0]
+        self.assertEqual(original["sha256"], call["confirmed_echo"])
+        self.assertIn("0 new", self.invoke(replay=True))
+        for raw in [ANSWER + ANSWER, FIND + ANSWER, FIND * 3, FIND + " {{ " + FIND,
+                    FIND + " trailing", FIND + FIND.replace("雨", "雪")]:
+            with self.assertRaises(ValueError):
+                runner.echoed_lookup(raw)
+
     def test_receipt_hash_drift_and_deleted_receipt(self):
         self.invoke(calls=1)
         receipt = self.first / "receipt-1.json"
