@@ -71,7 +71,7 @@ class ReaderRunTest(unittest.TestCase):
         self.enterContext(patch.object(runner, "PUBLIC", self.public))
         self.prompts = self.root / "prompts"
         self.prompts.mkdir()
-        for name in ("A", "B", "reader", "protocol", "focused", "careful", "guided", "review"):
+        for name in ("A", "B", "reader", "protocol", "focused", "careful", "guided", "grounded", "review"):
             (self.prompts / f"{name}.txt").write_text(name)
         self.enterContext(patch.object(runner, "PROMPTS", self.prompts))
 
@@ -261,7 +261,8 @@ class ReaderRunTest(unittest.TestCase):
         self.invoke(cases=None, dart="dart", extra=["--section", "v2.section-001", "--at", "p0001",
                                                   "--book", "x", "--question", "雨从哪里来？"])
         first, second = [c.args[0] for c in self.client.ask.call_args_list]
-        self.assertIn((REAL_PROMPTS / "focused.txt").read_text().strip(), first)
+        self.assertIn((REAL_PROMPTS / "grounded.txt").read_text().strip(), first)
+        self.assertIn((REAL_PROMPTS / "guided.txt").read_text().strip(), second)
         self.assertIn("又下雨了", first)
         self.assertNotIn("南边", first)
         self.assertIn("雨从南边来", second)
@@ -347,16 +348,30 @@ class ReaderRunTest(unittest.TestCase):
         self.cli.assert_not_called()
 
     def test_focused_pins_only_active_prompts(self):
-        self.invoke(calls=1)
+        opt = ["--protocol", "focused"]
+        self.invoke(calls=1, extra=opt)
         manifest = runner.load(self.work / "manifest.json")
         self.assertEqual("focused", manifest["protocol"])
         self.assertEqual(set(manifest["prompts"]), {"A", "reader", "protocol", "focused"})
         (self.prompts / "B.txt").write_text("unused")
-        self.assertIn("1 new", self.invoke())
+        self.assertIn("1 new", self.invoke(extra=opt))
         (self.prompts / "focused.txt").write_text("changed")
         self.assertIn("instructions changed", self.invoke(replay=True, code=1))
-        self.invoke(code=1)
+        self.invoke(extra=opt, code=1)
         self.assertEqual(2, self.client.ask.call_count)
+
+    def test_reader_defaults_and_no_implicit_protocol_change_on_resume(self):
+        def defaults(model):
+            return runner.parse_args(["run", str(self.work), "--model", model, "--sources", str(self.sources),
+                                      "--subscription-checked", "--cases", "all", "--max-calls", "1"])
+        self.assertEqual("medium", defaults("gemini-4-neon").effort)
+        self.assertEqual("high", defaults("claude-opus-5-6").effort)
+        self.invoke(calls=1)
+        manifest = runner.load(self.work / "manifest.json")
+        self.assertEqual("grounded", manifest["protocol"])
+        self.assertEqual(set(manifest["prompts"]), {"reader", "protocol", "A", "grounded", "guided"})
+        self.invoke(code=1, extra=["--protocol", "focused"])
+        self.client.ask.assert_called_once()
 
     def test_careful_replaces_focused_without_changing_persona(self):
         self.invoke(extra=["--protocol", "careful"])

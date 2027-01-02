@@ -24,7 +24,7 @@ PUBLIC = ROOT / "LAMS/v5/benchmarks/ask_eval_public.json"
 PROMPTS = ROOT / "assets/ask_v5"
 MODELS = (*claude_print.READER_MODELS, "gemini-4-neon", "gemini-helium")
 ROUNDS = 7
-PROTOCOLS = ("focused", "pilot", "careful", "guided")
+PROTOCOLS = ("grounded", "focused", "pilot", "careful", "guided")
 ENGINE = ["tool/ask_v5/serve.dart"]
 STRINGS = {"type": "array", "items": {"type": "string"}}
 SCHEMA = json.dumps({
@@ -56,10 +56,10 @@ def parse_args(argv):
         command.add_argument("--dart", default="dart", help="Dart SDK executable")
     run.add_argument("--sources", type=Path, required=True)
     run.add_argument("--model", choices=MODELS, required=True)
-    run.add_argument("--effort", choices=claude_print.READER_EFFORTS, default="high")
+    run.add_argument("--effort", choices=claude_print.READER_EFFORTS)
     run.add_argument("--persona", choices=("A", "B"), default="A")
-    run.add_argument("--protocol", choices=PROTOCOLS, default="focused",
-                     help="evidence instructions (default focused)")
+    run.add_argument("--protocol", choices=PROTOCOLS, default="grounded",
+                     help="evidence instructions (default grounded)")
     run.add_argument("--pinyin", type=Path, help="enable local homophone suggestions")
     run.add_argument("--review", action="store_true",
                      help="request one final citation check within the same per-turn budget")
@@ -81,6 +81,8 @@ def parse_args(argv):
         parser.error("WORK cannot be a symlink.")
     args.work = args.work.resolve()
     if args.command == "run":
+        if args.effort is None:
+            args.effort = "medium" if args.model.startswith("gemini-") else "high"
         if args.max_calls < 1:
             parser.error("Use a positive --max-calls.")
         direct = (args.book, args.section, args.at)
@@ -129,6 +131,8 @@ def prompt_hashes(persona, protocol, review=False):
         names.append("review")
     if protocol == "guided":
         names.append("careful")
+    if protocol == "grounded":
+        names.append("guided")
     if protocol != "pilot":
         names.append(protocol)
     if persona not in ("A", "B") or protocol not in PROTOCOLS:
@@ -396,8 +400,7 @@ class Run:
         fields = ("story", "chapters", "volumes", "section", "at", "question", "epub", "xhtml")
         start = {k: row[k] for k in fields if k in row}
         self.check_prompts()
-        if "protocol" in self.plan:
-            start["protocol"] = self.plan["protocol"]
+        start["protocol"] = self.plan.get("protocol", "pilot")
         if self.plan.get("review"):
             start["review"] = True
         start.update(history=history, persona=self.plan["persona"])

@@ -27,7 +27,7 @@
 
 ## 先核对账户，再运行
 
-Claude 用个人 Claude Code 订阅。先自行确认剩余额度及超额计费设置，CLI 回执中的标价不能当作实际扣费。Gemini 用 Antigravity 的 `agy`，可用 `agy models` 和 `agy usage` 查看。生成时禁用额外积分，任一额度窗口低于 2% 时暂停。固定选择以下模型和 `low`、`medium` 或 `high`，不自动切换。Gemini 会检查所选档位是否在本机目录中。
+Claude 用个人 Claude Code 订阅。先自行确认剩余额度及超额计费设置，CLI 回执中的标价不能当作实际扣费。Gemini 用 Antigravity 的 `agy`，可用 `agy models` 和 `agy usage` 查看。生成时禁用额外积分，任一额度窗口低于 2% 时暂停。固定选择以下模型和 `low`、`medium` 或 `high`，不自动切换。省略 `--effort` 时 Gemini 用 `medium`，Claude 用 `high`。Gemini 会检查所选档位是否在本机目录中。
 
 - `claude-opus-5-6`、`claude-sonnet-5-6`、`claude-sonnet-5-5`
 - `gemini-4-neon`、`gemini-helium`
@@ -44,9 +44,17 @@ python3 "$ask" run "$root/one" --sources "$root/sources.json" \
 
 `--persona A` 是默认的温润版本。`--persona B` 用较活泼的口吻。可选 `--pinyin FILE` 加载 [生成的拼音表](make_pinyin.py)，只从已读材料提取候选。比较不同模型、强度、人格或拼音开关时使用不同的工作目录。
 
-默认的 `--protocol focused` 在基础规则后添加更明确的取证指引。实验选项 `--protocol careful` 用证据复核规则替代这段指引，强调信息来源、判断的条件和故事顺序，不增加额外模型调用步骤。`--protocol pilot` 只用原始试点规则。新批次会固定本次使用的人格、通用规则、协议和可选附加指引的文件摘要。旧版试点批次仍可直接 `replay`，续跑时显式指定 `--protocol pilot`。
+默认的 `--protocol grounded` 要求模型核查说话人、动作时序、条件和称谓，明确把查找交给阅读器。遇到 CLI 自行调用工具的事件仍立即停机。新批次固定本次使用的人格、取证规则和附加指引的文件摘要。
 
-`--protocol guided` 沿用 `careful`，在每次可以查书的请求末尾再次要求只回 JSON，把查找交给阅读器。这是针对 Gemini CLI 尝试自行调用工具的实验。遇到额外的工具事件仍立即停机。
+复现实验可选以下取证指引。续跑须与清单里的模型、强度和协议一致。
+
+| 协议 | 用途 |
+|---|---|
+| `pilot` | 最初试点。旧试点清单没有协议时，续跑也须指定此项 |
+| `focused` | 第一轮公开集，强调优先回答当前疑问和控制篇幅 |
+| `careful` | 核对信息来源、判断条件和故事顺序 |
+| `guided` | 沿用 `careful`，每次可查书时再次说明只返回 JSON |
+| `grounded` | 使用上述默认规则及每次查书时的格式提醒 |
 
 加 `--review` 可在本轮第一次答复后，请同一模型根据现有原段再核对一次。程序先剔除草稿里无效的引用，然后附上草稿和已核准段号对应的原文。空间不足时省略重复原文。复核只接受定稿，不能再查书。每轮至多多用一次请求，仍受 7 次总上限及上下文预算约束。`result.json` 的 `review.status` 会记为 `reviewed` 或 `skipped_limit`。前者可在 `review.draft` 查看初稿，后者直接沿用首次答复。追问只继承实际返回给读者的答复。模型复核仍可能漏掉或引入错误。
 

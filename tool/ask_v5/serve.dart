@@ -18,7 +18,13 @@ String _asset(String name) =>
 String instructions(String persona, String protocol) {
   require(persona == 'A' || persona == 'B', 'Expected persona A or B');
   require(
-    const {'pilot', 'focused', 'careful', 'guided'}.contains(protocol),
+    const {
+      'pilot',
+      'focused',
+      'careful',
+      'guided',
+      'grounded',
+    }.contains(protocol),
     'Unknown Ask protocol',
   );
   return [
@@ -60,15 +66,15 @@ Future<AskTurn> startTurn(Json start) async {
           paragraphs: snapshot.text.values,
           pinyin: readObject(File(start['pinyin'])),
         );
+  final protocol = start['protocol'] ?? 'grounded';
   return AskTurn(
     snapshot: snapshot,
     question: start['question'],
-    lookupInstructions: start['protocol'] == 'guided' ? _asset('guided') : null,
+    lookupInstructions: protocol == 'guided' || protocol == 'grounded'
+        ? _asset('guided')
+        : null,
     reviewInstructions: start['review'] == true ? _asset('review') : null,
-    instructions: instructions(
-      start['persona'] ?? 'A',
-      start['protocol'] ?? 'pilot',
-    ),
+    instructions: instructions(start['persona'] ?? 'A', protocol),
     history: rowsOf({'history': start['history'] ?? []}, 'history'),
     suggest: lexicon?.suggest,
   );
