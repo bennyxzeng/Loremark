@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tool/ask_v5"))
 import run as runner  # noqa: E402
 
 REAL_ENGINE = runner.ENGINE
+REAL_PROMPTS = runner.PROMPTS
 ENGINE = """
 import json, sys
 for line in sys.stdin:
@@ -68,6 +69,11 @@ class ReaderRunTest(unittest.TestCase):
         self.claude = self.enterContext(patch.object(runner.claude_print, "ask_reader"))
         self.enterContext(patch.object(runner, "ENGINE", ["-c", ENGINE]))
         self.enterContext(patch.object(runner, "PUBLIC", self.public))
+        self.prompts = self.root / "prompts"
+        self.prompts.mkdir()
+        for name in ("A", "B", "reader", "protocol", "focused"):
+            (self.prompts / f"{name}.txt").write_text(name)
+        self.enterContext(patch.object(runner, "PROMPTS", self.prompts))
 
     def invoke(self, *, replay=False, calls=10, cases="R86-01:n", code=0, model="gemini-helium", extra=(),
                dart=sys.executable):
@@ -187,6 +193,7 @@ class ReaderRunTest(unittest.TestCase):
         self.client.ask.assert_called_once()
 
     @patch.object(runner, "ENGINE", REAL_ENGINE)
+    @patch.object(runner, "PROMPTS", REAL_PROMPTS)
     def test_real_dart_raw_chapters_cursor_and_citations(self):
         runner.save(self.sources, {"x": dict(chapters=["one.json", "two.json"])})
         runner.save(self.root / "one.json", dict(section_id="v1.section-002",
@@ -198,6 +205,7 @@ class ReaderRunTest(unittest.TestCase):
         self.invoke(cases=None, dart="dart", extra=["--section", "v2.section-001", "--at", "p0001",
                                                   "--book", "x", "--question", "雨从哪里来？"])
         first, second = [c.args[0] for c in self.client.ask.call_args_list]
+        self.assertIn((REAL_PROMPTS / "focused.txt").read_text().strip(), first)
         self.assertIn("又下雨了", first)
         self.assertNotIn("南边", first)
         self.assertIn("雨从南边来", second)
@@ -242,6 +250,45 @@ class ReaderRunTest(unittest.TestCase):
         runner.save(self.public, {"scope": "sealed"})
         self.invoke(code=1)
         self.cli.assert_not_called()
+
+    def test_focused_pins_only_active_prompts(self):
+        self.invoke(calls=1)
+        manifest = runner.load(self.work / "manifest.json")
+        self.assertEqual("focused", manifest["protocol"])
+        self.assertEqual(set(manifest["prompts"]), {"A", "reader", "protocol", "focused"})
+        (self.prompts / "B.txt").write_text("unused")
+        self.assertIn("1 new", self.invoke())
+        (self.prompts / "focused.txt").write_text("changed")
+        self.assertIn("instructions changed", self.invoke(replay=True, code=1))
+        self.invoke(code=1)
+        self.assertEqual(2, self.client.ask.call_count)
+
+    def test_pilot_and_old_manifest_replay(self):
+        pilot = ["--protocol", "pilot"]
+        (self.prompts / "focused.txt").unlink()
+        self.invoke(extra=pilot)
+        manifest = runner.load(self.work / "manifest.json")
+        self.assertEqual("pilot", manifest["protocol"])
+        self.assertEqual(set(manifest["prompts"]), {"A", "reader", "protocol"})
+        self.assertIn("0 new", self.invoke(replay=True))
+        self.work = self.root / "legacy"
+        original = runner.make_plan
+        with patch.object(runner, "make_plan", lambda args, **kw: original(args, legacy=True)):
+            self.invoke(extra=pilot)
+        self.assertNotIn("protocol", runner.load(self.work / "manifest.json"))
+        self.assertIn("0 new", self.invoke(replay=True))
+        self.assertIn("--protocol pilot", self.invoke(code=1))
+        self.assertIn("0 new", self.invoke(extra=pilot))
+        self.assertEqual(4, self.client.ask.call_count)
+
+    def test_detect_prompt_change_during_run_before_next_send(self):
+        def drift(*a, **kw):
+            (self.prompts / "reader.txt").write_text("updated")
+            return FIND, META
+
+        self.client.ask.side_effect = drift
+        self.assertIn("instructions changed", self.invoke(code=1))
+        self.client.ask.assert_called_once()
 
     def test_window_preflight_before_login(self):
         self.invoke(cases=None, extra=["--question", "字" * 16000, "--section", "v1.section-003",

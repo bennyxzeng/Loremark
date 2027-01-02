@@ -21,6 +21,7 @@ from output_limit import OutputLimit  # noqa: E402
 from subscription_cli import NotSubmitted, SubscriptionCLI  # noqa: E402
 
 PUBLIC = ROOT / "LAMS/v5/benchmarks/ask_eval_public.json"
+PROMPTS = ROOT / "assets/ask_v5"
 MODELS = (*claude_print.READER_MODELS, "gemini-4-neon", "gemini-helium")
 ROUNDS = 7
 ENGINE = ["tool/ask_v5/serve.dart"]
@@ -54,6 +55,8 @@ def parse_args(argv):
     run.add_argument("--model", choices=MODELS, required=True)
     run.add_argument("--effort", choices=claude_print.READER_EFFORTS, default="high")
     run.add_argument("--persona", choices=("A", "B"), default="A")
+    run.add_argument("--protocol", choices=("focused", "pilot"), default="focused",
+                     help="evidence instructions (default focused)")
     run.add_argument("--pinyin", type=Path, help="enable local homophone suggestions")
     run.add_argument("--max-calls", type=int, required=True, help="new requests this invocation")
     run.add_argument("--subscription-checked", action="store_true", required=True,
@@ -110,7 +113,16 @@ def questions(args):
                        book=case["book"], section=case["section_id"], at=case["at"])
 
 
-def make_plan(args):
+def prompt_hashes(persona, protocol):
+    names = ["reader", "protocol", persona]
+    if protocol == "focused":
+        names.append("focused")
+    if persona not in ("A", "B") or protocol not in ("focused", "pilot"):
+        raise ValueError("Unknown reader instructions.")
+    return {name: digest(safe(PROMPTS / f"{name}.txt").read_bytes()) for name in names}
+
+
+def make_plan(args, *, legacy=False):
     sources = load(args.sources.resolve(strict=True))
     files = {}
 
@@ -149,15 +161,21 @@ def make_plan(args):
         turns.append(turn)
     if not turns or len({t["key"] for t in turns}) != len(turns):
         raise ValueError("Empty or duplicate selection.")
-    return dict(version=1, model=args.model, effort=args.effort, persona=args.persona,
+    plan = dict(version=1, model=args.model, effort=args.effort, persona=args.persona,
                 pinyin=pinyin, files=files, turns=turns, rounds=ROUNDS)
+    if not legacy:
+        plan.update(protocol=args.protocol, prompts=prompt_hashes(args.persona, args.protocol))
+    return plan
 
 
 def plan_for(args):
     manifest = safe(args.work / "manifest.json")
     journal = safe(args.work / "journal.json")
     if args.command == "run":
-        plan = make_plan(args)
+        legacy = manifest.exists() and "protocol" not in load(manifest)
+        if legacy and args.protocol != "pilot":
+            raise ValueError("For a pre-protocol run, use replay or explicitly choose --protocol pilot.")
+        plan = make_plan(args, legacy=legacy)
         if not manifest.exists():
             if {p.name for p in args.work.iterdir()} - {".lock", ".DS_Store"}:
                 raise ValueError("New run requires an empty WORK.")
@@ -276,6 +294,12 @@ class Run:
                 state=state, reason=reason, recorded=len(self.state["requests"]), matched_receipts=self.index,
                 new_calls=self.transport.new, max_calls=self.transport.args.max_calls))
 
+    def check_prompts(self):
+        if "protocol" in self.plan:
+            hashes = prompt_hashes(self.plan["persona"], self.plan["protocol"])
+            if hashes != self.plan["prompts"]:
+                raise ValueError("Reader instructions changed. Restore the original prompts.")
+
     def request(self, folder, num, settings):
         req = safe(folder / f"request-{num}.json")
         got = safe(folder / f"receipt-{num}.json")
@@ -287,6 +311,7 @@ class Run:
             if req.exists() or got.exists() or (folder / "result.json").exists():
                 raise ValueError("Unjournaled request, result or receipt.")
             left = self.transport.preflight()
+            self.check_prompts()
             print(f"Sending {folder.name} #{num} ({self.transport.new + 1} new).", flush=True)
             save(req, request)
             requests.append(stamp)
@@ -326,6 +351,9 @@ class Run:
             folder.mkdir(mode=0o700, exist_ok=True)
         fields = ("story", "chapters", "volumes", "section", "at", "question", "epub", "xhtml")
         start = {k: row[k] for k in fields if k in row}
+        self.check_prompts()
+        if "protocol" in self.plan:
+            start["protocol"] = self.plan["protocol"]
         start.update(history=history, persona=self.plan["persona"])
         if self.plan["pinyin"]:
             start["pinyin"] = self.plan["pinyin"]

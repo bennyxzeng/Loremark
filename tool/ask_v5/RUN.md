@@ -44,6 +44,8 @@ python3 "$ask" run "$root/one" --sources "$root/sources.json" \
 
 `--persona A` 是默认的温润版本。`--persona B` 用较活泼的口吻。可选 `--pinyin FILE` 加载 [生成的拼音表](make_pinyin.py)，只从已读材料提取候选。比较不同模型、强度、人格或拼音开关时使用不同的工作目录。
 
+默认的 `--protocol focused` 在基础规则后添加更明确的取证指引。`--protocol pilot` 只用原始试点规则。新批次会固定本次使用的人格、通用规则、协议和可选附加指引的文件摘要。旧版试点批次仍可直接 `replay`，续跑时显式指定 `--protocol pilot`。
+
 ## 本机公开题库
 
 如果本机已有 `LAMS/v5/benchmarks/ask_eval_public.json` 及书目中对应的 `86`、`yaga` 两套输入，可以指定题号。程序只选当前问句和定位信息。题目编号、问法标签、评分参考、后续问句均不进入模型请求。每组自动按顺序提问，追问只继承本组同一问法的实际问答。没有专门噪声版追问时沿用标准追问。
