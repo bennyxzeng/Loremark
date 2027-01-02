@@ -1,0 +1,249 @@
+"""Exercise the real Ask journal with a synthetic Dart peer and fake CLI transports."""
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tool/ask_v5"))
+
+import run as runner  # noqa: E402
+
+REAL_ENGINE = runner.ENGINE
+ENGINE = """
+import json, sys
+for line in sys.stdin:
+    data = json.loads(line)
+    if 'start' in data:
+        row = data['start']
+        prompt = row['question'] + ' ' + json.dumps(row['history'],ensure_ascii=False)
+        index = 0
+    elif data['reply']['answer']:
+        text = data['reply']['answer']
+        print(json.dumps({'result': {'history_entry':{'question':row['question'],'answer':text},
+                        'answer':text,'citations':{},'removed':[],'warnings':[]}}), flush=True)
+        continue
+    else:
+        index += 1
+        prompt += '\\n' + json.dumps(data['reply'],ensure_ascii=False) + ' 核验'
+    print(json.dumps({'prompt':prompt,'final_only':index==6}), flush=True)
+"""
+FIND = '{"answer":"","actions":[{"find_text":["雨"]}]}'
+ANSWER = '{"answer":"下雨了","actions":[]}'
+USAGE = dict(input_tokens=500, output_tokens=100, cache_read_tokens=20, thinking_tokens=10, total_tokens=600)
+META = dict(requested_model="gemini-helium-medium", effort="medium", num_turns=1, usage=USAGE)
+
+
+class ReaderRunTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        self.work = self.root / "work"
+        self.sources = self.root / "sources.json"
+        self.public = self.root / "sheet.json"
+        self.story = self.root / "story.json"
+        self.story.write_text("privatematerial")
+        self.epub = self.root / "book_2.epub"
+        self.epub.write_text("privatematerial")
+        runner.save(self.sources, {"86": dict(story="story.json", epub="book_{volume}.epub",
+                                              xhtml="EPUB/{section}.xhtml")})
+        runner.save(self.public, dict(scope="public_reviewable", cases=[
+            dict(book="86", id="R86-01", section_id="v2.section-003", at="p0003", title="privatematerial",
+                 turns=[dict(query="晴天？", turn=1, noisy_query="情天？", answer="privatematerial"),
+                        dict(query="今天？", turn=2, noisy_query=None)]),
+            dict(book="86", id="R86-02", section_id="v2.section-003", at="p0001",
+                 turns=[dict(query="谁？", turn=1, noisy_query=None)])]))
+        self.first = self.work / "R86-01.noisy.1"
+        self.cli = self.enterContext(patch.object(runner, "SubscriptionCLI"))
+        self.client = self.cli.return_value
+        self.client.slug = META["requested_model"]
+        self.client.gemini_quota.return_value = {"5h": .5, "weekly": .4}
+        self.client.ask.return_value = ANSWER, META
+        self.auth = self.enterContext(patch.object(runner.claude_print, "preflight"))
+        self.claude = self.enterContext(patch.object(runner.claude_print, "ask_reader"))
+        self.enterContext(patch.object(runner, "ENGINE", ["-c", ENGINE]))
+        self.enterContext(patch.object(runner, "PUBLIC", self.public))
+
+    def invoke(self, *, replay=False, calls=10, cases="R86-01:n", code=0, model="gemini-helium", extra=(),
+               dart=sys.executable):
+        args = ["replay" if replay else "run", str(self.work), "--dart", dart]
+        if not replay:
+            args += ["--sources", str(self.sources), "--model", model, "--effort", "medium",
+                     "--max-calls", str(calls), "--subscription-checked", *extra]
+            if cases:
+                args += ["--cases", cases]
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            actual = runner.main(args)
+        self.assertEqual(code, actual, out.getvalue())
+        self.assertNotIn("privatematerial", out.getvalue())
+        return out.getvalue()
+
+    def test_question_projection_budget_recovery_and_replay(self):
+        self.client.ask.side_effect = [(FIND, META), ('```json\n' + ANSWER + '\n```', META)] + [(ANSWER, META)] * 4
+        self.assertIn("Paused", self.invoke(calls=1, cases="all"))
+        self.assertEqual("paused", runner.load(self.work / "status.json")["state"])
+        self.assertIn("Incomplete", self.invoke(replay=True, code=1))
+        self.assertIn("5 new", self.invoke(cases="all"))
+        self.assertEqual("complete", runner.load(self.work / "status.json")["state"])
+        prompts = [c.args[0] for c in self.client.ask.call_args_list]
+        self.assertEqual(6, self.client.gemini_quota.call_count)
+        self.assertEqual(["晴天？ []", "谁？ []", "情天？ []"], [prompts[i] for i in (0, 3, 4)])
+        self.assertIn("核验", prompts[1])
+        self.assertIn("下雨了", prompts[2])
+        self.assertIn("情天", prompts[5])
+        self.assertNotIn("晴天", prompts[5])
+        self.assertNotIn("privatematerial", str(prompts))
+        plan = runner.load(self.work / "manifest.json")
+        self.assertEqual("EPUB/section-003.xhtml", plan["turns"][0]["xhtml"])
+        self.assertEqual(str(self.epub), plan["turns"][0]["epub"])
+        self.assertEqual([1, 2], plan["turns"][0]["volumes"])
+        self.assertEqual(600, runner.load(self.first / "result.json")["calls"][0]["total_tokens"])
+        self.cli.reset_mock()
+        self.assertIn("6 requests, 0 new", self.invoke(replay=True))
+        self.assertIn("0 new", self.invoke(cases="all"))
+        self.cli.assert_not_called()
+        self.auth.assert_not_called()
+
+    def test_warn_before_resuming_and_never_duplicate_a_completed_call(self):
+        self.client.ask.side_effect = [runner.cli_v5.UsageWarning(ANSWER, META), (ANSWER, META)]
+        self.assertIn("warning", self.invoke())
+        self.assertTrue((self.first / "result.json").exists())
+        self.assertIn("1 new", self.invoke())
+        self.assertIn("0 new", self.invoke(replay=True))
+        self.assertEqual(2, self.client.ask.call_count)
+
+    def test_stop_before_submission_on_quota_or_slug_mismatch(self):
+        self.client.slug = "gemini-helium-low"
+        self.invoke(code=1)
+        self.client.slug = META["requested_model"]
+        self.client.gemini_quota.return_value = {"weekly": 0.011, "5h": 0.4}
+        self.assertIn("quota", self.invoke())
+        self.client.ask.assert_not_called()
+        self.assertFalse((self.first / "request-1.json").exists())
+        self.client.gemini_quota.return_value = {"weekly": .4, "5h": .9}
+        self.assertIn("Complete", self.invoke())
+
+    def test_unknown_outcome_and_deleted_artifacts_never_retry(self):
+        self.client.ask.side_effect = RuntimeError("Disconnected.")
+        self.invoke(code=1)
+        self.assertEqual("stopped", runner.load(self.work / "status.json")["state"])
+        self.assertIn("Unresolved", self.invoke(code=1))
+        (self.first / "request-1.json").unlink()
+        self.invoke(code=1)
+        self.assertEqual(1, self.client.ask.call_count)
+
+    def test_verified_unsent_call_can_resume(self):
+        self.client.ask.side_effect = [runner.NotSubmitted(), (ANSWER, META), (ANSWER, META)]
+        self.invoke(code=1)
+        self.assertEqual(0, runner.load(self.work / "status.json")["new_calls"])
+        self.assertFalse((self.first / "request-1.json").exists())
+        self.assertIn("2 new", self.invoke())
+
+    def test_invalid_json_quarantined(self):
+        self.client.ask.return_value = '{"answer":"ok","answer":"no","actions":[]}', META
+        self.assertIn("Duplicate", self.invoke(code=1))
+        self.assertTrue((self.first / "receipt-1.json").exists())
+        self.invoke(code=1)
+        self.client.ask.assert_called_once()
+
+    def test_receipt_hash_drift_and_deleted_receipt(self):
+        self.invoke(calls=1)
+        receipt = self.first / "receipt-1.json"
+        runner.save(receipt, dict(runner.load(receipt), raw=FIND))
+        self.assertIn("Receipt", self.invoke(code=1))
+        receipt.unlink()
+        self.assertIn("Unresolved", self.invoke(code=1))
+        self.client.ask.assert_called_once()
+
+    def test_single_with_pinyin_and_source_mutation(self):
+        letters = self.root / "pinyin.json"
+        letters.write_text("{}")
+        args = ["--persona", "B", "--pinyin", str(letters), "--section", "v2.section-001",
+                "--at", "p0001", "--book", "86", "--question", "什么天气？"]
+        self.assertIn("1 new", self.invoke(cases=None, extra=args))
+        self.assertIn("0 new", self.invoke(replay=True))
+        self.epub.write_text("different")
+        self.invoke(replay=True, code=1)
+        self.invoke(cases=None, extra=args, code=1)
+        self.client.ask.assert_called_once()
+
+    def test_malformed_or_excessive_usage(self):
+        self.client.ask.return_value = ANSWER, dict(META, usage=dict(USAGE, total_tokens=10))
+        self.assertIn("usage", self.invoke(code=1))
+        self.invoke(code=1)
+        self.client.ask.assert_called_once()
+
+    def test_truncation_keeps_original_and_stops(self):
+        self.client.ask.side_effect = runner.OutputLimit("partial")
+        self.invoke(code=1)
+        self.assertEqual("partial", runner.load(self.first / "truncated-1.json")["raw"])
+        self.invoke(code=1)
+        self.client.ask.assert_called_once()
+
+    @patch.object(runner, "ENGINE", REAL_ENGINE)
+    def test_real_dart_raw_chapters_cursor_and_citations(self):
+        runner.save(self.sources, {"x": dict(chapters=["one.json", "two.json"])})
+        runner.save(self.root / "one.json", dict(section_id="v1.section-002",
+                                                  paragraphs={"p0001": "雨从南边来。"}))
+        runner.save(self.root / "two.json", dict(section_id="v2.section-001",
+                                                  paragraphs={"p0001": "又下雨了。", "p0002": "未来秘密"}))
+        answer = "南边。[v1.section-002/p0001][v2.section-001/p0002]"
+        self.client.ask.side_effect = [(FIND, META), (json.dumps(dict(answer=answer, actions=[])), META)]
+        self.invoke(cases=None, dart="dart", extra=["--section", "v2.section-001", "--at", "p0001",
+                                                  "--book", "x", "--question", "雨从哪里来？"])
+        first, second = [c.args[0] for c in self.client.ask.call_args_list]
+        self.assertIn("又下雨了", first)
+        self.assertNotIn("南边", first)
+        self.assertIn("雨从南边来", second)
+        self.assertNotIn("未来秘密", second)
+        result = runner.load(self.work / "manual.standard.1/result.json")
+        self.assertEqual(result["citations"], {"v1.section-002/p0001": "雨从南边来。"})
+        self.assertNotIn("p0002", result["answer"])
+        self.assertIn("0 new", self.invoke(replay=True, dart="dart"))
+        self.assertEqual(self.client.ask.call_count, 2)
+
+    def test_claude_schema_token_cache_and_model_check(self):
+        model = "claude-sonnet-5-6"
+        meta = dict(model=model, effort="medium", num_turns=1, total_cost_usd=0.01,
+                    usage=dict(input_tokens=100, cache_read_input_tokens=25, cache_creation_input_tokens=20,
+                               output_tokens=10))
+        self.claude.side_effect = [(ANSWER, meta), (ANSWER, dict(meta, model="unexpected"))]
+        self.assertIn("Unexpected CLI", self.invoke(model=model, code=1))
+        self.assertEqual(10000, self.claude.call_args.kwargs["max_output_tokens"])
+        self.assertEqual(model, self.claude.call_args.kwargs["model"])
+        self.assertEqual(runner.SCHEMA, self.claude.call_args.kwargs["schema"])
+        summary = runner.load(self.first / "result.json")
+        self.assertEqual(155, summary["calls"][0]["total_tokens"])
+        self.cli.assert_not_called()
+
+    def test_last_request_must_answer(self):
+        self.client.ask.return_value = FIND, META
+        self.assertIn("final request", self.invoke(code=1))
+        self.invoke(code=1)
+        self.assertEqual(7, self.client.ask.call_count)
+
+    def test_replay_detects_result_and_tool_drift(self):
+        self.client.ask.side_effect = [(FIND, META), (ANSWER, META), (ANSWER, META)]
+        self.invoke()
+        with patch.object(runner, "ENGINE", ["-c", ENGINE.replace("核验", "变化")]):
+            self.assertIn("Changed request", self.invoke(replay=True, code=1))
+        runner.save(self.first / "result.json", {"answer": "tampered"})
+        self.assertIn("Changed answer", self.invoke(replay=True, code=1))
+
+    def test_reject_sealed_or_missing_variants(self):
+        self.invoke(cases="R86-02:n", code=1)
+        self.invoke(cases="R86-01,R86-01", code=1)
+        runner.save(self.public, {"scope": "sealed"})
+        self.invoke(code=1)
+        self.cli.assert_not_called()
+
+    def test_window_preflight_before_login(self):
+        self.invoke(cases=None, extra=["--question", "字" * 16000, "--section", "v1.section-003",
+                                     "--book", "86", "--at", "p0020"], code=1)
+        self.cli.assert_not_called()
