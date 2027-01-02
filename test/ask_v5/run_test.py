@@ -78,7 +78,9 @@ class ReaderRunTest(unittest.TestCase):
     def invoke(self, *, replay=False, calls=10, cases="R86-01:n", code=0, model="gemini-helium", extra=(),
                dart=sys.executable):
         args = ["replay" if replay else "run", str(self.work), "--dart", dart]
-        if not replay:
+        if replay:
+            args += list(extra)
+        else:
             args += ["--sources", str(self.sources), "--model", model, "--effort", "medium",
                      "--max-calls", str(calls), "--subscription-checked", *extra]
             if cases:
@@ -150,6 +152,23 @@ class ReaderRunTest(unittest.TestCase):
         self.assertEqual(0, runner.load(self.work / "status.json")["new_calls"])
         self.assertFalse((self.first / "request-1.json").exists())
         self.assertIn("2 new", self.invoke())
+
+    def test_explicit_prefix_replay_after_interruption_cannot_clear_pending_request(self):
+        self.client.ask.side_effect = [(FIND, META), (ANSWER, META), RuntimeError("Disconnected.")]
+        self.invoke(code=1)
+        records = ["status.json", "journal.json", "manifest.json"]
+        before = {k: (self.work / k).read_bytes() for k in records}
+        self.cli.reset_mock()
+        end = ["--through", self.first.name]
+        self.assertIn("2/3 journal entries, 0 new", self.invoke(replay=True, extra=end))
+        self.assertIn("Unknown replay endpoint", self.invoke(replay=True, extra=["--through", "x"], code=1))
+        self.assertIn("Unresolved", self.invoke(replay=True, extra=["--through", "R86-01.noisy.2"], code=1))
+        self.assertIn("Unresolved", self.invoke(replay=True, code=1))
+        self.assertEqual(before, {k: (self.work / k).read_bytes() for k in records})
+        runner.save(self.first / "result.json", {"answer": "changed"})
+        self.assertIn("Changed answer", self.invoke(replay=True, extra=end, code=1))
+        self.cli.assert_not_called()
+        self.auth.assert_not_called()
 
     def test_invalid_json_quarantined(self):
         self.client.ask.return_value = '{"answer":"ok","answer":"no","actions":[]}', META

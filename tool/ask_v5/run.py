@@ -49,6 +49,8 @@ def parse_args(argv):
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", allow_abbrev=False)
     replay = commands.add_parser("replay", allow_abbrev=False)
+    replay.add_argument("--through", metavar="TURN_KEY",
+                        help="verify only the completed prefix ending at this result, including its history")
     for command in (run, replay):
         command.add_argument("work", type=Path)
         command.add_argument("--dart", default="dart", help="Dart SDK executable")
@@ -425,13 +427,22 @@ class Run:
 
     def execute(self):
         history = []
+        through = getattr(self.transport.args, "through", None)
+        turns = self.plan["turns"]
+        if through is not None:
+            # Require an explicit endpoint. Do not silently shorten verification
+            # when a later receipt, request or answer is missing.
+            keys = [row["key"] for row in turns]
+            if through not in keys:
+                raise ValueError("Unknown replay endpoint.")
+            turns = turns[:keys.index(through) + 1]
         with subprocess.Popen([self.transport.args.dart, *ENGINE], cwd=ROOT, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, encoding="utf-8") as engine:
-            for row in self.plan["turns"]:
+            for row in turns:
                 if row["turn"] == 1:
                     history = []
                 history.append(self.turn(engine, row, history))
-            if self.index != len(self.state["requests"]):
+            if len(turns) == len(self.plan["turns"]) and self.index != len(self.state["requests"]):
                 raise ValueError("Unexpected extra journal entries.")
         if engine.returncode:
             raise RuntimeError("Dart reader failed to shut down cleanly.")
@@ -454,6 +465,10 @@ def main(argv=None):
             except (Exception, KeyboardInterrupt) as error:
                 run.status("stopped", str(error) or type(error).__name__)
                 raise
+            if args.command == "replay" and args.through:
+                print(f"Prefix verified through {args.through}. {run.index}/{len(run.state['requests'])} "
+                      "journal entries, 0 new. No verification beyond this turn.")
+                return 0
             run.status("complete")
             print(f"Complete. {run.index} requests, {run.transport.new} new.")
         return 0

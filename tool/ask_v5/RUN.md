@@ -64,6 +64,8 @@ python3 "$ask" run "$root/pilot" --sources "$root/sources.json" \
 python3 "$ask" replay "$root/pilot"
 ```
 
+中途停止的批次可用 `replay "$root/pilot" --through R86-08.noisy.1` 从头验到指定的完整回答。终点使用该轮目录名。结果会标明核对过的请求数和日志总数。此操作不改批次状态，也不会确认终点之后的请求。省略 `--through` 仍需整批完成。
+
 - `manifest.json` 保存配置、文件摘要和提问顺序。`journal.json` 在每次发送前登记请求摘要。`status.json` 记录最近一次运行的状态、停止原因和本次新请求数。
 - 每问有单独的目录，如 `R86-08.noisy.1`。`request-N.json` 是该次完整提示和预估。`receipt-N.json` 保留原答、回执、用时及可用的额度记录。`result.json` 中的 `answer` 为核对标记后的答复，`citations` 为原段，`tools` 为查书轨迹，`calls` 为逐次用量。引用通过定位检查后仍需人工核对是否支持对应结论。
 - 每问最多 7 次请求，最后一次只允许作答。单次上下文上限为 100,000 tokens。Claude 计入 schema、8,192 余量和 10,000 生成上限。Gemini 预留 24,576 及 30,000 生成空间，后续同前缀可沿用实收输入加增量估算。Gemini 的生成预留不能替代服务端硬限制。回执会复核单轮模型、用量与上限。
