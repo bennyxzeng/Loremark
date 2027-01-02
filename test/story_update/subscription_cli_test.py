@@ -187,6 +187,26 @@ class SubscriptionCliTest(unittest.TestCase):
             self.assertNotIn("private", str(error.exception))
         self.assertFalse(any(kw["input"] for _, kw in self.calls))
 
+    def test_implementation_errors_show_only_enumerated_antigravity_labels(self):
+        cases = [
+            (dict(event="step_update", step_update=dict(step_type="agent_response", state="ERROR",
+                                                        text_delta="private")),
+             "event=step_update, step_type=agent_response, state=ERROR, tool_or_subagent=False"),
+            (dict(event="step_update", step_update=dict(step_type="tool", tool_name="private", state="DONE")),
+             "event=step_update, step_type=tool, state=DONE, tool_or_subagent=True"),
+            (dict(event="private", step_update=dict(step_type="private", state=["private"])),
+             "event=other, step_type=other, state=other, tool_or_subagent=False"),
+            (dict(event="error", message="private"),
+             "event=error, step_type=absent, state=absent, tool_or_subagent=False"),
+        ]
+        for event, expected in cases:
+            events = agy_events()
+            events[1] = event
+            with self.assertRaises(RuntimeError) as caught:
+                cli._parse_agy(events, "gemini-4-neon-high")
+            self.assertIn(expected, str(caught.exception))
+            self.assertNotIn("private", str(caught.exception))
+
     def test_reject_tools_errors_multiple_answers_and_incomplete_turns(self):
         cases = [
             ("codex", 2, dict(type="item.started", item=dict(type="command_execution"))),

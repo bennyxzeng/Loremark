@@ -193,6 +193,27 @@ def _parse_codex(events):
     return messages[0], events[-1].get("usage")
 
 
+def _agy_diagnostic(event):
+    """Report protocol labels only. Never print tool names, IDs or response data."""
+    step = event.get("step_update")
+    if not isinstance(step, dict):
+        step = {}
+
+    def label(value, allowed):
+        if value is None:
+            return "absent"
+        return value if isinstance(value, str) and value in allowed else "other"
+
+    kind = label(event.get("event"), ("init", "step_update", "error", "result", "warning", "permission"))
+    action = label(step.get("step_type"), ("user_input", "agent_response", "checkpoint", "thinking",
+                                           "reasoning", "tool", "tool_call", "tool_result", "subagent",
+                                           "error", "warning", "system_message", "notification"))
+    state = label(step.get("state"), ("ERROR", "FAILED", "CANCELLED", "PENDING", "RUNNING", "DONE",
+                                     "IN_PROGRESS", "COMPLETED"))
+    tool = bool(step.get("tool_info") or step.get("tool_name") or step.get("subagent_info"))
+    return f"event={kind}, step_type={action}, state={state}, tool_or_subagent={tool}"
+
+
 def _parse_agy(events, model):
     init = events[0].get("init")
     if (events[0].get("event") != "init" or not isinstance(init, dict)
@@ -207,7 +228,7 @@ def _parse_agy(events, model):
                 or step.get("step_type") not in ("user_input", "agent_response", "checkpoint",
                                                  "thinking", "reasoning")
                 or step.get("tool_info") or step.get("tool_name") or step.get("subagent_info")):
-            raise RuntimeError("Unexpected Antigravity tool, error or extra turn.")
+            raise RuntimeError(f"Unexpected Antigravity tool, error or extra turn ({_agy_diagnostic(event)}).")
     result = events[-1].get("result")
     if isinstance(result, dict):
         check_length(result, result.get("response"))
