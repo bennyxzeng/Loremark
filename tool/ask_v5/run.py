@@ -69,6 +69,8 @@ def parse_args(argv):
                         help="accept one inspected, byte-identical duplicate lookup in an existing receipt")
     repair.add_argument("--confirm-text", metavar="RECEIPT_SHA256",
                         help="use one inspected citation-bearing plaintext receipt as the entire answer")
+    repair.add_argument("--confirm-lookup", metavar="RECEIPT_SHA256",
+                        help="accept one inspected lookup object followed by a stray character")
     run.add_argument("--max-calls", type=int, required=True, help="new requests this invocation")
     run.add_argument("--subscription-checked", action="store_true", required=True,
                      help="confirm CLI login, subscription allowance and overage settings")
@@ -306,10 +308,22 @@ def echoed_lookup(raw):
     first = text[:end]
     if len(text) < 2 * end or not text.endswith(first) or re.search(r'[{}\[\]]', text[end:-end]):
         raise ValueError("Not two identical lookup objects.")
-    reply = single_object(first)
+    return lookup_only(first)
+
+
+def suffixed_lookup(raw):
+    text = raw.strip()
+    _, end = json.JSONDecoder().raw_decode(text)
+    if not re.fullmatch(r"[^\s\[\]{}\"\\`]", text[end:].strip()):
+        raise ValueError("Expected one stray character after the lookup.")
+    return lookup_only(text[:end])
+
+
+def lookup_only(text):
+    reply = single_object(text)
     if set(reply) != {"answer", "actions"} or reply["answer"] != "" or not (
             isinstance(reply["actions"], list) and 1 <= len(reply["actions"]) <= 3):
-        raise ValueError("Only an echoed lookup can be confirmed.")
+        raise ValueError("Only a lookup can be confirmed.")
     return reply
 
 
@@ -323,6 +337,13 @@ def cited_prose(raw):
     return dict(answer=text, actions=[])
 
 
+CONFIRMATIONS = {
+    "echo": ("confirmed_echoes", echoed_lookup),
+    "text": ("confirmed_texts", cited_prose),
+    "lookup": ("confirmed_lookups", suffixed_lookup),
+}
+
+
 class Run:
     """Journal every request before launch. A missing receipt always stops the run."""
 
@@ -332,8 +353,8 @@ class Run:
         self.transport = Transport(args, self.plan)
         self.index = 0
         self.live = args.command == "run"
-        self.confirm = getattr(args, "confirm_echo", None)
-        self.confirm_text = getattr(args, "confirm_text", None)
+        self.confirmations = {k: getattr(args, "confirm_" + k) for k in CONFIRMATIONS
+                              if getattr(args, "confirm_" + k, None) is not None}
 
     def status(self, state, reason=None):
         if self.live:
@@ -355,7 +376,7 @@ class Run:
         requests = self.state["requests"]
         fresh = self.index == len(requests)
         if fresh:
-            if self.confirm is not None or self.confirm_text is not None:
+            if self.confirmations:
                 raise ValueError("No matching receipt to confirm. No new requests sent.")
             if req.exists() or got.exists() or (folder / "result.json").exists():
                 raise ValueError("Unjournaled request, result or receipt.")
@@ -426,22 +447,18 @@ class Run:
                 stamp = fingerprint(receipt)
                 if fresh:
                     raise
-                if stamp == self.confirm_text or stamp in self.state.get("confirmed_texts", []):
-                    reply = cited_prose(receipt["raw"])
-                    if stamp == self.confirm_text:
-                        self.confirm_text = None
-                    field, label = "confirmed_texts", "confirmed_text"
-                elif stamp == self.confirm or stamp in self.state.get("confirmed_echoes", []):
-                    reply = echoed_lookup(receipt["raw"])
-                    if stamp == self.confirm:
-                        self.confirm = None
-                    field, label = "confirmed_echoes", "confirmed_echo"
+                for kind, (field, parse) in CONFIRMATIONS.items():
+                    if stamp == self.confirmations.get(kind) or stamp in self.state.get(field, []):
+                        reply = parse(receipt["raw"])
+                        if stamp == self.confirmations.get(kind):
+                            del self.confirmations[kind]
+                        break
                 else:
                     raise
                 if stamp not in self.state.get(field, []):
                     self.state.setdefault(field, []).append(stamp)
                     save(self.work / "journal.json", self.state)
-                counts[label] = stamp
+                counts["confirmed_" + kind] = stamp
             response = exchange(engine, {"reply": reply})
             warning = fresh and receipt["metadata"].get("quota_warning")
             if "result" in response:

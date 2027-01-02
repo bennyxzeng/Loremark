@@ -203,6 +203,20 @@ class ReaderRunTest(unittest.TestCase):
         self.assertIn("Unresolved", self.invoke(code=1))
         self.client.ask.assert_called_once()
 
+    def test_stray_lookup_suffix_needs_operator_confirmation_and_is_never_an_answer(self):
+        self.client.ask.side_effect = [(FIND + "雨\n", META), (ANSWER, META), (ANSWER, META)]
+        self.invoke(code=1)
+        receipt = runner.load(self.first / "receipt-1.json")
+        self.invoke(code=1, extra=["--confirm-lookup", "wrong"])
+        self.assertIn("2 new", self.invoke(extra=["--confirm-lookup", receipt["sha256"]]))
+        self.assertEqual(self.client.ask.call_count, 3)
+        self.assertIn("0 new", self.invoke(replay=True))
+        self.assertEqual(receipt, runner.load(self.first / "receipt-1.json"))
+        for value in [ANSWER + "雨", FIND + "雨天", FIND + "[", FIND + "}", FIND * 2, FIND + ANSWER,
+                      FIND, "前" + FIND, FIND.replace('"answer":""', '"answer":"雨"') + "雨"]:
+            with self.assertRaises(ValueError):
+                runner.suffixed_lookup(value)
+
     def test_operator_can_keep_an_entire_cited_text_without_repeating_inference(self):
         raw = "雨停了。[v2.section-003/p0001]\n"
         self.client.ask.side_effect = [(raw, META), (ANSWER, META)]
