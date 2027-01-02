@@ -1,6 +1,6 @@
 # LAMS V5 · 按阅读进度建立系列档案
 
-实验入口为 [batch_v5.py](../../skills/loremark-batch/scripts/batch_v5.py)，在仓库根目录运行。支持 Claude Code 的个人订阅、Codex CLI 的 ChatGPT 订阅、OpenAI Responses API 的 `gpt-6.2-sol` 和 Antigravity CLI 的 Gemini Neon high。推理强度默认为 `high`。使用与手机端共用的 EPUB 段落提取器，独立建库。手机端和 Ask 仍使用各自原有的流程。
+实验入口为 [batch_v5.py](../../skills/loremark-batch/scripts/batch_v5.py)，在仓库根目录运行。支持 Claude Code 的个人订阅、Codex CLI 的 ChatGPT 订阅、OpenAI Responses API 的 `gpt-6.2-sol` 和 Antigravity CLI 的 Gemini Neon high。推理强度默认为 `high`。使用与手机端共用的 EPUB 段落提取器，独立建库。生成的系列档案可供 [Ask V5 后端](../ask_v5/README.md) 在指定读点查书和回答。手机端仍使用原有流程。
 
 ## 先用离线样例查看阅读边界
 
