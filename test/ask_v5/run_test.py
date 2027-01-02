@@ -203,6 +203,26 @@ class ReaderRunTest(unittest.TestCase):
         self.assertIn("Unresolved", self.invoke(code=1))
         self.client.ask.assert_called_once()
 
+    def test_operator_can_keep_an_entire_cited_text_without_repeating_inference(self):
+        raw = "雨停了。[v2.section-003/p0001]\n"
+        self.client.ask.side_effect = [(raw, META), (ANSWER, META)]
+        self.invoke(code=1)
+        receipt = runner.load(self.first / "receipt-1.json")
+        self.invoke(code=1, extra=["--confirm-text", "another"])
+        self.invoke(code=1, extra=["--confirm-echo", receipt["sha256"]])
+        self.client.ask.assert_called_once()
+        self.assertIn("1 new", self.invoke(extra=["--confirm-text", receipt["sha256"]]))
+        result = runner.load(self.first / "result.json")
+        self.assertEqual(raw.strip(), result["answer"])
+        self.assertEqual(receipt["sha256"], result["calls"][0]["confirmed_text"])
+        self.assertEqual(receipt, runner.load(self.first / "receipt-1.json"))
+        self.assertIn("0 new", self.invoke(replay=True))
+        self.assertEqual(self.client.ask.call_count, 2)
+        for other in [FIND, "无引文", raw + FIND, FIND + raw, "```" + raw, raw + "[x]",
+                      "[v1.section-001/p0001]", "read_ranges " + raw, '"' + raw + '"']:
+            with self.assertRaises(ValueError):
+                runner.cited_prose(other)
+
     def test_single_with_pinyin_and_source_mutation(self):
         letters = self.root / "pinyin.json"
         letters.write_text("{}")

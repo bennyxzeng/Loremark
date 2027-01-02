@@ -63,8 +63,11 @@ def parse_args(argv):
     run.add_argument("--pinyin", type=Path, help="enable local homophone suggestions")
     run.add_argument("--review", action="store_true",
                      help="request one final citation check within the same per-turn budget")
-    run.add_argument("--confirm-echo", metavar="RECEIPT_SHA256",
-                     help="accept one inspected, byte-identical duplicate lookup in an existing receipt")
+    repair = run.add_mutually_exclusive_group()
+    repair.add_argument("--confirm-echo", metavar="RECEIPT_SHA256",
+                        help="accept one inspected, byte-identical duplicate lookup in an existing receipt")
+    repair.add_argument("--confirm-text", metavar="RECEIPT_SHA256",
+                        help="use one inspected citation-bearing plaintext receipt as the entire answer")
     run.add_argument("--max-calls", type=int, required=True, help="new requests this invocation")
     run.add_argument("--subscription-checked", action="store_true", required=True,
                      help="confirm CLI login, subscription allowance and overage settings")
@@ -305,6 +308,16 @@ def echoed_lookup(raw):
     return reply
 
 
+def cited_prose(raw):
+    """Accept only a whole, operator-selected plain answer. Never extract actions."""
+    text = raw.strip()
+    plain = re.sub(r"\[v[1-9]\d*\.section-\d{3,}/p\d{4,}\]", "", text)
+    if (plain == text or not plain.strip() or text[0] in '[{"`'
+            or re.search(r"[{}\[\]`]|find_text|read_ranges|\bactions\b", plain)):
+        raise ValueError("Expected only plain prose with paragraph citations.")
+    return dict(answer=text, actions=[])
+
+
 class Run:
     """Journal every request before launch. A missing receipt always stops the run."""
 
@@ -315,6 +328,7 @@ class Run:
         self.index = 0
         self.live = args.command == "run"
         self.confirm = getattr(args, "confirm_echo", None)
+        self.confirm_text = getattr(args, "confirm_text", None)
 
     def status(self, state, reason=None):
         if self.live:
@@ -336,8 +350,8 @@ class Run:
         requests = self.state["requests"]
         fresh = self.index == len(requests)
         if fresh:
-            if self.confirm is not None:
-                raise ValueError("No matching echo to confirm. No new requests sent.")
+            if self.confirm is not None or self.confirm_text is not None:
+                raise ValueError("No matching receipt to confirm. No new requests sent.")
             if req.exists() or got.exists() or (folder / "result.json").exists():
                 raise ValueError("Unjournaled request, result or receipt.")
             left = self.transport.preflight()
@@ -406,16 +420,24 @@ class Run:
                 # Default to a hard stop. An operator can inspect the original
                 # receipt, then allow only those exact bytes on a later run.
                 stamp = fingerprint(receipt)
-                confirmed = self.state.get("confirmed_echoes", [])
-                if fresh or (stamp != self.confirm and stamp not in confirmed):
+                if fresh:
                     raise
-                reply = echoed_lookup(receipt["raw"])
-                if stamp == self.confirm:
-                    self.confirm = None
-                if stamp not in confirmed:
-                    self.state.setdefault("confirmed_echoes", []).append(stamp)
+                if stamp == self.confirm_text or stamp in self.state.get("confirmed_texts", []):
+                    reply = cited_prose(receipt["raw"])
+                    if stamp == self.confirm_text:
+                        self.confirm_text = None
+                    field, label = "confirmed_texts", "confirmed_text"
+                elif stamp == self.confirm or stamp in self.state.get("confirmed_echoes", []):
+                    reply = echoed_lookup(receipt["raw"])
+                    if stamp == self.confirm:
+                        self.confirm = None
+                    field, label = "confirmed_echoes", "confirmed_echo"
+                else:
+                    raise
+                if stamp not in self.state.get(field, []):
+                    self.state.setdefault(field, []).append(stamp)
                     save(self.work / "journal.json", self.state)
-                counts["confirmed_echo"] = stamp
+                counts[label] = stamp
             response = exchange(engine, {"reply": reply})
             warning = fresh and receipt["metadata"].get("quota_warning")
             if "result" in response:
