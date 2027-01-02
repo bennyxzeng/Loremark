@@ -44,7 +44,7 @@ python3 "$ask" run "$root/one" --sources "$root/sources.json" \
 
 `--persona A` 是默认的温润版本。`--persona B` 用较活泼的口吻。可选 `--pinyin FILE` 加载 [生成的拼音表](make_pinyin.py)，只从已读材料提取候选。比较不同模型、强度、人格或拼音开关时使用不同的工作目录。
 
-默认的 `--protocol focused` 在基础规则后添加更明确的取证指引。`--protocol pilot` 只用原始试点规则。新批次会固定本次使用的人格、通用规则、协议和可选附加指引的文件摘要。旧版试点批次仍可直接 `replay`，续跑时显式指定 `--protocol pilot`。
+默认的 `--protocol focused` 在基础规则后添加更明确的取证指引。实验选项 `--protocol careful` 用证据复核规则替代这段指引，强调信息来源、判断的条件和故事顺序，不增加额外模型调用步骤。`--protocol pilot` 只用原始试点规则。新批次会固定本次使用的人格、通用规则、协议和可选附加指引的文件摘要。旧版试点批次仍可直接 `replay`，续跑时显式指定 `--protocol pilot`。
 
 ## 本机公开题库
 

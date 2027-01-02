@@ -24,6 +24,7 @@ PUBLIC = ROOT / "LAMS/v5/benchmarks/ask_eval_public.json"
 PROMPTS = ROOT / "assets/ask_v5"
 MODELS = (*claude_print.READER_MODELS, "gemini-4-neon", "gemini-helium")
 ROUNDS = 7
+PROTOCOLS = ("focused", "pilot", "careful")
 ENGINE = ["tool/ask_v5/serve.dart"]
 STRINGS = {"type": "array", "items": {"type": "string"}}
 SCHEMA = json.dumps({
@@ -55,7 +56,7 @@ def parse_args(argv):
     run.add_argument("--model", choices=MODELS, required=True)
     run.add_argument("--effort", choices=claude_print.READER_EFFORTS, default="high")
     run.add_argument("--persona", choices=("A", "B"), default="A")
-    run.add_argument("--protocol", choices=("focused", "pilot"), default="focused",
+    run.add_argument("--protocol", choices=PROTOCOLS, default="focused",
                      help="evidence instructions (default focused)")
     run.add_argument("--pinyin", type=Path, help="enable local homophone suggestions")
     run.add_argument("--confirm-echo", metavar="RECEIPT_SHA256",
@@ -117,9 +118,9 @@ def questions(args):
 
 def prompt_hashes(persona, protocol):
     names = ["reader", "protocol", persona]
-    if protocol == "focused":
-        names.append("focused")
-    if persona not in ("A", "B") or protocol not in ("focused", "pilot"):
+    if protocol != "pilot":
+        names.append(protocol)
+    if persona not in ("A", "B") or protocol not in PROTOCOLS:
         raise ValueError("Unknown reader instructions.")
     return {name: digest(safe(PROMPTS / f"{name}.txt").read_bytes()) for name in names}
 

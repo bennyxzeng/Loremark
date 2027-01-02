@@ -12,7 +12,10 @@ import '../story_v5/files.dart';
 
 String instructions(String persona, String protocol) {
   require(persona == 'A' || persona == 'B', 'Expected persona A or B');
-  require(protocol == 'pilot' || protocol == 'focused', 'Unknown Ask protocol');
+  require(
+    const {'pilot', 'focused', 'careful'}.contains(protocol),
+    'Unknown Ask protocol',
+  );
   String asset(String name) =>
       File.fromUri(Platform.script.resolve('../../assets/ask_v5/$name.txt'))
           .readAsStringSync()
@@ -20,7 +23,7 @@ String instructions(String persona, String protocol) {
   return [
     asset('reader').replaceFirst('{tone}', asset(persona)),
     asset('protocol'),
-    if (protocol == 'focused') asset('focused'),
+    if (protocol != 'pilot') asset(protocol),
   ].join('\n\n');
 }
 

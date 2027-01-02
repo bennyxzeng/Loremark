@@ -71,7 +71,7 @@ class ReaderRunTest(unittest.TestCase):
         self.enterContext(patch.object(runner, "PUBLIC", self.public))
         self.prompts = self.root / "prompts"
         self.prompts.mkdir()
-        for name in ("A", "B", "reader", "protocol", "focused"):
+        for name in ("A", "B", "reader", "protocol", "focused", "careful"):
             (self.prompts / f"{name}.txt").write_text(name)
         self.enterContext(patch.object(runner, "PROMPTS", self.prompts))
 
@@ -279,6 +279,15 @@ class ReaderRunTest(unittest.TestCase):
         self.assertIn("instructions changed", self.invoke(replay=True, code=1))
         self.invoke(code=1)
         self.assertEqual(2, self.client.ask.call_count)
+
+    def test_careful_replaces_focused_without_changing_persona(self):
+        self.invoke(extra=["--protocol", "careful"])
+        manifest = runner.load(self.work / "manifest.json")
+        self.assertEqual(set(manifest["prompts"]), {"A", "reader", "protocol", "careful"})
+        (self.prompts / "focused.txt").unlink()
+        self.assertIn("0 new", self.invoke(replay=True))
+        (self.prompts / "careful.txt").write_text("changed")
+        self.assertIn("instructions changed", self.invoke(replay=True, code=1))
 
     def test_pilot_and_old_manifest_replay(self):
         pilot = ["--protocol", "pilot"]
