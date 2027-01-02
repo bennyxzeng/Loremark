@@ -10,13 +10,18 @@ import 'package:loremark/story_v5/series_model.dart';
 import '../story_v5/archive.dart';
 import '../story_v5/files.dart';
 
-String instructions(String persona) {
+String instructions(String persona, String protocol) {
   require(persona == 'A' || persona == 'B', 'Expected persona A or B');
+  require(protocol == 'pilot' || protocol == 'focused', 'Unknown Ask protocol');
   String asset(String name) =>
       File.fromUri(Platform.script.resolve('../../assets/ask_v5/$name.txt'))
           .readAsStringSync()
           .trim();
-  return '${asset("reader").replaceFirst("{tone}", asset(persona))}\n\n${asset("protocol")}';
+  return [
+    asset('reader').replaceFirst('{tone}', asset(persona)),
+    asset('protocol'),
+    if (protocol == 'focused') asset('focused'),
+  ].join('\n\n');
 }
 
 /// File selection is confined to the trusted start message. Provider output
@@ -53,7 +58,10 @@ Future<AskTurn> startTurn(Json start) async {
   return AskTurn(
     snapshot: snapshot,
     question: start['question'],
-    instructions: instructions(start['persona'] ?? 'A'),
+    instructions: instructions(
+      start['persona'] ?? 'A',
+      start['protocol'] ?? 'pilot',
+    ),
     history: rowsOf({'history': start['history'] ?? []}, 'history'),
     suggest: lexicon?.suggest,
   );
