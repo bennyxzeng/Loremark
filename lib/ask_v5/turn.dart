@@ -13,6 +13,7 @@ class AskTurn {
     required this.snapshot,
     required this.question,
     required String instructions,
+    this.lookupInstructions,
     this.reviewInstructions,
     List<Json> history = const [],
     Suggestions? suggest,
@@ -50,6 +51,7 @@ class AskTurn {
   }
   final AskSnapshot snapshot;
   final String question;
+  final String? lookupInstructions;
   final String? reviewInstructions;
   final Evidence evidence;
   late final List<String> _hints;
@@ -64,7 +66,9 @@ class AskTurn {
   void _next() {
     _call++;
     _finalOnly = _call >= maxCalls || bytes(_prompt) > _maxPrompt - 5000;
-    final instruction = _finalOnly ? '只可回答' : '证据足够就答，否则可查书';
+    final instruction = _finalOnly
+        ? '只可回答'
+        : lookupInstructions ?? '证据足够就答，否则可查书';
     _prompt += '\n第$_call/$maxCalls 次，$instruction。';
   }
 

@@ -46,6 +46,8 @@ python3 "$ask" run "$root/one" --sources "$root/sources.json" \
 
 默认的 `--protocol focused` 在基础规则后添加更明确的取证指引。实验选项 `--protocol careful` 用证据复核规则替代这段指引，强调信息来源、判断的条件和故事顺序，不增加额外模型调用步骤。`--protocol pilot` 只用原始试点规则。新批次会固定本次使用的人格、通用规则、协议和可选附加指引的文件摘要。旧版试点批次仍可直接 `replay`，续跑时显式指定 `--protocol pilot`。
 
+`--protocol guided` 沿用 `careful`，在每次可以查书的请求末尾再次要求只回 JSON，把查找交给阅读器。这是针对 Gemini CLI 尝试自行调用工具的实验。遇到额外的工具事件仍立即停机。
+
 加 `--review` 可在本轮第一次答复后，请同一模型根据现有原段再核对一次。程序先剔除草稿里无效的引用，然后附上草稿和已核准段号对应的原文。空间不足时省略重复原文。复核只接受定稿，不能再查书。每轮至多多用一次请求，仍受 7 次总上限及上下文预算约束。`result.json` 的 `review.status` 会记为 `reviewed` 或 `skipped_limit`。前者可在 `review.draft` 查看初稿，后者直接沿用首次答复。追问只继承实际返回给读者的答复。模型复核仍可能漏掉或引入错误。
 
 ## 本机公开题库

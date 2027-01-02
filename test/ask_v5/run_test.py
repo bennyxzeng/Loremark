@@ -71,7 +71,7 @@ class ReaderRunTest(unittest.TestCase):
         self.enterContext(patch.object(runner, "PUBLIC", self.public))
         self.prompts = self.root / "prompts"
         self.prompts.mkdir()
-        for name in ("A", "B", "reader", "protocol", "focused", "careful", "review"):
+        for name in ("A", "B", "reader", "protocol", "focused", "careful", "guided", "review"):
             (self.prompts / f"{name}.txt").write_text(name)
         self.enterContext(patch.object(runner, "PROMPTS", self.prompts))
 
@@ -251,6 +251,21 @@ class ReaderRunTest(unittest.TestCase):
         self.assertNotIn("p0002", result["answer"])
         self.assertIn("0 new", self.invoke(replay=True, dart="dart"))
         self.assertEqual(self.client.ask.call_count, 2)
+
+    @patch.object(runner, "ENGINE", REAL_ENGINE)
+    @patch.object(runner, "PROMPTS", REAL_PROMPTS)
+    def test_guided_pins_careful_and_repeats_json_only_directions_after_local_lookup(self):
+        runner.save(self.sources, {"x": dict(chapters=["one.json"])})
+        runner.save(self.root / "one.json", dict(section_id="v1.section-002", paragraphs={"p0001": "雨"}))
+        self.client.ask.side_effect = [(FIND, META), (ANSWER, META)]
+        self.invoke(cases=None, dart="dart", extra=["--section", "v1.section-002", "--at", "p0001",
+                                                  "--book", "x", "--question", "天气？", "--protocol", "guided"])
+        prompts = [c.args[0] for c in self.client.ask.call_args_list]
+        self.assertEqual([1, 2], [p.count((REAL_PROMPTS / "guided.txt").read_text().strip()) for p in prompts])
+        self.assertIn((REAL_PROMPTS / "careful.txt").read_text().strip(), prompts[0])
+        self.assertEqual(set(runner.load(self.work / "manifest.json")["prompts"]),
+                         {"reader", "protocol", "A", "careful", "guided"})
+        self.assertIn("0 new", self.invoke(replay=True, dart="dart"))
 
     @patch.object(runner, "ENGINE", REAL_ENGINE)
     @patch.object(runner, "PROMPTS", REAL_PROMPTS)

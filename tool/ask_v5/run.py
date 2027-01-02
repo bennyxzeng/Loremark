@@ -24,7 +24,7 @@ PUBLIC = ROOT / "LAMS/v5/benchmarks/ask_eval_public.json"
 PROMPTS = ROOT / "assets/ask_v5"
 MODELS = (*claude_print.READER_MODELS, "gemini-4-neon", "gemini-helium")
 ROUNDS = 7
-PROTOCOLS = ("focused", "pilot", "careful")
+PROTOCOLS = ("focused", "pilot", "careful", "guided")
 ENGINE = ["tool/ask_v5/serve.dart"]
 STRINGS = {"type": "array", "items": {"type": "string"}}
 SCHEMA = json.dumps({
@@ -124,6 +124,8 @@ def prompt_hashes(persona, protocol, review=False):
     names = ["reader", "protocol", persona]
     if review:
         names.append("review")
+    if protocol == "guided":
+        names.append("careful")
     if protocol != "pilot":
         names.append(protocol)
     if persona not in ("A", "B") or protocol not in PROTOCOLS:

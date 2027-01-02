@@ -18,13 +18,14 @@ String _asset(String name) =>
 String instructions(String persona, String protocol) {
   require(persona == 'A' || persona == 'B', 'Expected persona A or B');
   require(
-    const {'pilot', 'focused', 'careful'}.contains(protocol),
+    const {'pilot', 'focused', 'careful', 'guided'}.contains(protocol),
     'Unknown Ask protocol',
   );
   return [
     _asset('reader').replaceFirst('{tone}', _asset(persona)),
     _asset('protocol'),
-    if (protocol != 'pilot') _asset(protocol),
+    if (protocol != 'pilot')
+      _asset(protocol == 'guided' ? 'careful' : protocol),
   ].join('\n\n');
 }
 
@@ -62,6 +63,7 @@ Future<AskTurn> startTurn(Json start) async {
   return AskTurn(
     snapshot: snapshot,
     question: start['question'],
+    lookupInstructions: start['protocol'] == 'guided' ? _asset('guided') : null,
     reviewInstructions: start['review'] == true ? _asset('review') : null,
     instructions: instructions(
       start['persona'] ?? 'A',
